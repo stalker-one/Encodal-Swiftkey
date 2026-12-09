@@ -76,7 +76,7 @@ import com.example.ui.theme.AccentEmerald
 @Composable
 fun SettingsScreen(
     viewModel: SwiftKeyViewModel,
-    cloudSyncViewModel: CloudSyncViewModel,
+    cloudSyncViewModel: CloudSyncViewModel?,
     userDisplayName: String?,
     userEmail: String?,
     onSignOut: () -> Unit,
@@ -88,15 +88,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
-    val syncState by cloudSyncViewModel.syncState.collectAsStateWithLifecycle()
-    val syncMessage by cloudSyncViewModel.syncMessage.collectAsStateWithLifecycle()
-    val isSyncing by cloudSyncViewModel.isSyncing.collectAsStateWithLifecycle()
-
-    LaunchedEffect(syncMessage) {
-        if (!syncMessage.isNullOrBlank()) {
-            onShowSnackbar(syncMessage.orEmpty())
-        }
-    }
 
     var newSlangInput by remember { mutableStateOf("") }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
@@ -130,9 +121,12 @@ fun SettingsScreen(
         Text("Keyboard Settings", style = MaterialTheme.typography.headlineMedium)
 
         // Cloud Account & Firestore Sync
-        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        if (cloudSyncViewModel == null) {
+            ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(14.dp)
+                ) {
                     Icon(
                         Icons.Default.Person,
                         contentDescription = null,
@@ -141,160 +135,194 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Local Mode Active",
+                            style = MaterialTheme.typography.titleMedium
                         )
-                        if (!userEmail.isNullOrBlank()) {
+                        Text(
+                            text = "Google Sign-In & Cloud Sync require Firebase config (google-services.json) in the build. All local keyboard features remain active.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            val syncState by cloudSyncViewModel.syncState.collectAsStateWithLifecycle()
+            val syncMessage by cloudSyncViewModel.syncMessage.collectAsStateWithLifecycle()
+            val isSyncing by cloudSyncViewModel.isSyncing.collectAsStateWithLifecycle()
+
+            LaunchedEffect(syncMessage) {
+                if (!syncMessage.isNullOrBlank()) {
+                    onShowSnackbar(syncMessage.orEmpty())
+                }
+            }
+
+            ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = userEmail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("sign_out_btn")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Sign out",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sign Out", fontSize = 12.sp)
-                    }
-                }
-
-                HorizontalDivider()
-
-                when (val state = syncState) {
-                    is CloudUiState.Loading -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Connecting to Firestore Cloud Sync...", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    is CloudUiState.Error -> {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = state.message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                    is CloudUiState.Success -> {
-                        val snapshot = state.data
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CloudDone, contentDescription = null, tint = AccentEmerald, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (snapshot.profile != null) {
-                                    "Cloud synced • Theme: ${snapshot.profile.activeThemeId} • ${snapshot.cloudWords.size} words • ${snapshot.cloudClips.size} clips"
-                                } else {
-                                    "No cloud backup yet • ${snapshot.cloudWords.size} words • ${snapshot.cloudClips.size} clips"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-
-                        if (!syncMessage.isNullOrBlank()) {
-                            Text(
-                                text = syncMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Button(
-                                onClick = { cloudSyncViewModel.syncLocalToCloud() },
-                                enabled = !isSyncing,
-                                modifier = Modifier.weight(1f).testTag("cloud_sync_push_btn")
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                } else {
-                                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sync to Cloud", fontSize = 12.sp, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { cloudSyncViewModel.restoreCloudToLocal() },
-                                enabled = !isSyncing && (snapshot.profile != null || snapshot.cloudWords.isNotEmpty() || snapshot.cloudClips.isNotEmpty()),
-                                modifier = Modifier.weight(1f).testTag("cloud_sync_restore_btn")
-                            ) {
-                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Restore", fontSize = 12.sp, maxLines = 1)
+                            if (!userEmail.isNullOrBlank()) {
+                                Text(
+                                    text = userEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-
-                        if (snapshot.cloudWords.isNotEmpty()) {
-                            Text(
-                                text = "Synced Cloud Words (${snapshot.cloudWords.size})",
-                                style = MaterialTheme.typography.labelLarge
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("sign_out_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Sign out",
+                                modifier = Modifier.size(16.dp)
                             )
-                            snapshot.cloudWords.take(5).forEach { cw ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sign Out", fontSize = 12.sp)
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    when (val state = syncState) {
+                        is CloudUiState.Loading -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Connecting to Firestore Cloud Sync...", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        is CloudUiState.Error -> {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = state.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        is CloudUiState.Success -> {
+                            val snapshot = state.data
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = AccentEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (snapshot.profile != null) {
+                                        "Cloud synced • Theme: ${snapshot.profile.activeThemeId} • ${snapshot.cloudWords.size} words • ${snapshot.cloudClips.size} clips"
+                                    } else {
+                                        "No cloud backup yet • ${snapshot.cloudWords.size} words • ${snapshot.cloudClips.size} clips"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+
+                            if (!syncMessage.isNullOrBlank()) {
+                                Text(
+                                    text = syncMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = { cloudSyncViewModel.syncLocalToCloud() },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier.weight(1f).testTag("cloud_sync_push_btn")
                                 ) {
-                                    Text(
-                                        text = "${cw.word} (${cw.languageCode})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text("×${cw.frequency}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    IconButton(
-                                        onClick = { cloudSyncViewModel.deleteCloudWord(cw.id) },
-                                        modifier = Modifier.size(32.dp)
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    } else {
+                                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Sync to Cloud", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { cloudSyncViewModel.restoreCloudToLocal() },
+                                    enabled = !isSyncing && (snapshot.profile != null || snapshot.cloudWords.isNotEmpty() || snapshot.cloudClips.isNotEmpty()),
+                                    modifier = Modifier.weight(1f).testTag("cloud_sync_restore_btn")
+                                ) {
+                                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Restore", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+
+                            if (snapshot.cloudWords.isNotEmpty()) {
+                                Text(
+                                    text = "Synced Cloud Words (${snapshot.cloudWords.size})",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                snapshot.cloudWords.take(5).forEach { cw ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete cloud word", modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = "${cw.word} (${cw.languageCode})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text("×${cw.frequency}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        IconButton(
+                                            onClick = { cloudSyncViewModel.deleteCloudWord(cw.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete cloud word", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if (snapshot.cloudClips.isNotEmpty()) {
-                            Text(
-                                text = "Synced Cloud Clips (${snapshot.cloudClips.size})",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            snapshot.cloudClips.take(5).forEach { cc ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = cc.text,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    IconButton(
-                                        onClick = { cloudSyncViewModel.deleteCloudClip(cc.id) },
-                                        modifier = Modifier.size(32.dp)
+                            if (snapshot.cloudClips.isNotEmpty()) {
+                                Text(
+                                    text = "Synced Cloud Clips (${snapshot.cloudClips.size})",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                snapshot.cloudClips.take(5).forEach { cc ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete cloud clip", modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = cc.text,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        IconButton(
+                                            onClick = { cloudSyncViewModel.deleteCloudClip(cc.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete cloud clip", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }

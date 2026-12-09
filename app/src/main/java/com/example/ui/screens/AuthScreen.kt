@@ -65,7 +65,9 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -140,11 +142,16 @@ fun AuthScreen(
 
             Button(
                 onClick = {
+                    val cm = credentialManager
+                    if (cm == null) {
+                        errorMessage = "Google Credential Manager is unavailable on this device."
+                        return@Button
+                    }
                     isLoading = true
                     errorMessage = null
                     onGoogleSignInClicked(
                         context = context,
-                        credentialManager = credentialManager,
+                        credentialManager = cm,
                         onAuthSuccess = {
                             isLoading = false
                             onAuthSuccess()

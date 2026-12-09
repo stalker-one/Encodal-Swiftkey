@@ -71,6 +71,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ThemesScreen
 import com.example.ui.theme.EncodalSwiftKeyTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
@@ -110,14 +111,37 @@ class MainActivity : ComponentActivity() {
 private fun AppContent(initialRoute: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val firebaseAuth = remember(context) {
+        runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull()
+    }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
-    val authFlow = remember { Firebase.auth.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-    var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+    if (firebaseAuth == null) {
+        val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
+        EncodalSwiftKeyApp(
+            initialRoute = initialRoute,
+            currentUser = null,
+            viewModel = swiftKeyViewModel,
+            cloudSyncViewModel = null,
+            onSignOut = {}
+        )
+        return
+    }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
+    val authFlow = remember(firebaseAuth) { firebaseAuth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(
+        initialValue = runCatching { firebaseAuth.currentUser }.getOrNull()
+    )
+    var autoSignInChecked by remember {
+        mutableStateOf(runCatching { firebaseAuth.currentUser != null }.getOrDefault(false))
+    }
+
+    LaunchedEffect(firebaseAuth) {
+        if (currentUser == null && credentialManager != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -157,10 +181,14 @@ private fun AppContent(initialRoute: String?) {
                 viewModel = swiftKeyViewModel,
                 cloudSyncViewModel = cloudSyncViewModel,
                 onSignOut = {
-                    signOutFromGoogle(
-                        credentialManager = credentialManager,
-                        scope = scope
-                    )
+                    if (credentialManager != null) {
+                        signOutFromGoogle(
+                            credentialManager = credentialManager,
+                            scope = scope
+                        )
+                    } else {
+                        runCatching { firebaseAuth.signOut() }
+                    }
                 }
             )
         }
@@ -170,9 +198,9 @@ private fun AppContent(initialRoute: String?) {
 @Composable
 private fun EncodalSwiftKeyApp(
     initialRoute: String?,
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
     viewModel: SwiftKeyViewModel,
-    cloudSyncViewModel: CloudSyncViewModel,
+    cloudSyncViewModel: CloudSyncViewModel?,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -294,8 +322,8 @@ private fun EncodalSwiftKeyApp(
                             SettingsScreen(
                                 viewModel = viewModel,
                                 cloudSyncViewModel = cloudSyncViewModel,
-                                userDisplayName = currentUser.displayName,
-                                userEmail = currentUser.email,
+                                userDisplayName = currentUser?.displayName,
+                                userEmail = currentUser?.email,
                                 onSignOut = onSignOut,
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
                                 onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
