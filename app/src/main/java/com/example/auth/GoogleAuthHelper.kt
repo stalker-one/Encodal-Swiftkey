@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -156,11 +157,13 @@ fun onGoogleSignInClicked(
             Log.e(TAG, "Google Sign-In failed", t)
             val detail = t.localizedMessage.orEmpty()
             val friendly = when {
-                "10:" in detail || "DEVELOPER_ERROR" in detail || "reauth" in detail.lowercase() ->
-                    "Google Sign-In SHA-1 / OAuth mismatch. Make sure the app APK uses the matching debug.keystore SHA-1 in Firebase Console."
-                "no credentials" in detail.lowercase() ->
-                    "No Google account found on this device. Please add a Google account in Android Settings and try again."
-                else -> detail.ifBlank { "Google Sign-In failed (${t.javaClass.simpleName})." }
+                t is NoCredentialException ->
+                    "Google Credential Manager did not return an available sign-in credential. Confirm Google Play services is up to date, then try again. If the account selector showed your account, share the diagnostic details below."
+                "10:" in detail || "DEVELOPER_ERROR" in detail || "developer_error" in detail.lowercase() ->
+                    "Google Sign-In configuration mismatch (DEVELOPER_ERROR). Add the SHA-1 and SHA-256 fingerprints for this APK's signing certificate to the Android app in Firebase Console, enable Google under Authentication > Sign-in method, and ensure the Web Client ID in google-services.json matches that Firebase project."
+                "sign-in provider is disabled" in detail.lowercase() || "operation not allowed" in detail.lowercase() ->
+                    "Google sign-in is disabled for this Firebase project. Enable Google under Firebase Console > Authentication > Sign-in method."
+                else -> "Google Sign-In failed (${t.javaClass.simpleName}): ${detail.ifBlank { "No error message provided." }}"
             }
             onAuthError(friendly)
         }
