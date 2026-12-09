@@ -214,7 +214,7 @@ object GitHubReleaseUpdater {
                 .setDescription("Downloading release APK from GitHub")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setMimeType("application/vnd.android.package-archive")
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, safeName)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(true)
 

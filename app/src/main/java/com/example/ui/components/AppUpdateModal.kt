@@ -364,7 +364,7 @@ fun AppUpdateModal(
                                               }
                                           }
                                           Text(
-                                              text = "Tip: If Android shows \"package conflicts with an existing package\", uninstall any older test build once before installing this release.",
+                                              text = "Tip: If Android shows \"package conflicts\" or \"package appears to be invalid\", uninstall any older test build once (differently signed or higher version code), then install this APK fresh from Downloads.",
                                               style = MaterialTheme.typography.bodySmall,
                                               color = MaterialTheme.colorScheme.onSurfaceVariant
                                           )

@@ -124,23 +124,55 @@ jobs:
 
           VER_NAME="${{ steps.meta.outputs.tag }}"
           VER_NAME="${VER_NAME#v}"
-          VER_CODE=$((100 + ${{ github.run_number }}))
+          VER_CODE=$((1000 + ${{ github.run_number }}))
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(ls -d "${SDK_DIR}/build-tools/"* 2>/dev/null | sort -V | tail -n 1)
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
 
           if [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ] && [ -f "my-upload-key.jks" ]; then
             "${GRADLE_CMD}" :app:assembleRelease -PappVersionCode="${VER_CODE}" -PappVersionName="${VER_NAME}" --no-daemon
-            APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+            SIGNED_MODE="release"
           else
             "${GRADLE_CMD}" :app:assembleDebug -PappVersionCode="${VER_CODE}" -PappVersionName="${VER_NAME}" --no-daemon
             APK_SOURCE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            SIGNED_MODE="debug"
           fi
 
           if [ -z "${APK_SOURCE}" ] || [ ! -f "${APK_SOURCE}" ]; then
-            echo "Error: APK build output not found."
+            echo "Error: Signed APK build output not found."
             exit 1
           fi
-          cp "${APK_SOURCE}" "release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk"
-          echo "Built APK certificate fingerprint (versionCode=${VER_CODE}):"
-          keytool -printcert -jarfile "release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk" | grep -E "SHA1:|SHA256:" || true
+
+          OUT_APK="release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk"
+          if [ "${SIGNED_MODE}" = "debug" ] && [ -x "${ZIPALIGN}" ] && [ -x "${APKSIGNER}" ] && [ -f "debug.keystore" ]; then
+            "${ZIPALIGN}" -p -f 4 "${APK_SOURCE}" "${OUT_APK}.aligned"
+            "${APKSIGNER}" sign \
+              --ks debug.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --min-sdk-version 24 \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "${OUT_APK}" \
+              "${OUT_APK}.aligned"
+            rm -f "${OUT_APK}.aligned" "${OUT_APK}.idsig"
+          else
+            cp "${APK_SOURCE}" "${OUT_APK}"
+          fi
+
+          if [ -x "${APKSIGNER}" ]; then
+            echo "Verifying final APK signature (versionCode=${VER_CODE}, mode=${SIGNED_MODE}):"
+            "${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}"
+          fi
+          if [ -x "${ZIPALIGN}" ]; then
+            "${ZIPALIGN}" -c -P 16 -v 4 "${OUT_APK}" >/dev/null
+            echo "Zipalign 16KB page verification passed."
+          fi
 
       - name: Build What's New release notes
         run: |
