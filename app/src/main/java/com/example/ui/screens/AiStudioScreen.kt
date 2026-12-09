@@ -32,8 +32,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -74,6 +77,7 @@ import com.example.ai.AiArtStyle
 import com.example.ai.ComposeFormat
 import com.example.ai.ComposeLength
 import com.example.ai.RewriteTone
+import com.example.keyboard.model.LanguageCatalog
 import com.example.ui.AiStreamState
 import com.example.ui.ImageGenState
 import com.example.ui.SwiftKeyViewModel
@@ -87,7 +91,7 @@ fun AiStudioScreen(
     onShowSnackbar: (String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Copilot", "Tone", "Compose", "Memes & Art")
+    val tabs = listOf("Copilot", "Translate", "Tone", "Compose", "Art")
 
     Column(
         modifier = Modifier
@@ -114,9 +118,10 @@ fun AiStudioScreen(
         ) {
             when (selectedTab) {
                 0 -> CopilotChatTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
-                1 -> ToneRewriteTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
-                2 -> ComposeDraftTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
-                3 -> MemeAndImageTab(viewModel, onShowSnackbar)
+                1 -> TranslateStudioTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
+                2 -> ToneRewriteTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
+                3 -> ComposeDraftTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
+                4 -> MemeAndImageTab(viewModel, onShowSnackbar)
             }
         }
     }
@@ -275,6 +280,190 @@ private fun CopilotChatTab(
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }
+    }
+}
+
+@Composable
+private fun TranslateStudioTab(
+    viewModel: SwiftKeyViewModel,
+    onInsert: (String) -> Unit,
+    onShowSnackbar: (String) -> Unit
+) {
+    val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
+    val translateState by viewModel.translateState.collectAsStateWithLifecycle()
+    var inputText by remember(sandboxText) { mutableStateOf(sandboxText) }
+    var sourceLang by remember { mutableStateOf("Auto-Detect") }
+    var targetLang by remember { mutableStateOf("Spanish (ES)") }
+    var pickingFor by remember { mutableStateOf<String?>(null) } // "source" or "target"
+    var searchQuery by remember { mutableStateOf("") }
+
+    val quickTargets = listOf("Spanish (ES)", "Hindi", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Text("AI Translator (All 700+ Languages)", style = MaterialTheme.typography.titleLarge)
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(
+                onClick = { searchQuery = ""; pickingFor = "source" },
+                modifier = Modifier.weight(1f).testTag("studio_translate_src")
+            ) {
+                Text(sourceLang, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(
+                onClick = {
+                    if (sourceLang != "Auto-Detect") {
+                        val tmp = sourceLang
+                        sourceLang = targetLang
+                        targetLang = tmp
+                    } else {
+                        sourceLang = targetLang
+                        targetLang = "English (US)"
+                    }
+                }
+            ) {
+                Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages")
+            }
+            Button(
+                onClick = { searchQuery = ""; pickingFor = "target" },
+                modifier = Modifier.weight(1f).testTag("studio_translate_tgt")
+            ) {
+                Text(targetLang, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            quickTargets.forEach { lang ->
+                FilterChip(
+                    selected = targetLang == lang,
+                    onClick = {
+                        targetLang = lang
+                        if (inputText.isNotBlank()) {
+                            viewModel.translateInStudio(inputText, sourceLang, lang)
+                        }
+                    },
+                    label = { Text(lang) }
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = inputText,
+            onValueChange = { inputText = it },
+            label = { Text("Text to translate") },
+            placeholder = { Text("Enter text in any language...") },
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier.fillMaxWidth().testTag("studio_translate_input")
+        )
+
+        Button(
+            onClick = { viewModel.translateInStudio(inputText, sourceLang, targetLang) },
+            enabled = inputText.isNotBlank() && translateState !is AiStreamState.Loading,
+            modifier = Modifier.fillMaxWidth().testTag("studio_translate_btn")
+        ) {
+            Icon(Icons.Default.Translate, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Translate to $targetLang")
+        }
+
+        AiResultBox(
+            state = translateState,
+            onApply = { onInsert(it) },
+            onCopy = {
+                viewModel.copyTextToClipboard(it)
+                onShowSnackbar("Copied translation")
+            }
+        )
+    }
+
+    if (pickingFor != null) {
+        val filtered = remember(searchQuery) {
+            val q = searchQuery.trim()
+            val all = LanguageCatalog.allLanguages
+            if (q.isEmpty()) all else all.filter {
+                it.displayName.contains(q, ignoreCase = true) ||
+                    it.nativeName.contains(q, ignoreCase = true) ||
+                    it.region.contains(q, ignoreCase = true)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pickingFor = null },
+            title = {
+                Text(if (pickingFor == "source") "Select Source Language" else "Select Target Language (700+)")
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search any language...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        if (pickingFor == "source" && searchQuery.isBlank()) {
+                            item(key = "__auto__") {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp)
+                                        .clickable {
+                                            sourceLang = "Auto-Detect"
+                                            pickingFor = null
+                                        }
+                                ) {
+                                    Text(
+                                        "Auto-Detect Language",
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        items(filtered.take(120), key = { it.code }) { lang ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (pickingFor == "source") sourceLang = lang.displayName
+                                        else targetLang = lang.displayName
+                                        pickingFor = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Text(lang.displayName, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${lang.nativeName} • ${lang.region}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                OutlinedButton(onClick = { pickingFor = null }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

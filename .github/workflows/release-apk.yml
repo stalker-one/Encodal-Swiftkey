@@ -62,23 +62,49 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${GOOGLE_SERVICES_JSON:-}" ] && [ ! -f "app/google-services.json" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            python3 - <<'PY'
+          import base64, json, os, sys
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          if not raw:
+              sys.exit(0)
+          if not raw.startswith("{"):
+              try:
+                  raw = base64.b64decode(raw).decode("utf-8").strip()
+              except Exception as e:
+                  print(f"Error decoding base64 GOOGLE_SERVICES_JSON: {e}", file=sys.stderr)
+                  sys.exit(1)
+          try:
+              data = json.loads(raw)
+          except Exception as e:
+              print(f"Error parsing GOOGLE_SERVICES_JSON as JSON: {e}", file=sys.stderr)
+              sys.exit(1)
+          if "project_info" not in data or "client" not in data:
+              print("GOOGLE_SERVICES_JSON missing required Firebase fields (project_info/client)", file=sys.stderr)
+              sys.exit(1)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          clients = data.get("client", [])
+          pkg = clients[0].get("client_info", {}).get("android_client_info", {}).get("package_name") if clients else None
+          oauth_types = [o.get("client_type") for o in clients[0].get("oauth_client", [])] if clients else []
+          print(f"Configured app/google-services.json (package={pkg}, oauth_types={oauth_types})")
+          PY
           fi
-          if [ ! -f "debug.keystore" ]; then
-            if [ -f "debug.keystore.base64" ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+
+          if [ -f "debug.keystore.base64" ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64:"
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          elif [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
@@ -96,11 +122,15 @@ jobs:
             GRADLE_CMD="gradle"
           fi
 
+          VER_NAME="${{ steps.meta.outputs.tag }}"
+          VER_NAME="${VER_NAME#v}"
+          VER_CODE=$((10 + ${{ github.run_number }}))
+
           if [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ] && [ -f "my-upload-key.jks" ]; then
-            "${GRADLE_CMD}" :app:assembleRelease --no-daemon
+            "${GRADLE_CMD}" :app:assembleRelease -PappVersionCode="${VER_CODE}" -PappVersionName="${VER_NAME}" --no-daemon
             APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            "${GRADLE_CMD}" :app:assembleDebug --no-daemon
+            "${GRADLE_CMD}" :app:assembleDebug -PappVersionCode="${VER_CODE}" -PappVersionName="${VER_NAME}" --no-daemon
             APK_SOURCE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
 

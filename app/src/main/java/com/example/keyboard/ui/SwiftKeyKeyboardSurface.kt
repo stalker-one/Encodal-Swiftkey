@@ -40,22 +40,19 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.KeyboardCapslock
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,6 +102,7 @@ enum class ShiftMode { OFF, ONCE, CAPS_LOCK }
 data class KeyboardCallbacks(
     val onKeyText: (String) -> Unit,
     val onBackspace: () -> Unit,
+    val onBackspaceWord: () -> Unit,
     val onEnter: () -> Unit,
     val onSpace: () -> Unit,
     val onPredictionClick: (String) -> Unit,
@@ -118,7 +116,16 @@ data class KeyboardCallbacks(
     val onAskCopilot: (String) -> Unit,
     val onRewriteTone: (String, RewriteTone) -> Unit,
     val onComposeDraft: (String, RewriteTone) -> Unit,
+    val onTranslateText: (text: String, sourceLang: String, targetLang: String) -> Unit,
     val onReplaceEditorText: (String) -> Unit,
+    val onSelectAll: () -> Unit,
+    val onCopyAll: () -> Unit,
+    val onCutAll: () -> Unit,
+    val onMoveCursorHome: () -> Unit,
+    val onMoveCursorEnd: () -> Unit,
+    val onMoveToolbarItem: (Int, Int) -> Unit,
+    val onToggleToolbarItem: (String) -> Unit,
+    val onResetToolbarOrder: () -> Unit,
     val onPasteClipboard: (String) -> Unit,
     val onToggleClipboardPin: (ClipboardItemEntity) -> Unit,
     val onDeleteClipboard: (ClipboardItemEntity) -> Unit,
@@ -156,7 +163,6 @@ fun SwiftKeyKeyboardSurface(
     var activePanel by remember { mutableStateOf(KeyboardInlinePanel.NONE) }
     var copilotInitialTab by remember { mutableIntStateOf(0) }
     var floatingOffset by remember { mutableStateOf(Offset.Zero) }
-    var popupKeyLabel by remember { mutableStateOf<String?>(null) }
 
     val view = LocalView.current
     val context = LocalContext.current
@@ -315,6 +321,12 @@ fun SwiftKeyKeyboardSurface(
                                     copilotInitialTab = 0
                                     activePanel = if (activePanel == KeyboardInlinePanel.COPILOT_INLINE) KeyboardInlinePanel.NONE else KeyboardInlinePanel.COPILOT_INLINE
                                 }
+                                "translate" -> {
+                                    activePanel = if (activePanel == KeyboardInlinePanel.TRANSLATOR) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TRANSLATOR
+                                }
+                                "edit" -> {
+                                    activePanel = if (activePanel == KeyboardInlinePanel.TEXT_EDIT) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TEXT_EDIT
+                                }
                                 "tone" -> {
                                     copilotInitialTab = 1
                                     activePanel = KeyboardInlinePanel.COPILOT_INLINE
@@ -345,6 +357,7 @@ fun SwiftKeyKeyboardSurface(
                         KeyboardInlinePanel.EMOJI_GIF -> EmojiGifStickerPanel(
                             theme = theme,
                             topLearnedEmojis = topLearnedEmojis,
+                            longPressDelayMs = prefs.longPressDelayMs,
                             onEmojiTap = {
                                 triggerFeedback()
                                 callbacks.onEmojiClick(it)
@@ -360,6 +373,10 @@ fun SwiftKeyKeyboardSurface(
                             onBackspace = {
                                 triggerFeedback()
                                 callbacks.onBackspace()
+                            },
+                            onBackspaceWord = {
+                                triggerFeedback()
+                                callbacks.onBackspaceWord()
                             },
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
@@ -399,6 +416,74 @@ fun SwiftKeyKeyboardSurface(
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
 
+                        KeyboardInlinePanel.TRANSLATOR -> TranslatorInlinePanel(
+                            theme = theme,
+                            currentEditorText = currentEditorText,
+                            aiOutput = copilotOutput,
+                            isLoading = copilotLoading,
+                            errorMessage = copilotError,
+                            onTranslate = callbacks.onTranslateText,
+                            onInsertOutput = {
+                                callbacks.onPasteClipboard(it)
+                                activePanel = KeyboardInlinePanel.NONE
+                            },
+                            onReplaceEditorText = {
+                                callbacks.onReplaceEditorText(it)
+                                activePanel = KeyboardInlinePanel.NONE
+                            },
+                            onClose = { activePanel = KeyboardInlinePanel.NONE }
+                        )
+
+                        KeyboardInlinePanel.TEXT_EDIT -> TextEditInlinePanel(
+                            theme = theme,
+                            toolbarOrder = prefs.toolbarOrder,
+                            onArrowKey = {
+                                triggerFeedback()
+                                callbacks.onArrowKey(it)
+                            },
+                            onMoveCursorHome = {
+                                triggerFeedback()
+                                callbacks.onMoveCursorHome()
+                            },
+                            onMoveCursorEnd = {
+                                triggerFeedback()
+                                callbacks.onMoveCursorEnd()
+                            },
+                            onSelectAll = {
+                                triggerFeedback()
+                                callbacks.onSelectAll()
+                            },
+                            onCopyAll = {
+                                triggerFeedback()
+                                callbacks.onCopyAll()
+                            },
+                            onCutAll = {
+                                triggerFeedback()
+                                callbacks.onCutAll()
+                            },
+                            onPasteFromClipboard = {
+                                triggerFeedback()
+                                val latestClip = clipboardItems.firstOrNull()?.text
+                                if (!latestClip.isNullOrBlank()) {
+                                    callbacks.onPasteClipboard(latestClip)
+                                } else {
+                                    activePanel = KeyboardInlinePanel.CLIPBOARD
+                                }
+                            },
+                            onBackspaceWord = {
+                                triggerFeedback()
+                                callbacks.onBackspaceWord()
+                            },
+                            onClearAllText = {
+                                triggerFeedback()
+                                callbacks.onReplaceEditorText("")
+                            },
+                            onMoveToolbarItem = callbacks.onMoveToolbarItem,
+                            onToggleToolbarItem = callbacks.onToggleToolbarItem,
+                            onResetToolbarOrder = callbacks.onResetToolbarOrder,
+                            onClose = { activePanel = KeyboardInlinePanel.NONE }
+                        )
+
                         KeyboardInlinePanel.RESIZE_LAYOUT -> ResizeAndLayoutInlinePanel(
                             theme = theme,
                             prefs = prefs,
@@ -415,6 +500,8 @@ fun SwiftKeyKeyboardSurface(
                                 activePanel = KeyboardInlinePanel.NONE
                                 when (id) {
                                     "copilot" -> { copilotInitialTab = 0; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
+                                    "translate" -> activePanel = KeyboardInlinePanel.TRANSLATOR
+                                    "edit" -> activePanel = KeyboardInlinePanel.TEXT_EDIT
                                     "tone" -> { copilotInitialTab = 1; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
                                     "compose" -> { copilotInitialTab = 2; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
                                     "emoji", "gif" -> activePanel = KeyboardInlinePanel.EMOJI_GIF
@@ -434,6 +521,7 @@ fun SwiftKeyKeyboardSurface(
                                 keyBg = effectiveKeyBg,
                                 specialKeyBg = effectiveSpecialKeyBg,
                                 keyRowHeight = keyRowHeight,
+                                longPressDelayMs = prefs.longPressDelayMs,
                                 layoutMode = prefs.layoutMode,
                                 showNumberRow = prefs.showNumberRow,
                                 showArrowKeys = prefs.showArrowKeys,
@@ -445,36 +533,16 @@ fun SwiftKeyKeyboardSurface(
                                 onShiftModeChange = { shiftMode = it },
                                 onKeyText = callbacks.onKeyText,
                                 onBackspace = callbacks.onBackspace,
+                                onBackspaceWord = callbacks.onBackspaceWord,
                                 onEnter = callbacks.onEnter,
                                 onSpace = callbacks.onSpace,
                                 onOpenEmojiPanel = { activePanel = KeyboardInlinePanel.EMOJI_GIF },
                                 onCycleLanguage = callbacks.onCycleLanguage,
                                 onArrowKey = callbacks.onArrowKey,
                                 onSwipePathFinished = callbacks.onSwipePathFinished,
-                                onPopupKeyChanged = { popupKeyLabel = it },
                                 onFeedback = ::triggerFeedback
                             )
                         }
-                    }
-                }
-
-                // Key Popup indicator
-                AnimatedVisibility(
-                    visible = popupKeyLabel != null,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = theme.accent,
-                        shadowElevation = 6.dp
-                    ) {
-                        Text(
-                            text = popupKeyLabel.orEmpty(),
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
                     }
                 }
             }
@@ -582,6 +650,8 @@ private fun SwiftKeyTopBar(
                 toolbarOrder.forEach { id ->
                     val (icon, label) = when (id) {
                         "copilot" -> Icons.Default.AutoAwesome to "Copilot"
+                        "translate" -> Icons.Default.Translate to "Translate"
+                        "edit" -> Icons.Default.Edit to "Edit"
                         "tone" -> Icons.Default.Tune to "Tone"
                         "compose" -> Icons.Default.EditNote to "Compose"
                         "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
@@ -612,6 +682,12 @@ private fun SwiftKeyTopBar(
                             Text("Copilot", color = theme.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+                IconButton(
+                    onClick = { onToolbarAction("edit") },
+                    modifier = Modifier.size(34.dp).testTag("kb_tool_edit_quick")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit text & customize top bar", tint = theme.specialKeyText, modifier = Modifier.size(17.dp))
                 }
                 IconButton(
                     onClick = { onToolbarAction("more") },

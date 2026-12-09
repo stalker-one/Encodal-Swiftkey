@@ -155,7 +155,11 @@ class CloudSyncViewModel(
                     )
                 }
                 current.cloudClips.forEach { cc ->
-                    localRepo.saveClipboardText(cc.text)
+                    localRepo.saveOrMergeCloudClip(
+                        text = cc.text,
+                        isPinned = cc.pinned,
+                        createdAt = cc.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                    )
                 }
                 _syncMessage.value = "Restored ${current.cloudWords.size} words & ${current.cloudClips.size} clips from cloud."
             } catch (e: CancellationException) {

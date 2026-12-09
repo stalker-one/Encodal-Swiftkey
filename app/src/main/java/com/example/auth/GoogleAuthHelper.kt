@@ -110,32 +110,59 @@ fun onGoogleSignInClicked(
     }
     val clientId = resolveWebClientId(context)
     if (clientId == null) {
-        onAuthError("Google Sign-In configuration missing: google-services.json is not bundled in this build.")
+        onAuthError("Google Sign-In Web Client ID missing. Ensure GOOGLE_SERVICES_JSON includes OAuth Web client (type 3).")
         return
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
 
     scope.launch {
         try {
             val activity = context.findActivity()
                 ?: throw IllegalStateException("Activity context required for Google Sign-In")
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+
+            val primaryRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(
+                    GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                )
+                .build()
+
+            val credential = try {
+                credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (cancel: GetCredentialCancellationException) {
+                throw cancel
+            } catch (primaryErr: Throwable) {
+                Log.w(TAG, "GetSignInWithGoogleOption failed (${primaryErr.javaClass.simpleName}: ${primaryErr.message}), retrying with GetGoogleIdOption")
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
+
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type")
+                onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (t: Throwable) {
             Log.e(TAG, "Google Sign-In failed", t)
-            onAuthError(t.localizedMessage ?: "Sign in failed")
+            val detail = t.localizedMessage.orEmpty()
+            val friendly = when {
+                "10:" in detail || "DEVELOPER_ERROR" in detail || "reauth" in detail.lowercase() ->
+                    "Google Sign-In SHA-1 / OAuth mismatch. Make sure the app APK uses the matching debug.keystore SHA-1 in Firebase Console."
+                "no credentials" in detail.lowercase() ->
+                    "No Google account found on this device. Please add a Google account in Android Settings and try again."
+                else -> detail.ifBlank { "Google Sign-In failed (${t.javaClass.simpleName})." }
+            }
+            onAuthError(friendly)
         }
     }
 }

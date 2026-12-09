@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GifBox
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,6 +97,8 @@ enum class KeyboardInlinePanel {
     EMOJI_GIF,
     CLIPBOARD,
     COPILOT_INLINE,
+    TRANSLATOR,
+    TEXT_EDIT,
     MORE_TOOLS,
     RESIZE_LAYOUT
 }
@@ -103,10 +107,12 @@ enum class KeyboardInlinePanel {
 fun EmojiGifStickerPanel(
     theme: KeyboardThemeSpec,
     topLearnedEmojis: List<String>,
+    longPressDelayMs: Int = 300,
     onEmojiTap: (String) -> Unit,
     onStickerTap: (ReactionGifSticker) -> Unit,
     onKaomojiTap: (String) -> Unit,
     onBackspace: () -> Unit,
+    onBackspaceWord: () -> Unit = onBackspace,
     onClose: () -> Unit
 ) {
     var tab by remember { mutableStateOf(0) } // 0 = Emoji, 1 = GIFs/Stickers, 2 = Kaomoji
@@ -179,12 +185,14 @@ fun EmojiGifStickerPanel(
             }
 
             Spacer(Modifier.width(6.dp))
-            IconButton(
-                onClick = onBackspace,
+            RepeatableBackspaceKey(
+                bgColor = theme.specialKeyBg,
+                iconTint = theme.specialKeyText,
+                longPressDelayMs = longPressDelayMs,
+                onSingleDelete = onBackspace,
+                onWordDeleteRepeat = onBackspaceWord,
                 modifier = Modifier.size(40.dp).testTag("kb_emoji_backspace")
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "Backspace", tint = theme.specialKeyText)
-            }
+            )
         }
 
         // Tabs: Emoji | GIFs & Stickers | Kaomoji
@@ -277,7 +285,7 @@ fun EmojiGifStickerPanel(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(2.dp)
                 ) {
-                    items(filteredEmojis) { entry ->
+                    items(filteredEmojis, key = { it.emoji }) { entry ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -438,7 +446,7 @@ fun ClipboardInlinePanel(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (clip.isPinned) {
-                                Text("PINNED", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                Text("PINNED • CLOUD SAVED", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         IconButton(onClick = { onTogglePin(clip) }, modifier = Modifier.size(34.dp)) {
@@ -757,6 +765,8 @@ fun MoreToolsInlinePanel(
 ) {
     val tools = listOf(
         Triple("copilot", "Copilot AI", Icons.Default.AutoAwesome),
+        Triple("translate", "Translator", Icons.Default.Translate),
+        Triple("edit", "Text Edit", Icons.Default.Edit),
         Triple("tone", "Tone Rewrite", Icons.Default.Tune),
         Triple("compose", "AI Compose", Icons.Default.EditNote),
         Triple("emoji", "Emojis", Icons.Default.EmojiEmotions),

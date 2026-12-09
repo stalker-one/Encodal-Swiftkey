@@ -51,8 +51,23 @@ data class KeyboardPreferences(
     val githubRepoSlug: String = ""
 ) {
     companion object {
+        val ALL_TOOLBAR_TOOLS = listOf(
+            "copilot",
+            "translate",
+            "edit",
+            "tone",
+            "compose",
+            "emoji",
+            "gif",
+            "clipboard",
+            "voice",
+            "theme",
+            "resize"
+        )
         val DEFAULT_TOOLBAR_ORDER = listOf(
             "copilot",
+            "translate",
+            "edit",
             "tone",
             "compose",
             "emoji",
@@ -108,7 +123,14 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val toolbarOrder = if (toolbarRaw.isNullOrBlank()) {
             KeyboardPreferences.DEFAULT_TOOLBAR_ORDER
         } else {
-            toolbarRaw.split(",").filter { it.isNotBlank() }
+            val saved = toolbarRaw.split(",").filter { it.isNotBlank() }.toMutableList()
+            // Ensure newly added core tools ('translate', 'edit') are surfaced if user still has the legacy default set
+            if ("translate" !in saved && "edit" !in saved && saved.containsAll(listOf("copilot", "emoji", "clipboard"))) {
+                val copilotIdx = saved.indexOf("copilot").coerceAtLeast(0)
+                saved.add((copilotIdx + 1).coerceAtMost(saved.size), "edit")
+                saved.add((copilotIdx + 1).coerceAtMost(saved.size), "translate")
+            }
+            saved
         }
 
         KeyboardPreferences(
@@ -257,6 +279,27 @@ class KeyboardPreferencesRepository(private val context: Context) {
                 list.add(toIndex, item)
                 prefs[Keys.TOOLBAR_ORDER] = list.joinToString(",")
             }
+        }
+    }
+
+    suspend fun toggleToolbarItem(toolId: String) {
+        context.swiftKeyDataStore.edit { prefs ->
+            val list = (prefs[Keys.TOOLBAR_ORDER]?.split(",")?.filter { it.isNotBlank() }
+                ?: KeyboardPreferences.DEFAULT_TOOLBAR_ORDER).toMutableList()
+            if (toolId in list) {
+                if (list.size > 2) {
+                    list.remove(toolId)
+                }
+            } else {
+                list.add(toolId)
+            }
+            prefs[Keys.TOOLBAR_ORDER] = list.joinToString(",")
+        }
+    }
+
+    suspend fun resetToolbarOrder() {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.TOOLBAR_ORDER] = KeyboardPreferences.DEFAULT_TOOLBAR_ORDER.joinToString(",")
         }
     }
 

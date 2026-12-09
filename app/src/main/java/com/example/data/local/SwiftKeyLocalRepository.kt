@@ -96,14 +96,46 @@ class SwiftKeyLocalRepository(
         dao.clearBigrams()
     }
 
-    suspend fun saveClipboardText(text: String) {
+    suspend fun saveClipboardText(text: String): ClipboardItemEntity? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        dao.insertClipboardItem(ClipboardItemEntity(text = trimmed))
+        if (trimmed.isEmpty()) return null
+        val existing = dao.getClipboardItemByText(trimmed)
+        val now = System.currentTimeMillis()
+        return if (existing != null) {
+            dao.updateClipboardPinnedAndTime(existing.id, existing.isPinned, now)
+            existing.copy(createdAt = now)
+        } else {
+            val entity = ClipboardItemEntity(text = trimmed, createdAt = now)
+            val newId = dao.insertClipboardItem(entity)
+            entity.copy(id = newId)
+        }
     }
 
-    suspend fun toggleClipboardPin(id: Long, currentPinned: Boolean) {
-        dao.setClipboardPinned(id, !currentPinned)
+    suspend fun saveOrMergeCloudClip(text: String, isPinned: Boolean, createdAt: Long = System.currentTimeMillis()) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val existing = dao.getClipboardItemByText(trimmed)
+        if (existing != null) {
+            if (isPinned && !existing.isPinned) {
+                dao.setClipboardPinned(existing.id, true)
+            }
+        } else {
+            dao.insertClipboardItem(
+                ClipboardItemEntity(
+                    text = trimmed,
+                    isPinned = isPinned,
+                    createdAt = createdAt
+                )
+            )
+        }
+    }
+
+    suspend fun getPinnedClipboardItems(): List<ClipboardItemEntity> = dao.getPinnedClipboardItems()
+
+    suspend fun toggleClipboardPin(id: Long, currentPinned: Boolean): ClipboardItemEntity? {
+        val nextPinned = !currentPinned
+        dao.setClipboardPinned(id, nextPinned)
+        return dao.getClipboardItemById(id)
     }
 
     suspend fun deleteClipboardItem(id: Long) = dao.deleteClipboardItem(id)

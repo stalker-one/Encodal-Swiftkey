@@ -54,14 +54,26 @@ interface SwiftKeyDao {
     suspend fun upsertEmojiAffinity(entity: EmojiAffinityEntity)
 
     // Clipboard
-    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 40")
+    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 60")
     fun observeClipboardItems(): Flow<List<ClipboardItemEntity>>
 
+    @Query("SELECT * FROM clipboard_items WHERE id = :id LIMIT 1")
+    suspend fun getClipboardItemById(id: Long): ClipboardItemEntity?
+
+    @Query("SELECT * FROM clipboard_items WHERE text = :text LIMIT 1")
+    suspend fun getClipboardItemByText(text: String): ClipboardItemEntity?
+
+    @Query("SELECT * FROM clipboard_items WHERE isPinned = 1 ORDER BY createdAt DESC")
+    suspend fun getPinnedClipboardItems(): List<ClipboardItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertClipboardItem(item: ClipboardItemEntity)
+    suspend fun insertClipboardItem(item: ClipboardItemEntity): Long
 
     @Query("UPDATE clipboard_items SET isPinned = :pinned WHERE id = :id")
     suspend fun setClipboardPinned(id: Long, pinned: Boolean)
+
+    @Query("UPDATE clipboard_items SET isPinned = :pinned, createdAt = :createdAt WHERE id = :id")
+    suspend fun updateClipboardPinnedAndTime(id: Long, pinned: Boolean, createdAt: Long)
 
     @Query("DELETE FROM clipboard_items WHERE id = :id")
     suspend fun deleteClipboardItem(id: Long)

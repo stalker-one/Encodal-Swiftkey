@@ -510,6 +510,7 @@ fun HomeScreen(
             callbacks = KeyboardCallbacks(
                 onKeyText = viewModel::onSandboxKeyText,
                 onBackspace = viewModel::onSandboxBackspace,
+                onBackspaceWord = viewModel::onSandboxBackspaceWord,
                 onEnter = viewModel::onSandboxEnter,
                 onSpace = viewModel::onSandboxSpace,
                 onPredictionClick = viewModel::onSandboxPredictionClick,
@@ -530,7 +531,27 @@ fun HomeScreen(
                 onAskCopilot = viewModel::runInlineCopilotAsk,
                 onRewriteTone = viewModel::runInlineToneRewrite,
                 onComposeDraft = viewModel::runInlineCompose,
+                onTranslateText = viewModel::runInlineTranslate,
                 onReplaceEditorText = viewModel::replaceSandboxText,
+                onSelectAll = {
+                    if (sandboxText.isNotBlank()) {
+                        viewModel.copySandboxToClipboard()
+                        onShowSnackbar("Selected & copied playground text")
+                    }
+                },
+                onCopyAll = {
+                    viewModel.copySandboxToClipboard()
+                    onShowSnackbar("Copied to SwiftKey Clipboard")
+                },
+                onCutAll = {
+                    viewModel.cutSandboxText()
+                    onShowSnackbar("Cut to SwiftKey Clipboard")
+                },
+                onMoveCursorHome = {},
+                onMoveCursorEnd = {},
+                onMoveToolbarItem = viewModel::moveToolbarItem,
+                onToggleToolbarItem = viewModel::toggleToolbarItem,
+                onResetToolbarOrder = viewModel::resetToolbarOrder,
                 onPasteClipboard = viewModel::pasteToSandbox,
                 onToggleClipboardPin = viewModel::toggleClipboardPin,
                 onDeleteClipboard = viewModel::deleteClipboardItem,

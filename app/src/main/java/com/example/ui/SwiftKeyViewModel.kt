@@ -32,6 +32,7 @@ import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.data.remote.PinnedClipboardSyncManager
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.LanguageCatalog
@@ -85,6 +86,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     private val prefsRepo = KeyboardPreferencesRepository(appContext)
     private val localRepo = SwiftKeyLocalRepository(appContext)
+    private val pinnedClipboardSyncManager = PinnedClipboardSyncManager(appContext, localRepo)
     private val predictionEngine = PredictionAndSwipeEngine(localRepo)
     private val aiRepo = SwiftKeyAiRepository()
 
@@ -141,11 +143,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private val _chatState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val chatState: StateFlow<AiStreamState> = _chatState.asStateFlow()
 
-    // Rewrite & Compose state
+    // Rewrite, Compose & Translate state
     private val _rewriteState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val rewriteState: StateFlow<AiStreamState> = _rewriteState.asStateFlow()
     private val _composeState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val composeState: StateFlow<AiStreamState> = _composeState.asStateFlow()
+    private val _translateState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
+    val translateState: StateFlow<AiStreamState> = _translateState.asStateFlow()
 
     // SmartFix state
     private val _smartFixResult = MutableStateFlow<SmartFixResult?>(null)
@@ -174,14 +178,17 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var predictionJob: Job? = null
     private var inlineAiJob: Job? = null
     private var chatJob: Job? = null
     private var rewriteJob: Job? = null
     private var composeJob: Job? = null
+    private var translateJob: Job? = null
 
     init {
         refreshImeStatus()
         refreshPredictions()
+        pinnedClipboardSyncManager.startAutoSyncIfSignedIn(viewModelScope)
         autoCheckGitHubReleaseOnStartup()
     }
 
@@ -238,6 +245,27 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _sandboxText.value = current.dropLast(1)
             refreshPredictions()
         }
+    }
+
+    fun onSandboxBackspaceWord() {
+        val current = _sandboxText.value
+        if (current.isEmpty()) return
+        var i = current.length
+        while (i > 0 && current[i - 1].isWhitespace()) {
+            i--
+        }
+        if (i > 0) {
+            val isWordChar = current[i - 1].isLetterOrDigit() || current[i - 1] == '\''
+            if (isWordChar) {
+                while (i > 0 && (current[i - 1].isLetterOrDigit() || current[i - 1] == '\'')) {
+                    i--
+                }
+            } else {
+                i--
+            }
+        }
+        _sandboxText.value = current.substring(0, i)
+        refreshPredictions()
     }
 
     fun onSandboxSpace() {
@@ -347,6 +375,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         refreshPredictions()
     }
 
+    fun cutSandboxText() {
+        val text = _sandboxText.value
+        if (text.isBlank()) return
+        copySandboxToClipboard()
+        _sandboxText.value = ""
+        refreshPredictions()
+    }
+
     fun replaceSandboxText(text: String) {
         _sandboxText.value = text
         refreshPredictions()
@@ -380,7 +416,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshPredictions() {
-        viewModelScope.launch {
+        predictionJob?.cancel()
+        predictionJob = viewModelScope.launch {
             val text = _sandboxText.value
             val token = extractCurrentToken(text)
             val prev = extractPreviousWord(text.dropLast(token.length))
@@ -393,7 +430,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Inline Keyboard Copilot
+    // Inline Keyboard Copilot & Translator
     fun runInlineCopilotAsk(prompt: String) {
         launchInlineAi { aiRepo.streamCopilotChat(emptyList(), prompt) }
     }
@@ -406,6 +443,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun runInlineCompose(topic: String, tone: RewriteTone) {
         val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
         launchInlineAi { aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName) }
+    }
+
+    fun runInlineTranslate(text: String, sourceLang: String, targetLang: String) {
+        if (text.isBlank()) return
+        launchInlineAi { aiRepo.streamTranslation(text, sourceLang, targetLang) }
     }
 
     private fun launchInlineAi(streamBlock: () -> kotlinx.coroutines.flow.Flow<String>) {
@@ -513,6 +555,32 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             } catch (e: Exception) {
                 Log.e(TAG, "Compose failed", e)
                 _composeState.value = AiStreamState.Error(e.localizedMessage ?: "Compose failed.")
+            }
+        }
+    }
+
+    // Studio Translator (All Languages)
+    fun translateInStudio(text: String, sourceLang: String, targetLang: String) {
+        if (text.isBlank()) return
+        translateJob?.cancel()
+        translateJob = viewModelScope.launch {
+            _translateState.value = AiStreamState.Loading
+            try {
+                var finalOut = ""
+                aiRepo.streamTranslation(text, sourceLang, targetLang).collectLatest { chunk ->
+                    finalOut = chunk
+                    _translateState.value = AiStreamState.Streaming(chunk)
+                }
+                _translateState.value = if (finalOut.isNotBlank()) {
+                    AiStreamState.Success(finalOut)
+                } else {
+                    AiStreamState.Error("Model returned an empty translation.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Translation failed", e)
+                _translateState.value = AiStreamState.Error(e.localizedMessage ?: "Translation failed.")
             }
         }
     }
@@ -737,6 +805,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.moveToolbarItem(fromIndex, toIndex) }
     }
 
+    fun toggleToolbarItem(toolId: String) {
+        viewModelScope.launch { prefsRepo.toggleToolbarItem(toolId) }
+    }
+
+    fun resetToolbarOrder() {
+        viewModelScope.launch { prefsRepo.resetToolbarOrder() }
+    }
+
     fun addCustomLearnedSlang(word: String) {
         val clean = word.trim()
         if (clean.length < 2) return
@@ -755,11 +831,19 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleClipboardPin(clip: ClipboardItemEntity) {
-        viewModelScope.launch { localRepo.toggleClipboardPin(clip.id, clip.isPinned) }
+        viewModelScope.launch {
+            val updated = localRepo.toggleClipboardPin(clip.id, clip.isPinned)
+            if (updated != null) {
+                pinnedClipboardSyncManager.pushClipboardPinChange(updated)
+            }
+        }
     }
 
     fun deleteClipboardItem(clip: ClipboardItemEntity) {
-        viewModelScope.launch { localRepo.deleteClipboardItem(clip.id) }
+        viewModelScope.launch {
+            localRepo.deleteClipboardItem(clip.id)
+            pinnedClipboardSyncManager.pushClipboardDeleted(clip)
+        }
     }
 
     fun clearUnpinnedClipboard() {

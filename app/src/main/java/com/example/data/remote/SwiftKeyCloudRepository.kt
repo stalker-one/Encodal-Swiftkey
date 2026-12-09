@@ -228,11 +228,11 @@ class SwiftKeyCloudRepository(
     }
 
     suspend fun syncClipboardClip(clip: ClipboardItemEntity): Result<Unit> {
-        val docId = "clip_${clip.id.coerceAtLeast(1L)}"
+        val cleanText = clip.text.trim().take(2000)
+        val docId = clipDocIdForText(cleanText)
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/clipboard_clips/$docId"
         return try {
             val uid = requireUserId()
-            val cleanText = clip.text.trim().take(2000)
             require(cleanText.isNotEmpty()) { "Clipboard text must not be blank" }
             val docRef = db.collection("users").document(uid).collection("clipboard_clips").document(docId)
             docPath = docRef.path
@@ -266,6 +266,12 @@ class SwiftKeyCloudRepository(
         }
     }
 
+    suspend fun deleteCloudClipboardClipByText(text: String): Result<Unit> {
+        val cleanText = text.trim().take(2000)
+        if (cleanText.isEmpty()) return Result.success(Unit)
+        return deleteCloudClipboardClip(clipDocIdForText(cleanText))
+    }
+
     suspend fun deleteCloudClipboardClip(clipId: String): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/clipboard_clips/$clipId"
         return try {
@@ -286,5 +292,14 @@ class SwiftKeyCloudRepository(
     private fun sanitizeDocId(raw: String): String {
         val cleaned = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
         return cleaned.ifBlank { "item_${System.currentTimeMillis()}" }
+    }
+
+    companion object {
+        fun clipDocIdForText(text: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.trim().toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+            return "clip_$hex"
+        }
     }
 }

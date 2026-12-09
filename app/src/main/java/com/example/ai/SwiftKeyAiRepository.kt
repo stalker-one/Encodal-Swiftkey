@@ -293,6 +293,28 @@ class SwiftKeyAiRepository {
         emitStreamedPrompt(prompt) { emit(it) }
     }
 
+    fun streamTranslation(
+        text: String,
+        sourceLanguageName: String,
+        targetLanguageName: String
+    ): Flow<String> = flow {
+        val sourceInstruction = if (sourceLanguageName.equals("Auto-Detect", ignoreCase = true)) {
+            "Automatically detect the source language"
+        } else {
+            "Translate from $sourceLanguageName"
+        }
+        val prompt = """
+            $sourceInstruction and translate the following text accurately into $targetLanguageName.
+            Preserve the natural tone, meaning, punctuation, and emojis.
+            Return ONLY the translated text without quotes, labels, pronunciation notes, or explanation.
+
+            Text:
+            $text
+        """.trimIndent()
+
+        emitStreamedPrompt(prompt) { emit(it) }
+    }
+
     private suspend fun emitStreamedPrompt(
         prompt: String,
         onAccumulated: suspend (String) -> Unit

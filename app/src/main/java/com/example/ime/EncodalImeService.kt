@@ -39,6 +39,7 @@ import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.data.remote.PinnedClipboardSyncManager
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.LanguageCatalog
@@ -71,6 +72,7 @@ class EncodalImeService :
 
     private lateinit var prefsRepo: KeyboardPreferencesRepository
     private lateinit var localRepo: SwiftKeyLocalRepository
+    private lateinit var pinnedClipboardSyncManager: PinnedClipboardSyncManager
     private lateinit var predictionEngine: PredictionAndSwipeEngine
     private val aiRepo by lazy { SwiftKeyAiRepository() }
 
@@ -82,6 +84,7 @@ class EncodalImeService :
     private var copilotLoading by mutableStateOf(false)
     private var copilotError by mutableStateOf<String?>(null)
     private var isVoiceListening by mutableStateOf(false)
+    private var predictionJob: Job? = null
     private var aiJob: Job? = null
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -93,7 +96,9 @@ class EncodalImeService :
 
         prefsRepo = KeyboardPreferencesRepository(applicationContext)
         localRepo = SwiftKeyLocalRepository(applicationContext)
+        pinnedClipboardSyncManager = PinnedClipboardSyncManager(applicationContext, localRepo)
         predictionEngine = PredictionAndSwipeEngine(localRepo)
+        pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
     }
 
     override fun onCreateInputView(): View {
@@ -142,6 +147,7 @@ class EncodalImeService :
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
         currentWordBuffer.clear()
+        pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
         syncEditorPreview()
         refreshPredictions()
     }
@@ -174,6 +180,33 @@ class EncodalImeService :
             if (currentWordBuffer.isNotEmpty()) {
                 currentWordBuffer.deleteCharAt(currentWordBuffer.lastIndex)
             }
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onBackspaceWord = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+            if (before.isNotEmpty()) {
+                var i = before.length
+                while (i > 0 && before[i - 1].isWhitespace()) {
+                    i--
+                }
+                if (i > 0) {
+                    val isWordChar = before[i - 1].isLetterOrDigit() || before[i - 1] == '\''
+                    if (isWordChar) {
+                        while (i > 0 && (before[i - 1].isLetterOrDigit() || before[i - 1] == '\'')) {
+                            i--
+                        }
+                    } else {
+                        i--
+                    }
+                }
+                val delCount = (before.length - i).coerceAtLeast(1)
+                ic.deleteSurroundingText(delCount, 0)
+            } else {
+                ic.deleteSurroundingText(1, 0)
+            }
+            currentWordBuffer.clear()
             syncEditorPreview()
             refreshPredictions(prefs)
         },
@@ -271,6 +304,9 @@ class EncodalImeService :
                 aiRepo.streamComposeDraft(topic, tone, com.example.ai.ComposeFormat.MESSAGE, com.example.ai.ComposeLength.SHORT)
             }
         },
+        onTranslateText = { text, sourceLang, targetLang ->
+            runAiFlow { aiRepo.streamTranslation(text, sourceLang, targetLang) }
+        },
         onReplaceEditorText = { newText ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             val before = ic.getTextBeforeCursor(2000, 0)?.length ?: 0
@@ -279,15 +315,63 @@ class EncodalImeService :
             ic.commitText(newText, 1)
             syncEditorPreview()
         },
+        onSelectAll = {
+            currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+        },
+        onCopyAll = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val selected = ic.getSelectedText(0)?.toString()
+            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+            ic.performContextMenuAction(android.R.id.copy)
+            if (text.isNotBlank()) {
+                serviceScope.launch { localRepo.saveClipboardText(text) }
+            }
+        },
+        onCutAll = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val selected = ic.getSelectedText(0)?.toString()
+            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+            val performed = ic.performContextMenuAction(android.R.id.cut)
+            if (!performed || selected.isNullOrBlank()) {
+                val before = ic.getTextBeforeCursor(2000, 0)?.length ?: 0
+                val after = ic.getTextAfterCursor(2000, 0)?.length ?: 0
+                if (before + after > 0) ic.deleteSurroundingText(before, after)
+            }
+            if (text.isNotBlank()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+                serviceScope.launch { localRepo.saveClipboardText(text) }
+            }
+            syncEditorPreview()
+        },
+        onMoveCursorHome = { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME) },
+        onMoveCursorEnd = { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END) },
+        onMoveToolbarItem = { from, to ->
+            serviceScope.launch { prefsRepo.moveToolbarItem(from, to) }
+        },
+        onToggleToolbarItem = { toolId ->
+            serviceScope.launch { prefsRepo.toggleToolbarItem(toolId) }
+        },
+        onResetToolbarOrder = {
+            serviceScope.launch { prefsRepo.resetToolbarOrder() }
+        },
         onPasteClipboard = { text ->
             currentInputConnection?.commitText(text, 1)
             syncEditorPreview()
         },
         onToggleClipboardPin = { clip ->
-            serviceScope.launch { localRepo.toggleClipboardPin(clip.id, clip.isPinned) }
+            serviceScope.launch {
+                val updated = localRepo.toggleClipboardPin(clip.id, clip.isPinned)
+                if (updated != null) {
+                    pinnedClipboardSyncManager.pushClipboardPinChange(updated)
+                }
+            }
         },
         onDeleteClipboard = { clip ->
-            serviceScope.launch { localRepo.deleteClipboardItem(clip.id) }
+            serviceScope.launch {
+                localRepo.deleteClipboardItem(clip.id)
+                pinnedClipboardSyncManager.pushClipboardDeleted(clip)
+            }
         },
         onClearUnpinnedClipboard = {
             serviceScope.launch { localRepo.clearUnpinnedClipboard() }
@@ -320,7 +404,8 @@ class EncodalImeService :
     }
 
     private fun refreshPredictions(prefs: KeyboardPreferences? = null) {
-        serviceScope.launch {
+        predictionJob?.cancel()
+        predictionJob = serviceScope.launch {
             val activeLangs = prefs?.activeLanguageCodes ?: listOf("en_us")
             val autoCorrect = prefs?.autoCorrectEnabled ?: true
             predictionsState = predictionEngine.predict(

@@ -1,5 +1,6 @@
 package com.example.keyboard.engine
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.keyboard.model.EmojiAndGifCatalog
@@ -8,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
+@Immutable
 data class PredictionResult(
     val left: String,
     val center: String,
@@ -19,6 +21,15 @@ data class PredictionResult(
 class PredictionAndSwipeEngine(
     private val localRepo: SwiftKeyLocalRepository
 ) {
+    private val emojiKeywordMap: Map<String, String> by lazy {
+        buildMap {
+            for (entry in EmojiAndGifCatalog.emojis) {
+                for (kw in entry.keywords) {
+                    putIfAbsent(kw, entry.emoji)
+                }
+            }
+        }
+    }
     private val coreWordsByLang: Map<String, List<String>> = mapOf(
         "en" to listOf(
             "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not", "on", "with",
@@ -273,9 +284,7 @@ class PredictionAndSwipeEngine(
         if (wordLower.isBlank()) return null
         val learned = localRepo.queryLearnedEmojisForWord(wordLower).firstOrNull()
         if (learned != null) return learned
-        return EmojiAndGifCatalog.emojis.firstOrNull { entry ->
-            entry.keywords.any { it == wordLower }
-        }?.emoji
+        return emojiKeywordMap[wordLower]
     }
 
     private fun nearestKeyChar(point: Offset): Char {
