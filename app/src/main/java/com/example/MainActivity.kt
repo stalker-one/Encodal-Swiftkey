@@ -62,6 +62,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOutFromGoogle
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.SwiftKeyViewModel
+import com.example.ui.components.AppUpdateModal
 import com.example.ui.screens.AiStudioScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
@@ -179,6 +180,9 @@ private fun EncodalSwiftKeyApp(
     val scope = rememberCoroutineScope()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: SwiftKeyDest.HOME.route
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
 
     val startRoute = if (initialRoute in SwiftKeyDest.entries.map { it.route }) {
         initialRoute!!
@@ -259,6 +263,7 @@ private fun EncodalSwiftKeyApp(
                             HomeScreen(
                                 viewModel = viewModel,
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
+                                onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
                             )
                         }
@@ -292,12 +297,23 @@ private fun EncodalSwiftKeyApp(
                                 userDisplayName = currentUser.displayName,
                                 userEmail = currentUser.email,
                                 onSignOut = onSignOut,
+                                onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (showUpdateModal) {
+            AppUpdateModal(
+                configuredRepoSlug = prefs.githubRepoSlug,
+                updateState = updateCheckState,
+                onSaveAndCheckRepo = viewModel::checkForGitHubUpdate,
+                onDismiss = viewModel::dismissUpdateModal,
+                onShowSnackbar = ::showMessage
+            )
         }
     }
 }

@@ -36,6 +36,8 @@ import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.LanguageCatalog
 import com.example.keyboard.model.ReactionGifSticker
+import com.example.ui.components.UpdateCheckUiState
+import com.example.update.GitHubReleaseUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,6 +168,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private val _contactSuggestions = MutableStateFlow<List<String>>(emptyList())
     val contactSuggestions: StateFlow<List<String>> = _contactSuggestions.asStateFlow()
 
+    private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+    private val _showUpdateModal = MutableStateFlow(false)
+    val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var inlineAiJob: Job? = null
     private var chatJob: Job? = null
@@ -174,6 +182,22 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     init {
         refreshImeStatus()
         refreshPredictions()
+        autoCheckGitHubReleaseOnStartup()
+    }
+
+    private fun autoCheckGitHubReleaseOnStartup() {
+        viewModelScope.launch {
+            val configuredRepo = runCatching { prefsRepo.preferences.first().githubRepoSlug }.getOrDefault("")
+            if (configuredRepo.isNotBlank()) {
+                val res = GitHubReleaseUpdater.fetchLatestRelease(configuredRepo)
+                res.getOrNull()?.let { release ->
+                    _updateCheckState.value = UpdateCheckUiState.Available(release)
+                    if (release.isNewerThanCurrent) {
+                        _showUpdateModal.value = true
+                    }
+                }
+            }
+        }
     }
 
     fun refreshImeStatus() {
@@ -729,6 +753,31 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun clearUnpinnedClipboard() {
         viewModelScope.launch { localRepo.clearUnpinnedClipboard() }
+    }
+
+    fun openUpdateModal() {
+        _showUpdateModal.value = true
+        val configuredRepo = prefs.value.githubRepoSlug
+        if (configuredRepo.isNotBlank() && _updateCheckState.value is UpdateCheckUiState.Idle) {
+            checkForGitHubUpdate(configuredRepo)
+        }
+    }
+
+    fun dismissUpdateModal() {
+        _showUpdateModal.value = false
+    }
+
+    fun checkForGitHubUpdate(repoSlugInput: String) {
+        val clean = repoSlugInput.trim()
+        viewModelScope.launch {
+            prefsRepo.setGithubRepoSlug(clean)
+            _updateCheckState.value = UpdateCheckUiState.Checking
+            val res = GitHubReleaseUpdater.fetchLatestRelease(clean)
+            _updateCheckState.value = res.fold(
+                onSuccess = { UpdateCheckUiState.Available(it) },
+                onFailure = { UpdateCheckUiState.Error(it.localizedMessage ?: "Failed to check GitHub releases") }
+            )
+        }
     }
 
     override fun onCleared() {

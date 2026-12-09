@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.CloudUiState
@@ -79,6 +81,7 @@ fun SettingsScreen(
     userDisplayName: String?,
     userEmail: String?,
     onSignOut: () -> Unit,
+    onOpenUpdateModal: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -478,6 +481,36 @@ fun SettingsScreen(
                         Text("Uses privacy-safe Android Photo Picker (no storage permission needed)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Default.CheckCircle, contentDescription = "Private Photo Picker", tint = AccentEmerald)
+                }
+            }
+        }
+
+        // App Updates & What's New
+        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.NewReleases, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("What's New & App Updates", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (prefs.githubRepoSlug.isNotBlank()) {
+                                "v${BuildConfig.VERSION_NAME} • Repo: ${prefs.githubRepoSlug}"
+                            } else {
+                                "v${BuildConfig.VERSION_NAME} • GitHub Releases APK Updater"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Button(
+                    onClick = onOpenUpdateModal,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_open_update_modal_btn")
+                ) {
+                    Icon(Icons.Default.NewReleases, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open What's New & Check APK Updates")
                 }
             }
         }

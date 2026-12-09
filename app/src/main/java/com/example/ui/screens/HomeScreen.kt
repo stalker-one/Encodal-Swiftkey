@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.SwitchAccount
@@ -93,6 +94,7 @@ import com.example.ui.theme.SwiftKeyMidnight
 fun HomeScreen(
     viewModel: SwiftKeyViewModel,
     onNavigateToThemes: () -> Unit,
+    onOpenUpdateModal: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -218,6 +220,16 @@ fun HomeScreen(
                                     Icons.Default.CheckCircle,
                                     contentDescription = "Active",
                                     tint = AccentEmerald
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenUpdateModal,
+                                modifier = Modifier.testTag("home_whats_new_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.NewReleases,
+                                    contentDescription = "What's New and Updates",
+                                    tint = SwiftKeyCyan
                                 )
                             }
                         }

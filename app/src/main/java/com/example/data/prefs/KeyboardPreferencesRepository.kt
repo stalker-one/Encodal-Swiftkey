@@ -43,7 +43,8 @@ data class KeyboardPreferences(
     val toolbarOrder: List<String> = DEFAULT_TOOLBAR_ORDER,
     val totalWordsTyped: Int = 0,
     val totalSwipesCompleted: Int = 0,
-    val totalKeystrokesSaved: Int = 0
+    val totalKeystrokesSaved: Int = 0,
+    val githubRepoSlug: String = ""
 ) {
     companion object {
         val DEFAULT_TOOLBAR_ORDER = listOf(
@@ -84,6 +85,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val TOTAL_WORDS_TYPED = intPreferencesKey("total_words_typed")
         val TOTAL_SWIPES = intPreferencesKey("total_swipes")
         val TOTAL_SAVED_KEYS = intPreferencesKey("total_saved_keys")
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -122,7 +124,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
             toolbarOrder = toolbarOrder,
             totalWordsTyped = prefs[Keys.TOTAL_WORDS_TYPED] ?: 0,
             totalSwipesCompleted = prefs[Keys.TOTAL_SWIPES] ?: 0,
-            totalKeystrokesSaved = prefs[Keys.TOTAL_SAVED_KEYS] ?: 0
+            totalKeystrokesSaved = prefs[Keys.TOTAL_SAVED_KEYS] ?: 0,
+            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: ""
         )
     }
 
@@ -236,6 +239,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
             prefs[Keys.TOTAL_WORDS_TYPED] = (prefs[Keys.TOTAL_WORDS_TYPED] ?: 0) + wordsDelta
             prefs[Keys.TOTAL_SWIPES] = (prefs[Keys.TOTAL_SWIPES] ?: 0) + swipesDelta
             prefs[Keys.TOTAL_SAVED_KEYS] = (prefs[Keys.TOTAL_SAVED_KEYS] ?: 0) + savedKeysDelta
+        }
+    }
+
+    suspend fun setGithubRepoSlug(slug: String) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.GITHUB_REPO_SLUG] = slug.trim()
         }
     }
 }
