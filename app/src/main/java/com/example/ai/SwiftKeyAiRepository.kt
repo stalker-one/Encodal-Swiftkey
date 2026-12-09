@@ -1,0 +1,468 @@
+package com.example.ai
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "SwiftKeyAiRepo"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_TIMEOUT_MS = 60_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+enum class RewriteTone(val label: String, val instruction: String) {
+    PROFESSIONAL("Professional", "Clear, executive, polished, and business-appropriate"),
+    CASUAL("Casual", "Friendly, relaxed, everyday conversational tone"),
+    POLITE("Polite", "Warm, courteous, empathetic, and tactful"),
+    SOCIAL("Social Post", "Engaging, punchy, expressive with tasteful emojis"),
+    WITTY("Witty", "Clever, playful, lighthearted humor"),
+    CONCISE("Concise", "Direct, brief, punchy, removing filler words")
+}
+
+enum class ComposeFormat(val label: String) {
+    MESSAGE("Message"),
+    EMAIL("Email"),
+    PARAGRAPH("Paragraph"),
+    SOCIAL_POST("Social Post"),
+    BULLET_POINTS("Bullet Points")
+}
+
+enum class ComposeLength(val label: String, val guidance: String) {
+    SHORT("Short", "2 to 3 crisp sentences"),
+    MEDIUM("Medium", "1 well-structured paragraph (4 to 6 sentences)"),
+    LONG("Long", "2 to 3 thorough paragraphs")
+}
+
+enum class AiArtStyle(val label: String, val promptSuffix: String) {
+    MEME("Viral Meme", "expressive hilarious internet meme style, vibrant colors, crisp composition"),
+    STICKER("Keyboard Sticker", "cute die-cut vinyl sticker illustration with thick white outline on clean solid dark background"),
+    RENDER_3D("3D Render", "glossy playful 3D Pixar-style render, studio lighting, rich colors"),
+    PIXEL_ART("Pixel Art", "crisp retro 16-bit pixel art aesthetic, vibrant palette"),
+    COMIC("Comic Pop", "bold comic book pop-art illustration, dynamic ink lines and halftone shading"),
+    WATERCOLOR("Watercolor", "expressive modern digital watercolor painting, luminous colors")
+}
+
+data class SmartFixResult(
+    val correctedText: String,
+    val quickReplies: List<String>,
+    val suggestedEmojis: List<String>
+)
+
+class SwiftKeyAiRepository {
+
+    private fun createTextModel(
+        modelName: String,
+        level: ThinkingLevel,
+        systemInstructionText: String
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        },
+        systemInstruction = content { text(systemInstructionText) }
+    )
+
+    private val primaryCopilotModel by lazy {
+        createTextModel(
+            modelName = "gemini-4-hydrogen",
+            level = ThinkingLevel.LOW,
+            systemInstructionText = "You are Copilot inside Encodal SwiftKey, an intelligent mobile keyboard AI companion. Give crisp, helpful, ready-to-send answers tailored to messaging, writing, summarizing, and translating on mobile."
+        )
+    }
+
+    private val fallbackCopilotModel by lazy {
+        createTextModel(
+            modelName = "gemini-3.5-flash-lite",
+            level = ThinkingLevel.MINIMAL,
+            systemInstructionText = "You are Copilot inside Encodal SwiftKey, an intelligent mobile keyboard AI companion. Give crisp, helpful, ready-to-send answers tailored to messaging, writing, summarizing, and translating on mobile."
+        )
+    }
+
+    private val smartFixSchema = Schema.obj(
+        properties = mapOf(
+            "correctedText" to Schema.string(description = "Proofread and grammar-corrected version of the user's text"),
+            "quickReplies" to Schema.array(
+                items = Schema.string(),
+                description = "Three short, natural reply or continuation suggestions"
+            ),
+            "suggestedEmojis" to Schema.array(
+                items = Schema.string(),
+                description = "Four fitting single emojis for the message"
+            )
+        )
+    )
+
+    private fun smartFixConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = smartFixSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primarySmartFixModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = smartFixConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackSmartFixModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = smartFixConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val imageModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-nano-banana-2.1",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+            }
+        )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryCopilotModel,
+        fallback: GenerativeModel = fallbackCopilotModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    fun streamCopilotChat(
+        history: List<Pair<Boolean, String>>,
+        userMessage: String
+    ): Flow<String> = flow {
+        val sdkHistory: List<Content> = history.map { (isUser, text) ->
+            content(if (isUser) "user" else "model") { text(text) }
+        }
+        val accumulated = StringBuilder()
+        var emittedFromPrimary = false
+        try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                val chat = primaryCopilotModel.startChat(history = sdkHistory)
+                chat.sendMessageStream(userMessage).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        emittedFromPrimary = true
+                        accumulated.append(delta)
+                        emit(accumulated.toString())
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (emittedFromPrimary && accumulated.isNotBlank()) return@flow
+            Log.w(TAG, "Copilot primary timed out; falling back", e)
+            val fallbackAccumulated = StringBuilder()
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                val chat = fallbackCopilotModel.startChat(history = sdkHistory)
+                chat.sendMessageStream(userMessage).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        fallbackAccumulated.append(delta)
+                        emit(fallbackAccumulated.toString())
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e) || (emittedFromPrimary && accumulated.isNotBlank())) {
+                throw e
+            }
+            Log.w(TAG, "Copilot primary failed transiently; falling back", e)
+            val fallbackAccumulated = StringBuilder()
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                val chat = fallbackCopilotModel.startChat(history = sdkHistory)
+                chat.sendMessageStream(userMessage).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        fallbackAccumulated.append(delta)
+                        emit(fallbackAccumulated.toString())
+                    }
+                }
+            }
+        }
+    }
+
+    fun streamToneRewrite(
+        sourceText: String,
+        tone: RewriteTone,
+        languageName: String = "English"
+    ): Flow<String> = flow {
+        val prompt = """
+            Rewrite the following text in $languageName using a ${tone.label} tone (${tone.instruction}).
+            Return ONLY the rewritten text without quotes, labels, or explanation.
+            
+            Text:
+            $sourceText
+        """.trimIndent()
+
+        emitStreamedPrompt(prompt) { emit(it) }
+    }
+
+    fun streamComposeDraft(
+        topic: String,
+        tone: RewriteTone,
+        format: ComposeFormat,
+        length: ComposeLength,
+        languageName: String = "English"
+    ): Flow<String> = flow {
+        val prompt = """
+            Write a polished ${format.label} in $languageName about the topic below.
+            Tone: ${tone.label} (${tone.instruction}).
+            Length: ${length.label} (${length.guidance}).
+            Return ONLY the ready-to-send draft with no extra commentary.
+            
+            Topic / Notes:
+            $topic
+        """.trimIndent()
+
+        emitStreamedPrompt(prompt) { emit(it) }
+    }
+
+    private suspend fun emitStreamedPrompt(
+        prompt: String,
+        onAccumulated: suspend (String) -> Unit
+    ) {
+        val accumulated = StringBuilder()
+        var emittedPrimary = false
+        try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                primaryCopilotModel.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        emittedPrimary = true
+                        accumulated.append(delta)
+                        onAccumulated(accumulated.toString())
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (emittedPrimary && accumulated.isNotBlank()) return
+            val fallbackAccumulated = StringBuilder()
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        fallbackAccumulated.append(delta)
+                        onAccumulated(fallbackAccumulated.toString())
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e) || (emittedPrimary && accumulated.isNotBlank())) {
+                throw e
+            }
+            val fallbackAccumulated = StringBuilder()
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        fallbackAccumulated.append(delta)
+                        onAccumulated(fallbackAccumulated.toString())
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun analyzeAndSmartFix(text: String, activeLanguageName: String): SmartFixResult {
+        val prompt = """
+            Analyze this mobile keyboard message in $activeLanguageName:
+            "$text"
+            Provide a grammar/spelling corrected version, 3 concise natural next-reply or continuation phrases, and 4 fitting emojis.
+        """.trimIndent()
+
+        val jsonString = runWithFallback(
+            primary = primarySmartFixModel,
+            fallback = fallbackSmartFixModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        val json = JSONObject(jsonString)
+        val corrected = json.optString("correctedText", text)
+        val repliesArr = json.optJSONArray("quickReplies")
+        val replies = buildList {
+            if (repliesArr != null) {
+                for (i in 0 until repliesArr.length()) {
+                    add(repliesArr.getString(i))
+                }
+            }
+        }
+        val emojisArr = json.optJSONArray("suggestedEmojis")
+        val emojis = buildList {
+            if (emojisArr != null) {
+                for (i in 0 until emojisArr.length()) {
+                    add(emojisArr.getString(i))
+                }
+            }
+        }
+        return SmartFixResult(
+            correctedText = corrected,
+            quickReplies = replies,
+            suggestedEmojis = emojis
+        )
+    }
+
+    suspend fun generateImageOrMeme(
+        prompt: String,
+        style: AiArtStyle,
+        topCaption: String,
+        bottomCaption: String
+    ): Bitmap {
+        val fullPrompt = "$prompt, ${style.promptSuffix}, no text or watermarks in the image"
+        val bitmap = withTimeout(IMAGE_TIMEOUT_MS) {
+            val response = imageModel.generateContent(fullPrompt)
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            imagePart?.image ?: throw IllegalStateException("No image was returned by the model.")
+        }
+        return if (topCaption.isNotBlank() || bottomCaption.isNotBlank()) {
+            overlayMemeCaptions(bitmap, topCaption.trim(), bottomCaption.trim())
+        } else {
+            bitmap
+        }
+    }
+
+    private fun overlayMemeCaptions(source: Bitmap, top: String, bottom: String): Bitmap {
+        val mutable = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(mutable)
+        val w = mutable.width.toFloat()
+        val h = mutable.height.toFloat()
+        val textSize = (w * 0.085f).coerceIn(36f, 110f)
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            this.textSize = textSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val strokePaint = Paint(fillPaint).apply {
+            color = Color.BLACK
+            this.style = Paint.Style.STROKE
+            strokeWidth = (textSize * 0.14f).coerceAtLeast(4f)
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        fun drawWrappedLine(text: String, startY: Float, isBottom: Boolean) {
+            val upper = text.uppercase()
+            val words = upper.split(" ")
+            val lines = mutableListOf<String>()
+            var currentLine = StringBuilder()
+            val maxWidth = w * 0.9f
+            for (word in words) {
+                val candidate = if (currentLine.isEmpty()) word else "$currentLine $word"
+                if (fillPaint.measureText(candidate) <= maxWidth) {
+                    currentLine = StringBuilder(candidate)
+                } else {
+                    if (currentLine.isNotEmpty()) lines.add(currentLine.toString())
+                    currentLine = StringBuilder(word)
+                }
+            }
+            if (currentLine.isNotEmpty()) lines.add(currentLine.toString())
+
+            val lineHeight = textSize * 1.15f
+            val baseY = if (isBottom) {
+                startY - (lines.size - 1) * lineHeight
+            } else {
+                startY
+            }
+
+            lines.forEachIndexed { index, line ->
+                val y = baseY + index * lineHeight
+                canvas.drawText(line, w / 2f, y, strokePaint)
+                canvas.drawText(line, w / 2f, y, fillPaint)
+            }
+        }
+
+        if (top.isNotBlank()) {
+            drawWrappedLine(top, textSize * 1.25f, isBottom = false)
+        }
+        if (bottom.isNotBlank()) {
+            drawWrappedLine(bottom, h - textSize * 0.45f, isBottom = true)
+        }
+        return mutable
+    }
+}

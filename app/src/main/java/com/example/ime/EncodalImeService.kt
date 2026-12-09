@@ -1,0 +1,395 @@
+package com.example.ime
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.MainActivity
+import com.example.ai.RewriteTone
+import com.example.ai.SwiftKeyAiRepository
+import com.example.ai.configureAppCheck
+import com.example.data.local.ClipboardItemEntity
+import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.prefs.KeyboardLayoutMode
+import com.example.data.prefs.KeyboardPreferences
+import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.keyboard.engine.PredictionAndSwipeEngine
+import com.example.keyboard.engine.PredictionResult
+import com.example.keyboard.model.LanguageCatalog
+import com.example.keyboard.ui.KeyboardCallbacks
+import com.example.keyboard.ui.SwiftKeyKeyboardSurface
+import com.example.ui.theme.EncodalSwiftKeyTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+class EncodalImeService :
+    InputMethodService(),
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val store = ViewModelStore()
+    private val savedStateController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private lateinit var prefsRepo: KeyboardPreferencesRepository
+    private lateinit var localRepo: SwiftKeyLocalRepository
+    private lateinit var predictionEngine: PredictionAndSwipeEngine
+    private val aiRepo by lazy { SwiftKeyAiRepository() }
+
+    private var currentWordBuffer = StringBuilder()
+    private var previousCommittedWord: String? = null
+    private var predictionsState by mutableStateOf(PredictionResult("The", "I", "Hey"))
+    private var currentEditorPreview by mutableStateOf("")
+    private var copilotOutput by mutableStateOf("")
+    private var copilotLoading by mutableStateOf(false)
+    private var copilotError by mutableStateOf<String?>(null)
+    private var isVoiceListening by mutableStateOf(false)
+    private var aiJob: Job? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        configureAppCheck(applicationContext, null)
+
+        prefsRepo = KeyboardPreferencesRepository(applicationContext)
+        localRepo = SwiftKeyLocalRepository(applicationContext)
+        predictionEngine = PredictionAndSwipeEngine(localRepo)
+    }
+
+    override fun onCreateInputView(): View {
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+
+        val composeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@EncodalImeService)
+            setViewTreeViewModelStoreOwner(this@EncodalImeService)
+            setViewTreeSavedStateRegistryOwner(this@EncodalImeService)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+
+            setContent {
+                val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = KeyboardPreferences())
+                val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
+                val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
+                val lang = LanguageCatalog.getByCode(prefs.currentLanguageCode)
+                val rows = predictionEngine.getLayoutRows(lang.script)
+
+                EncodalSwiftKeyTheme {
+                    SwiftKeyKeyboardSurface(
+                        prefs = prefs,
+                        predictions = predictionsState,
+                        currentEditorText = currentEditorPreview,
+                        clipboardItems = clipboardItems,
+                        topLearnedEmojis = topEmojis,
+                        copilotOutput = copilotOutput,
+                        copilotLoading = copilotLoading,
+                        copilotError = copilotError,
+                        isVoiceListening = isVoiceListening,
+                        letterRows = rows,
+                        callbacks = createCallbacks(prefs)
+                    )
+                }
+            }
+        }
+        return composeView
+    }
+
+    override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(editorInfo, restarting)
+        currentWordBuffer.clear()
+        syncEditorPreview()
+        refreshPredictions()
+    }
+
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        serviceScope.cancel()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        store.clear()
+        super.onDestroy()
+    }
+
+    private fun createCallbacks(prefs: KeyboardPreferences): KeyboardCallbacks = KeyboardCallbacks(
+        onKeyText = { ch ->
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            ic.commitText(ch, 1)
+            if (ch.length == 1 && ch[0].isLetterOrDigit()) {
+                currentWordBuffer.append(ch)
+            } else {
+                commitWordAndLearn(prefs.currentLanguageCode)
+            }
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onBackspace = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            ic.deleteSurroundingText(1, 0)
+            if (currentWordBuffer.isNotEmpty()) {
+                currentWordBuffer.deleteCharAt(currentWordBuffer.lastIndex)
+            }
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onEnter = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            commitWordAndLearn(prefs.currentLanguageCode)
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onSpace = {
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            if (prefs.autoCorrectEnabled && predictionsState.isAutocorrectCenter && currentWordBuffer.isNotEmpty()) {
+                val len = currentWordBuffer.length
+                ic.deleteSurroundingText(len, 0)
+                ic.commitText("${predictionsState.center} ", 1)
+                val corrected = predictionsState.center
+                currentWordBuffer.clear()
+                currentWordBuffer.append(corrected)
+                commitWordAndLearn(prefs.currentLanguageCode)
+            } else {
+                commitWordAndLearn(prefs.currentLanguageCode)
+                ic.commitText(" ", 1)
+            }
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onPredictionClick = { word ->
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            if (currentWordBuffer.isNotEmpty()) {
+                ic.deleteSurroundingText(currentWordBuffer.length, 0)
+            }
+            ic.commitText("$word ", 1)
+            currentWordBuffer.clear()
+            currentWordBuffer.append(word)
+            commitWordAndLearn(prefs.currentLanguageCode)
+            serviceScope.launch { prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = (word.length - 1).coerceAtLeast(1)) }
+            syncEditorPreview()
+            refreshPredictions(prefs)
+        },
+        onEmojiClick = { emoji ->
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            ic.commitText(emoji, 1)
+            val prev = previousCommittedWord
+            serviceScope.launch { localRepo.recordEmojiUsed(emoji, prev) }
+        },
+        onStickerClick = { sticker ->
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            ic.commitText("${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis}", 1)
+        },
+        onSwipePathFinished = { points ->
+            serviceScope.launch {
+                val matches = predictionEngine.matchSwipePath(points, prefs.activeLanguageCodes)
+                val best = matches.firstOrNull() ?: return@launch
+                currentInputConnection?.commitText("$best ", 1)
+                currentWordBuffer.clear()
+                previousCommittedWord = best
+                localRepo.recordTypedWord(best, previousCommittedWord, prefs.currentLanguageCode)
+                prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+                predictionsState = PredictionResult(
+                    left = matches.getOrElse(1) { best },
+                    center = best,
+                    right = matches.getOrElse(2) { "The" }
+                )
+                syncEditorPreview()
+            }
+        },
+        onCycleLanguage = {
+            serviceScope.launch { prefsRepo.cycleNextLanguage() }
+        },
+        onVoiceClick = {
+            startVoiceInput()
+        },
+        onArrowKey = { dir ->
+            val code = when (dir) {
+                0 -> KeyEvent.KEYCODE_DPAD_LEFT
+                1 -> KeyEvent.KEYCODE_DPAD_UP
+                2 -> KeyEvent.KEYCODE_DPAD_DOWN
+                else -> KeyEvent.KEYCODE_DPAD_RIGHT
+            }
+            sendDownUpKeyEvents(code)
+        },
+        onOpenThemesHub = {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("open_tab", "themes")
+            }
+            startActivity(intent)
+        },
+        onAskCopilot = { prompt -> runAiFlow { aiRepo.streamCopilotChat(emptyList(), prompt) } },
+        onRewriteTone = { text, tone -> runAiFlow { aiRepo.streamToneRewrite(text, tone) } },
+        onComposeDraft = { topic, tone ->
+            runAiFlow {
+                aiRepo.streamComposeDraft(topic, tone, com.example.ai.ComposeFormat.MESSAGE, com.example.ai.ComposeLength.SHORT)
+            }
+        },
+        onReplaceEditorText = { newText ->
+            val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val before = ic.getTextBeforeCursor(2000, 0)?.length ?: 0
+            val after = ic.getTextAfterCursor(2000, 0)?.length ?: 0
+            ic.deleteSurroundingText(before, after)
+            ic.commitText(newText, 1)
+            syncEditorPreview()
+        },
+        onPasteClipboard = { text ->
+            currentInputConnection?.commitText(text, 1)
+            syncEditorPreview()
+        },
+        onToggleClipboardPin = { clip ->
+            serviceScope.launch { localRepo.toggleClipboardPin(clip.id, clip.isPinned) }
+        },
+        onDeleteClipboard = { clip ->
+            serviceScope.launch { localRepo.deleteClipboardItem(clip.id) }
+        },
+        onClearUnpinnedClipboard = {
+            serviceScope.launch { localRepo.clearUnpinnedClipboard() }
+        },
+        onHeightChange = { h ->
+            serviceScope.launch { prefsRepo.setHeightScale(h) }
+        },
+        onLayoutChange = { mode ->
+            serviceScope.launch { prefsRepo.setLayoutMode(mode) }
+        },
+        onToggleNumberRow = {
+            serviceScope.launch { prefsRepo.updateTypingToggles(showNumberRow = !prefs.showNumberRow) }
+        },
+        onToggleArrows = {
+            serviceScope.launch { prefsRepo.updateTypingToggles(showArrowKeys = !prefs.showArrowKeys) }
+        }
+    )
+
+    private fun commitWordAndLearn(langCode: String) {
+        val word = currentWordBuffer.toString().trim()
+        if (word.length >= 2) {
+            val prev = previousCommittedWord
+            previousCommittedWord = word
+            serviceScope.launch {
+                localRepo.recordTypedWord(word, prev, langCode)
+                prefsRepo.incrementTypingStats(wordsDelta = 1)
+            }
+        }
+        currentWordBuffer.clear()
+    }
+
+    private fun refreshPredictions(prefs: KeyboardPreferences? = null) {
+        serviceScope.launch {
+            val activeLangs = prefs?.activeLanguageCodes ?: listOf("en_us")
+            val autoCorrect = prefs?.autoCorrectEnabled ?: true
+            predictionsState = predictionEngine.predict(
+                currentToken = currentWordBuffer.toString(),
+                previousWord = previousCommittedWord,
+                activeLanguageCodes = activeLangs,
+                autoCorrectEnabled = autoCorrect
+            )
+        }
+    }
+
+    private fun syncEditorPreview() {
+        val before = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        currentEditorPreview = before
+    }
+
+    private fun runAiFlow(streamProvider: () -> kotlinx.coroutines.flow.Flow<String>) {
+        aiJob?.cancel()
+        aiJob = serviceScope.launch {
+            copilotLoading = true
+            copilotError = null
+            copilotOutput = ""
+            try {
+                streamProvider().collectLatest { text ->
+                    copilotOutput = text
+                }
+            } catch (e: Exception) {
+                Log.e("EncodalImeService", "IME Copilot failed", e)
+                copilotError = e.localizedMessage ?: "AI request failed."
+            } finally {
+                copilotLoading = false
+            }
+        }
+    }
+
+    private fun startVoiceInput() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            copilotError = "Speech recognition is not available on this device."
+            return
+        }
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { isVoiceListening = true }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() { isVoiceListening = false }
+                    override fun onError(error: Int) { isVoiceListening = false }
+                    override fun onResults(results: Bundle?) {
+                        isVoiceListening = false
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!spoken.isNullOrBlank()) {
+                            currentInputConnection?.commitText("$spoken ", 1)
+                            syncEditorPreview()
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            }
+            speechRecognizer?.startListening(intent)
+        } catch (e: Exception) {
+            isVoiceListening = false
+            Log.e("EncodalImeService", "Voice input error", e)
+        }
+    }
+}

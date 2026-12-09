@@ -1,0 +1,84 @@
+{
+  "entities": {
+    "KeyboardProfile": {
+      "title": "KeyboardProfile",
+      "description": "User's synced Encodal SwiftKey keyboard theme, active languages, layout preferences, and typing stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activeThemeId": { "type": "string" },
+        "activeLanguageCodes": { "type": "array" },
+        "currentLanguageCode": { "type": "string" },
+        "heightScale": { "type": "number" },
+        "layoutMode": {
+          "type": "string",
+          "enum": ["STANDARD", "ONE_HANDED_LEFT", "ONE_HANDED_RIGHT", "SPLIT_THUMB", "FLOATING"]
+        },
+        "swipeToTypeEnabled": { "type": "boolean" },
+        "autoCorrectEnabled": { "type": "boolean" },
+        "totalWordsTyped": { "type": "integer" },
+        "totalSwipesCompleted": { "type": "integer" },
+        "totalKeystrokesSaved": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "activeThemeId",
+        "activeLanguageCodes",
+        "currentLanguageCode",
+        "heightScale",
+        "layoutMode",
+        "swipeToTypeEnabled",
+        "autoCorrectEnabled",
+        "totalWordsTyped",
+        "totalSwipesCompleted",
+        "totalKeystrokesSaved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudLearnedWord": {
+      "title": "CloudLearnedWord",
+      "description": "Personalized vocabulary word, slang, or nickname synced for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "word": { "type": "string" },
+        "languageCode": { "type": "string" },
+        "frequency": { "type": "integer" },
+        "slangOrNickname": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "word", "languageCode", "frequency", "slangOrNickname", "createdAt", "updatedAt"]
+    },
+    "CloudClipboardClip": {
+      "title": "CloudClipboardClip",
+      "description": "Synced clipboard snippet belonging to the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "text": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "text", "pinned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/KeyboardProfile" },
+      "description": "User keyboard configuration and typing intelligence stats"
+    },
+    "/users/{userId}/learned_words/{wordId}": {
+      "schema": { "$ref": "#/entities/CloudLearnedWord" },
+      "description": "Synced personalized dictionary words and slang"
+    },
+    "/users/{userId}/clipboard_clips/{clipId}": {
+      "schema": { "$ref": "#/entities/CloudClipboardClip" },
+      "description": "Synced pinned and saved clipboard snippets"
+    }
+  }
+}

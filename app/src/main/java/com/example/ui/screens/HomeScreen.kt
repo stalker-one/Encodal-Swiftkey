@@ -1,0 +1,556 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.keyboard.ui.KeyboardCallbacks
+import com.example.keyboard.ui.SwiftKeyKeyboardSurface
+import com.example.ui.SwiftKeyViewModel
+import com.example.ui.theme.AccentEmerald
+import com.example.ui.theme.SwiftKeyCobalt
+import com.example.ui.theme.SwiftKeyCyan
+import com.example.ui.theme.SwiftKeyMidnight
+
+@Composable
+fun HomeScreen(
+    viewModel: SwiftKeyViewModel,
+    onNavigateToThemes: () -> Unit,
+    onShowSnackbar: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val imeStatus by viewModel.imeStatus.collectAsStateWithLifecycle()
+    val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
+    val predictions by viewModel.predictions.collectAsStateWithLifecycle()
+    val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
+    val topLearnedEmojis by viewModel.topLearnedEmojis.collectAsStateWithLifecycle()
+    val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
+    val inlineCopilotOutput by viewModel.inlineCopilotOutput.collectAsStateWithLifecycle()
+    val inlineCopilotLoading by viewModel.inlineCopilotLoading.collectAsStateWithLifecycle()
+    val inlineCopilotError by viewModel.inlineCopilotError.collectAsStateWithLifecycle()
+    val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
+    val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+    val smartFixResult by viewModel.smartFixResult.collectAsStateWithLifecycle()
+    val smartFixLoading by viewModel.smartFixLoading.collectAsStateWithLifecycle()
+    val smartFixError by viewModel.smartFixError.collectAsStateWithLifecycle()
+    val contactSuggestions by viewModel.contactSuggestions.collectAsStateWithLifecycle()
+
+    var showContactsRow by remember { mutableStateOf(false) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startVoiceRecognition()
+        } else {
+            onShowSnackbar("Microphone permission is needed for Voice-to-Text.")
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.loadContactsForQuickInsert()
+            showContactsRow = true
+        } else {
+            onShowSnackbar("Contacts permission was declined.")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshImeStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val letterRows = remember(prefs.currentLanguageCode) {
+        viewModel.getLayoutRowsForCurrentLanguage()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Scrollable top companion area
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 680.dp)
+                .align(Alignment.CenterHorizontally)
+        ) {
+            // Hero Setup Card
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = SwiftKeyMidnight),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Image(
+                        painter = painterResource(R.drawable.img_hero_copilot),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.42f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(SwiftKeyCyan.copy(alpha = 0.22f))
+                            ) {
+                                Icon(
+                                    Icons.Default.Keyboard,
+                                    contentDescription = null,
+                                    tint = SwiftKeyCyan
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Encodal SwiftKey AI",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = when {
+                                        imeStatus.isSelectedDefault -> "Active across all apps • Copilot Ready"
+                                        imeStatus.isEnabledInSystem -> "Enabled — switch to Encodal SwiftKey"
+                                        else -> "Enable system keyboard or test live below"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                            if (imeStatus.isSelectedDefault) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "Active",
+                                    tint = AccentEmerald
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SwiftKeyCobalt),
+                                modifier = Modifier.weight(1f).testTag("home_enable_ime_btn")
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (imeStatus.isEnabledInSystem) "IME Settings" else "1. Enable Keyboard", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                    imm?.showInputMethodPicker()
+                                },
+                                modifier = Modifier.weight(1f).testTag("home_switch_ime_btn")
+                            ) {
+                                Icon(Icons.Default.SwitchAccount, contentDescription = null, tint = SwiftKeyCyan, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("2. Switch Input", color = Color.White, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Typing Intelligence Stats Row
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StatPillCard(
+                    icon = Icons.Default.Psychology,
+                    value = "${learnedWords.size}",
+                    label = "Words Learned",
+                    tint = SwiftKeyCobalt,
+                    modifier = Modifier.weight(1f)
+                )
+                StatPillCard(
+                    icon = Icons.Default.Swipe,
+                    value = "${prefs.totalSwipesCompleted}",
+                    label = "Flow Swipes",
+                    tint = SwiftKeyCyan,
+                    modifier = Modifier.weight(1f)
+                )
+                StatPillCard(
+                    icon = Icons.Default.AutoAwesome,
+                    value = "${prefs.totalKeystrokesSaved}",
+                    label = "Keys Saved",
+                    tint = AccentEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Live Keyboard Sandbox Editor
+            ElevatedCard(
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Live Keyboard Playground",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.READ_CONTACTS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    viewModel.loadContactsForQuickInsert()
+                                    showContactsRow = !showContactsRow
+                                } else {
+                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                }
+                            },
+                            modifier = Modifier.size(36.dp).testTag("sandbox_contacts_btn")
+                        ) {
+                            Icon(Icons.Default.Contacts, contentDescription = "Insert contact", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.copySandboxToClipboard()
+                                onShowSnackbar("Copied to SwiftKey Clipboard")
+                            },
+                            modifier = Modifier.size(36.dp).testTag("sandbox_copy_btn")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy text", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.updateSandboxText("")
+                                viewModel.dismissSmartFix()
+                            },
+                            modifier = Modifier.size(36.dp).testTag("sandbox_clear_btn")
+                        ) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear text")
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(88.dp)
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            if (sandboxText.isEmpty()) {
+                                Text(
+                                    "Tap or swipe across the SwiftKey keyboard below, try Copilot AI, Emoji, GIFs, or Voice-to-Text...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text(
+                                    text = "$sandboxText|",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("sandbox_text_output")
+                                )
+                            }
+                        }
+                    }
+
+                    // Action row: Smart AI Check & Voice Status
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalButton(
+                            onClick = { viewModel.runSmartFixOnSandbox() },
+                            enabled = sandboxText.isNotBlank() && !smartFixLoading,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp).testTag("sandbox_smartfix_btn")
+                        ) {
+                            if (smartFixLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("AI Smart Fix & Replies", fontSize = 12.sp)
+                        }
+
+                        if (isVoiceListening) {
+                            Text(
+                                "Listening...",
+                                color = Color(0xFFEF4444),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        } else if (!voiceError.isNullOrBlank()) {
+                            Text(
+                                voiceError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Contacts Quick Insert chips
+                    AnimatedVisibility(visible = showContactsRow && contactSuggestions.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(top = 6.dp)
+                        ) {
+                            contactSuggestions.forEach { name ->
+                                AssistChip(
+                                    onClick = { viewModel.pasteToSandbox(name) },
+                                    label = { Text(name, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    // SmartFix JSON Result card
+                    AnimatedVisibility(visible = smartFixResult != null || !smartFixError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                if (!smartFixError.isNullOrBlank()) {
+                                    Text(smartFixError.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                }
+                                smartFixResult?.let { res ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "Corrected: ${res.correctedText}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            "Apply",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    viewModel.replaceSandboxText(res.correctedText)
+                                                    viewModel.dismissSmartFix()
+                                                }
+                                                .padding(6.dp)
+                                        )
+                                    }
+                                    if (res.quickReplies.isNotEmpty()) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp)
+                                        ) {
+                                            res.quickReplies.forEach { reply ->
+                                                AssistChip(
+                                                    onClick = { viewModel.pasteToSandbox(reply) },
+                                                    label = { Text(reply, fontSize = 11.5.sp) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (res.suggestedEmojis.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                            res.suggestedEmojis.forEach { emoji ->
+                                                Text(
+                                                    emoji,
+                                                    fontSize = 20.sp,
+                                                    modifier = Modifier.clickable { viewModel.onSandboxEmojiClick(emoji) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Docked Live SwiftKey Keyboard Surface
+        SwiftKeyKeyboardSurface(
+            prefs = prefs,
+            predictions = predictions,
+            currentEditorText = sandboxText,
+            clipboardItems = clipboardItems,
+            topLearnedEmojis = topLearnedEmojis,
+            copilotOutput = inlineCopilotOutput,
+            copilotLoading = inlineCopilotLoading,
+            copilotError = inlineCopilotError,
+            isVoiceListening = isVoiceListening,
+            letterRows = letterRows,
+            callbacks = KeyboardCallbacks(
+                onKeyText = viewModel::onSandboxKeyText,
+                onBackspace = viewModel::onSandboxBackspace,
+                onEnter = viewModel::onSandboxEnter,
+                onSpace = viewModel::onSandboxSpace,
+                onPredictionClick = viewModel::onSandboxPredictionClick,
+                onEmojiClick = viewModel::onSandboxEmojiClick,
+                onStickerClick = viewModel::onSandboxStickerClick,
+                onSwipePathFinished = viewModel::onSandboxSwipeFinished,
+                onCycleLanguage = viewModel::cycleLanguage,
+                onVoiceClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) viewModel.startVoiceRecognition()
+                    else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onArrowKey = viewModel::onSandboxArrowKey,
+                onOpenThemesHub = onNavigateToThemes,
+                onAskCopilot = viewModel::runInlineCopilotAsk,
+                onRewriteTone = viewModel::runInlineToneRewrite,
+                onComposeDraft = viewModel::runInlineCompose,
+                onReplaceEditorText = viewModel::replaceSandboxText,
+                onPasteClipboard = viewModel::pasteToSandbox,
+                onToggleClipboardPin = viewModel::toggleClipboardPin,
+                onDeleteClipboard = viewModel::deleteClipboardItem,
+                onClearUnpinnedClipboard = viewModel::clearUnpinnedClipboard,
+                onHeightChange = viewModel::setHeightScale,
+                onLayoutChange = viewModel::setLayoutMode,
+                onToggleNumberRow = { viewModel.updateToggles(showNumberRow = !prefs.showNumberRow) },
+                onToggleArrows = { viewModel.updateToggles(showArrowKeys = !prefs.showArrowKeys) }
+            )
+        )
+    }
+}
+
+@Composable
+private fun StatPillCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}

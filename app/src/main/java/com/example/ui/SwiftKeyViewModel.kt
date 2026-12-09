@@ -1,0 +1,738 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.geometry.Offset
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiArtStyle
+import com.example.ai.ComposeFormat
+import com.example.ai.ComposeLength
+import com.example.ai.RewriteTone
+import com.example.ai.SmartFixResult
+import com.example.ai.SwiftKeyAiRepository
+import com.example.data.local.ClipboardItemEntity
+import com.example.data.local.LearnedWordEntity
+import com.example.data.local.SavedAiCreationEntity
+import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.prefs.KeyboardLayoutMode
+import com.example.data.prefs.KeyboardPreferences
+import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.keyboard.engine.PredictionAndSwipeEngine
+import com.example.keyboard.engine.PredictionResult
+import com.example.keyboard.model.LanguageCatalog
+import com.example.keyboard.model.ReactionGifSticker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAG = "SwiftKeyViewModel"
+
+sealed interface AiStreamState {
+    data object Idle : AiStreamState
+    data object Loading : AiStreamState
+    data class Streaming(val text: String) : AiStreamState
+    data class Success(val text: String) : AiStreamState
+    data class Error(val message: String) : AiStreamState
+}
+
+sealed interface ImageGenState {
+    data object Idle : ImageGenState
+    data object Loading : ImageGenState
+    data class Success(val bitmap: Bitmap, val savedEntity: SavedAiCreationEntity?) : ImageGenState
+    data class Error(val message: String) : ImageGenState
+}
+
+data class CopilotChatMessage(
+    val id: Long = System.nanoTime(),
+    val isUser: Boolean,
+    val text: String
+)
+
+data class ImeSystemStatus(
+    val isEnabledInSystem: Boolean = false,
+    val isSelectedDefault: Boolean = false
+)
+
+class SwiftKeyViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val prefsRepo = KeyboardPreferencesRepository(appContext)
+    private val localRepo = SwiftKeyLocalRepository(appContext)
+    private val predictionEngine = PredictionAndSwipeEngine(localRepo)
+    private val aiRepo = SwiftKeyAiRepository()
+
+    val prefs: StateFlow<KeyboardPreferences> = prefsRepo.preferences.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        KeyboardPreferences()
+    )
+
+    val learnedWords: StateFlow<List<LearnedWordEntity>> = localRepo.learnedWords.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val topLearnedEmojis: StateFlow<List<String>> = localRepo.topLearnedEmojis.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val clipboardItems: StateFlow<List<ClipboardItemEntity>> = localRepo.clipboardItems.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val aiCreations: StateFlow<List<SavedAiCreationEntity>> = localRepo.aiCreations.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    private val _sandboxText = MutableStateFlow("")
+    val sandboxText: StateFlow<String> = _sandboxText.asStateFlow()
+
+    private val _predictions = MutableStateFlow(PredictionResult("The", "I", "Hey"))
+    val predictions: StateFlow<PredictionResult> = _predictions.asStateFlow()
+
+    private val _imeStatus = MutableStateFlow(ImeSystemStatus())
+    val imeStatus: StateFlow<ImeSystemStatus> = _imeStatus.asStateFlow()
+
+    // Inline keyboard Copilot state
+    private val _inlineCopilotOutput = MutableStateFlow("")
+    val inlineCopilotOutput: StateFlow<String> = _inlineCopilotOutput.asStateFlow()
+    private val _inlineCopilotLoading = MutableStateFlow(false)
+    val inlineCopilotLoading: StateFlow<Boolean> = _inlineCopilotLoading.asStateFlow()
+    private val _inlineCopilotError = MutableStateFlow<String?>(null)
+    val inlineCopilotError: StateFlow<String?> = _inlineCopilotError.asStateFlow()
+
+    // Full Copilot Chat state
+    private val _chatMessages = MutableStateFlow<List<CopilotChatMessage>>(emptyList())
+    val chatMessages: StateFlow<List<CopilotChatMessage>> = _chatMessages.asStateFlow()
+    private val _chatState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
+    val chatState: StateFlow<AiStreamState> = _chatState.asStateFlow()
+
+    // Rewrite & Compose state
+    private val _rewriteState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
+    val rewriteState: StateFlow<AiStreamState> = _rewriteState.asStateFlow()
+    private val _composeState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
+    val composeState: StateFlow<AiStreamState> = _composeState.asStateFlow()
+
+    // SmartFix state
+    private val _smartFixResult = MutableStateFlow<SmartFixResult?>(null)
+    val smartFixResult: StateFlow<SmartFixResult?> = _smartFixResult.asStateFlow()
+    private val _smartFixLoading = MutableStateFlow(false)
+    val smartFixLoading: StateFlow<Boolean> = _smartFixLoading.asStateFlow()
+    private val _smartFixError = MutableStateFlow<String?>(null)
+    val smartFixError: StateFlow<String?> = _smartFixError.asStateFlow()
+
+    // AI Image & Meme state
+    private val _imageGenState = MutableStateFlow<ImageGenState>(ImageGenState.Idle)
+    val imageGenState: StateFlow<ImageGenState> = _imageGenState.asStateFlow()
+
+    // Voice listening & Contacts
+    private val _isVoiceListening = MutableStateFlow(false)
+    val isVoiceListening: StateFlow<Boolean> = _isVoiceListening.asStateFlow()
+    private val _voiceError = MutableStateFlow<String?>(null)
+    val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
+
+    private val _contactSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val contactSuggestions: StateFlow<List<String>> = _contactSuggestions.asStateFlow()
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var inlineAiJob: Job? = null
+    private var chatJob: Job? = null
+    private var rewriteJob: Job? = null
+    private var composeJob: Job? = null
+
+    init {
+        refreshImeStatus()
+        refreshPredictions()
+    }
+
+    fun refreshImeStatus() {
+        val imm = appContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val enabled = imm?.enabledInputMethodList?.any {
+            it.packageName == appContext.packageName
+        } == true
+        val defaultIme = runCatching {
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        }.getOrNull().orEmpty()
+        val isDefault = defaultIme.startsWith("${appContext.packageName}/")
+        _imeStatus.value = ImeSystemStatus(isEnabledInSystem = enabled, isSelectedDefault = isDefault)
+    }
+
+    fun getLayoutRowsForCurrentLanguage(): List<List<String>> {
+        val lang = LanguageCatalog.getByCode(prefs.value.currentLanguageCode)
+        return predictionEngine.getLayoutRows(lang.script)
+    }
+
+    fun updateSandboxText(newText: String) {
+        _sandboxText.value = newText
+        refreshPredictions()
+    }
+
+    fun onSandboxKeyText(ch: String) {
+        val current = _sandboxText.value
+        val updated = current + ch
+        _sandboxText.value = updated
+        if (ch.length == 1 && !ch[0].isLetterOrDigit()) {
+            learnLastWordFromText(current)
+        }
+        refreshPredictions()
+    }
+
+    fun onSandboxBackspace() {
+        val current = _sandboxText.value
+        if (current.isNotEmpty()) {
+            _sandboxText.value = current.dropLast(1)
+            refreshPredictions()
+        }
+    }
+
+    fun onSandboxSpace() {
+        val current = _sandboxText.value
+        val activeToken = extractCurrentToken(current)
+        val p = prefs.value
+        val pred = _predictions.value
+
+        if (p.doubleSpacePeriod && current.endsWith(" ") && !current.endsWith(". ") && current.length >= 2) {
+            _sandboxText.value = current.dropLast(1) + ". "
+            refreshPredictions()
+            return
+        }
+
+        if (p.autoCorrectEnabled && pred.isAutocorrectCenter && activeToken.isNotEmpty()) {
+            val base = current.dropLast(activeToken.length)
+            _sandboxText.value = "$base${pred.center} "
+            learnWord(pred.center, extractPreviousWord(base))
+            viewModelScope.launch {
+                prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = 1)
+            }
+        } else {
+            _sandboxText.value = "$current "
+            if (activeToken.isNotEmpty()) {
+                learnWord(activeToken, extractPreviousWord(current.dropLast(activeToken.length)))
+            }
+        }
+        refreshPredictions()
+    }
+
+    fun onSandboxEnter() {
+        val current = _sandboxText.value
+        learnLastWordFromText(current)
+        _sandboxText.value = "$current\n"
+        refreshPredictions()
+    }
+
+    fun onSandboxPredictionClick(word: String) {
+        val current = _sandboxText.value
+        val activeToken = extractCurrentToken(current)
+        val base = if (activeToken.isNotEmpty()) current.dropLast(activeToken.length) else current
+        val separator = if (base.isNotEmpty() && !base.endsWith(" ") && !base.endsWith("\n")) " " else ""
+        _sandboxText.value = "$base$separator$word "
+        learnWord(word, extractPreviousWord(base))
+        viewModelScope.launch {
+            prefsRepo.incrementTypingStats(
+                wordsDelta = 1,
+                savedKeysDelta = (word.length - activeToken.length).coerceAtLeast(1)
+            )
+        }
+        refreshPredictions()
+    }
+
+    fun onSandboxEmojiClick(emoji: String) {
+        val current = _sandboxText.value
+        val prevWord = extractPreviousWord(current)
+        _sandboxText.value = current + emoji
+        viewModelScope.launch {
+            localRepo.recordEmojiUsed(emoji, prevWord)
+        }
+    }
+
+    fun onSandboxStickerClick(sticker: ReactionGifSticker) {
+        _sandboxText.value += "${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis} "
+    }
+
+    fun onSandboxSwipeFinished(normalizedPoints: List<Offset>) {
+        viewModelScope.launch {
+            val matches = predictionEngine.matchSwipePath(normalizedPoints, prefs.value.activeLanguageCodes)
+            val best = matches.firstOrNull() ?: return@launch
+            val current = _sandboxText.value
+            val spacer = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
+            _sandboxText.value = "$current$spacer$best "
+            learnWord(best, extractPreviousWord(current))
+            prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+            _predictions.value = PredictionResult(
+                left = matches.getOrElse(1) { best },
+                center = best,
+                right = matches.getOrElse(2) { "The" }
+            )
+        }
+    }
+
+    fun onSandboxArrowKey(dir: Int) {
+        // Insert subtle feedback or no-op in plain string sandbox
+    }
+
+    fun copySandboxToClipboard() {
+        val text = _sandboxText.value
+        if (text.isBlank()) return
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+        viewModelScope.launch { localRepo.saveClipboardText(text) }
+    }
+
+    fun copyTextToClipboard(text: String) {
+        if (text.isBlank()) return
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+        viewModelScope.launch { localRepo.saveClipboardText(text) }
+    }
+
+    fun pasteToSandbox(text: String) {
+        val cur = _sandboxText.value
+        val sep = if (cur.isNotEmpty() && !cur.endsWith(" ") && !cur.endsWith("\n")) " " else ""
+        _sandboxText.value = "$cur$sep$text"
+        refreshPredictions()
+    }
+
+    fun replaceSandboxText(text: String) {
+        _sandboxText.value = text
+        refreshPredictions()
+    }
+
+    private fun extractCurrentToken(text: String): String {
+        if (text.isEmpty() || text.last().isWhitespace()) return ""
+        return text.takeLastWhile { !it.isWhitespace() }
+    }
+
+    private fun extractPreviousWord(textBeforeToken: String): String? {
+        val trimmed = textBeforeToken.trimEnd()
+        if (trimmed.isEmpty()) return null
+        return trimmed.takeLastWhile { it.isLetterOrDigit() || it == '\'' }.takeIf { it.isNotBlank() }
+    }
+
+    private fun learnLastWordFromText(text: String) {
+        val token = extractCurrentToken(text)
+        if (token.length >= 2) {
+            val prev = extractPreviousWord(text.dropLast(token.length))
+            learnWord(token, prev)
+        }
+    }
+
+    private fun learnWord(word: String, prevWord: String?) {
+        val lang = prefs.value.currentLanguageCode
+        viewModelScope.launch {
+            localRepo.recordTypedWord(word, prevWord, lang)
+            prefsRepo.incrementTypingStats(wordsDelta = 1)
+        }
+    }
+
+    private fun refreshPredictions() {
+        viewModelScope.launch {
+            val text = _sandboxText.value
+            val token = extractCurrentToken(text)
+            val prev = extractPreviousWord(text.dropLast(token.length))
+            _predictions.value = predictionEngine.predict(
+                currentToken = token,
+                previousWord = prev,
+                activeLanguageCodes = prefs.value.activeLanguageCodes,
+                autoCorrectEnabled = prefs.value.autoCorrectEnabled
+            )
+        }
+    }
+
+    // Inline Keyboard Copilot
+    fun runInlineCopilotAsk(prompt: String) {
+        launchInlineAi { aiRepo.streamCopilotChat(emptyList(), prompt) }
+    }
+
+    fun runInlineToneRewrite(sourceText: String, tone: RewriteTone) {
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        launchInlineAi { aiRepo.streamToneRewrite(sourceText, tone, langName) }
+    }
+
+    fun runInlineCompose(topic: String, tone: RewriteTone) {
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        launchInlineAi { aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName) }
+    }
+
+    private fun launchInlineAi(streamBlock: () -> kotlinx.coroutines.flow.Flow<String>) {
+        inlineAiJob?.cancel()
+        inlineAiJob = viewModelScope.launch {
+            _inlineCopilotLoading.value = true
+            _inlineCopilotError.value = null
+            _inlineCopilotOutput.value = ""
+            try {
+                streamBlock().collectLatest { _inlineCopilotOutput.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Inline Copilot failed", e)
+                _inlineCopilotError.value = e.localizedMessage ?: "Copilot request failed."
+            } finally {
+                _inlineCopilotLoading.value = false
+            }
+        }
+    }
+
+    // Full Copilot Chat
+    fun sendCopilotChat(userMessage: String) {
+        val trimmed = userMessage.trim()
+        if (trimmed.isEmpty()) return
+        val priorHistory = _chatMessages.value.map { it.isUser to it.text }
+        _chatMessages.value = _chatMessages.value + CopilotChatMessage(isUser = true, text = trimmed)
+
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            _chatState.value = AiStreamState.Loading
+            try {
+                var finalReply = ""
+                aiRepo.streamCopilotChat(priorHistory, trimmed).collectLatest { chunk ->
+                    finalReply = chunk
+                    _chatState.value = AiStreamState.Streaming(chunk)
+                }
+                if (finalReply.isNotBlank()) {
+                    _chatMessages.value = _chatMessages.value + CopilotChatMessage(isUser = false, text = finalReply)
+                    _chatState.value = AiStreamState.Success(finalReply)
+                } else {
+                    _chatState.value = AiStreamState.Error("Copilot returned an empty response.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Copilot chat failed", e)
+                _chatState.value = AiStreamState.Error(e.localizedMessage ?: "Copilot request failed.")
+            }
+        }
+    }
+
+    fun clearCopilotChat() {
+        _chatMessages.value = emptyList()
+        _chatState.value = AiStreamState.Idle
+    }
+
+    // Studio Tone Rewrite
+    fun rewriteTone(text: String, tone: RewriteTone) {
+        if (text.isBlank()) return
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        rewriteJob?.cancel()
+        rewriteJob = viewModelScope.launch {
+            _rewriteState.value = AiStreamState.Loading
+            try {
+                var finalOut = ""
+                aiRepo.streamToneRewrite(text, tone, langName).collectLatest { chunk ->
+                    finalOut = chunk
+                    _rewriteState.value = AiStreamState.Streaming(chunk)
+                }
+                _rewriteState.value = if (finalOut.isNotBlank()) {
+                    AiStreamState.Success(finalOut)
+                } else {
+                    AiStreamState.Error("Model returned an empty rewrite.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Rewrite failed", e)
+                _rewriteState.value = AiStreamState.Error(e.localizedMessage ?: "Rewrite failed.")
+            }
+        }
+    }
+
+    // Studio Compose
+    fun composeDraft(topic: String, tone: RewriteTone, format: ComposeFormat, length: ComposeLength) {
+        if (topic.isBlank()) return
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        composeJob?.cancel()
+        composeJob = viewModelScope.launch {
+            _composeState.value = AiStreamState.Loading
+            try {
+                var finalOut = ""
+                aiRepo.streamComposeDraft(topic, tone, format, length, langName).collectLatest { chunk ->
+                    finalOut = chunk
+                    _composeState.value = AiStreamState.Streaming(chunk)
+                }
+                _composeState.value = if (finalOut.isNotBlank()) {
+                    AiStreamState.Success(finalOut)
+                } else {
+                    AiStreamState.Error("Model returned an empty draft.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Compose failed", e)
+                _composeState.value = AiStreamState.Error(e.localizedMessage ?: "Compose failed.")
+            }
+        }
+    }
+
+    // SmartFix JSON analysis for sandbox text
+    fun runSmartFixOnSandbox() {
+        val text = _sandboxText.value.trim()
+        if (text.isEmpty()) return
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        viewModelScope.launch {
+            _smartFixLoading.value = true
+            _smartFixError.value = null
+            try {
+                _smartFixResult.value = aiRepo.analyzeAndSmartFix(text, langName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "SmartFix failed", e)
+                _smartFixError.value = e.localizedMessage ?: "Smart check failed."
+            } finally {
+                _smartFixLoading.value = false
+            }
+        }
+    }
+
+    fun dismissSmartFix() {
+        _smartFixResult.value = null
+        _smartFixError.value = null
+    }
+
+    // AI Image & Meme Generator
+    fun generateAiMemeOrImage(
+        prompt: String,
+        style: AiArtStyle,
+        topCaption: String,
+        bottomCaption: String
+    ) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            _imageGenState.value = ImageGenState.Loading
+            try {
+                val bitmap = aiRepo.generateImageOrMeme(prompt, style, topCaption, bottomCaption)
+                val saved = localRepo.saveAiBitmap(bitmap, prompt, style.label, topCaption, bottomCaption)
+                _imageGenState.value = ImageGenState.Success(bitmap, saved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Image generation failed", e)
+                _imageGenState.value = ImageGenState.Error(e.localizedMessage ?: "Image generation failed.")
+            }
+        }
+    }
+
+    fun applySavedCreationAsTheme(entity: SavedAiCreationEntity) {
+        val uri = Uri.fromFile(File(entity.filePath)).toString()
+        viewModelScope.launch {
+            prefsRepo.setCustomPhotoTheme(uri)
+        }
+    }
+
+    fun deleteSavedCreation(entity: SavedAiCreationEntity) {
+        viewModelScope.launch { localRepo.deleteAiCreation(entity) }
+    }
+
+    fun shareSavedCreation(context: Context, filePath: String) {
+        val file = File(filePath)
+        if (!file.exists()) return
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share AI Creation"))
+    }
+
+    // Voice typing (called after RECORD_AUDIO permission granted)
+    fun startVoiceRecognition() {
+        _voiceError.value = null
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            _voiceError.value = "Speech recognition service is not installed on this device."
+            return
+        }
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { _isVoiceListening.value = true }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() { _isVoiceListening.value = false }
+                    override fun onError(error: Int) {
+                        _isVoiceListening.value = false
+                        _voiceError.value = "Voice input could not capture speech (code $error)."
+                    }
+                    override fun onResults(results: Bundle?) {
+                        _isVoiceListening.value = false
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!spoken.isNullOrBlank()) {
+                            pasteToSandbox("$spoken ")
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            }
+            speechRecognizer?.startListening(intent)
+        } catch (e: Exception) {
+            _isVoiceListening.value = false
+            _voiceError.value = e.localizedMessage ?: "Unable to start microphone."
+        }
+    }
+
+    // Contacts lookup (called after READ_CONTACTS permission granted)
+    fun loadContactsForQuickInsert() {
+        viewModelScope.launch {
+            val names = withContext(Dispatchers.IO) {
+                val list = mutableListOf<String>()
+                runCatching {
+                    appContext.contentResolver.query(
+                        ContactsContract.Contacts.CONTENT_URI,
+                        arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
+                        null,
+                        null,
+                        "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC"
+                    )?.use { cursor ->
+                        val idx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+                        while (cursor.moveToNext() && list.size < 25) {
+                            if (idx >= 0) {
+                                cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { list.add(it) }
+                            }
+                        }
+                    }
+                }
+                list
+            }
+            _contactSuggestions.value = names
+        }
+    }
+
+    // Preferences & Room actions
+    fun selectTheme(themeId: String) {
+        viewModelScope.launch { prefsRepo.setTheme(themeId) }
+    }
+
+    fun setCustomPhotoTheme(uriString: String) {
+        viewModelScope.launch { prefsRepo.setCustomPhotoTheme(uriString) }
+    }
+
+    fun updateCustomPhotoTuning(dim: Float, keyOpacity: Float) {
+        viewModelScope.launch { prefsRepo.updateCustomPhotoTuning(dim, keyOpacity) }
+    }
+
+    fun toggleLanguage(code: String, onLimitReached: () -> Unit) {
+        viewModelScope.launch {
+            val ok = prefsRepo.toggleActiveLanguage(code)
+            if (!ok && code !in prefs.value.activeLanguageCodes) {
+                onLimitReached()
+            }
+            refreshPredictions()
+        }
+    }
+
+    fun setCurrentLanguage(code: String) {
+        viewModelScope.launch {
+            prefsRepo.setCurrentLanguage(code)
+            refreshPredictions()
+        }
+    }
+
+    fun cycleLanguage() {
+        viewModelScope.launch {
+            prefsRepo.cycleNextLanguage()
+            refreshPredictions()
+        }
+    }
+
+    fun setHeightScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setHeightScale(scale) }
+    }
+
+    fun setLayoutMode(mode: KeyboardLayoutMode) {
+        viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
+    }
+
+    fun updateToggles(
+        showNumberRow: Boolean? = null,
+        showArrowKeys: Boolean? = null,
+        showKeyBorders: Boolean? = null,
+        swipeToTypeEnabled: Boolean? = null,
+        autoCorrectEnabled: Boolean? = null,
+        autoCapitalizeEnabled: Boolean? = null,
+        doubleSpacePeriod: Boolean? = null,
+        soundOnKeypress: Boolean? = null,
+        hapticOnKeypress: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateTypingToggles(
+                showNumberRow, showArrowKeys, showKeyBorders, swipeToTypeEnabled,
+                autoCorrectEnabled, autoCapitalizeEnabled, doubleSpacePeriod,
+                soundOnKeypress, hapticOnKeypress
+            )
+        }
+    }
+
+    fun moveToolbarItem(fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch { prefsRepo.moveToolbarItem(fromIndex, toIndex) }
+    }
+
+    fun addCustomLearnedSlang(word: String) {
+        val clean = word.trim()
+        if (clean.length < 2) return
+        viewModelScope.launch {
+            localRepo.recordTypedWord(clean, null, prefs.value.currentLanguageCode, isSlangOrNickname = true)
+            refreshPredictions()
+        }
+    }
+
+    fun deleteLearnedWord(id: Long) {
+        viewModelScope.launch { localRepo.deleteLearnedWord(id) }
+    }
+
+    fun clearPersonalDictionary() {
+        viewModelScope.launch { localRepo.clearPersonalDictionary() }
+    }
+
+    fun toggleClipboardPin(clip: ClipboardItemEntity) {
+        viewModelScope.launch { localRepo.toggleClipboardPin(clip.id, clip.isPinned) }
+    }
+
+    fun deleteClipboardItem(clip: ClipboardItemEntity) {
+        viewModelScope.launch { localRepo.deleteClipboardItem(clip.id) }
+    }
+
+    fun clearUnpinnedClipboard() {
+        viewModelScope.launch { localRepo.clearUnpinnedClipboard() }
+    }
+
+    override fun onCleared() {
+        speechRecognizer?.destroy()
+        super.onCleared()
+    }
+}

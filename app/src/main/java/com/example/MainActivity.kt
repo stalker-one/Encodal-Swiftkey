@@ -1,0 +1,303 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.auth.signOutFromGoogle
+import com.example.ui.CloudSyncViewModel
+import com.example.ui.SwiftKeyViewModel
+import com.example.ui.screens.AiStudioScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LanguagesScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ThemesScreen
+import com.example.ui.theme.EncodalSwiftKeyTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+private enum class SwiftKeyDest(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("home", "Keyboard", Icons.Filled.Keyboard, Icons.Outlined.Keyboard),
+    AI("ai", "Copilot", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    THEMES("themes", "Themes", Icons.Filled.Palette, Icons.Outlined.Palette),
+    LANGUAGES("languages", "Languages", Icons.Filled.Language, Icons.Outlined.Language),
+    SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before UI or ViewModels
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        val initialTab = intent?.getStringExtra("open_tab")
+
+        setContent {
+            EncodalSwiftKeyTheme {
+                AppContent(initialRoute = initialTab)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppContent(initialRoute: String?) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+
+    LaunchedEffect(Unit) {
+        if (currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { autoSignInChecked = true },
+                onUnauthenticated = { autoSignInChecked = true },
+                scope = scope
+            )
+        } else {
+            autoSignInChecked = true
+        }
+    }
+
+    val signedInUser = currentUser
+    if (signedInUser == null) {
+        if (!autoSignInChecked) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            AuthScreen(
+                onAuthSuccess = { autoSignInChecked = true }
+            )
+        }
+    } else {
+        key(signedInUser.uid) {
+            val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
+            val cloudSyncViewModel: CloudSyncViewModel = viewModel(
+                key = signedInUser.uid,
+                factory = CloudSyncViewModel.provideFactory(signedInUser.uid)
+            )
+            EncodalSwiftKeyApp(
+                initialRoute = initialRoute,
+                currentUser = signedInUser,
+                viewModel = swiftKeyViewModel,
+                cloudSyncViewModel = cloudSyncViewModel,
+                onSignOut = {
+                    signOutFromGoogle(
+                        credentialManager = credentialManager,
+                        scope = scope
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun EncodalSwiftKeyApp(
+    initialRoute: String?,
+    currentUser: FirebaseUser,
+    viewModel: SwiftKeyViewModel,
+    cloudSyncViewModel: CloudSyncViewModel,
+    onSignOut: () -> Unit
+) {
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: SwiftKeyDest.HOME.route
+
+    val startRoute = if (initialRoute in SwiftKeyDest.entries.map { it.route }) {
+        initialRoute!!
+    } else {
+        SwiftKeyDest.HOME.route
+    }
+
+    fun navigateTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun showMessage(msg: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar {
+                        SwiftKeyDest.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.testTag("nav_${dest.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (useNavRail) {
+                    NavigationRail {
+                        SwiftKeyDest.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_${dest.route}")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = startRoute
+                    ) {
+                        composable(SwiftKeyDest.HOME.route) {
+                            HomeScreen(
+                                viewModel = viewModel,
+                                onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
+                                onShowSnackbar = ::showMessage
+                            )
+                        }
+                        composable(SwiftKeyDest.AI.route) {
+                            AiStudioScreen(
+                                viewModel = viewModel,
+                                onInsertToSandboxAndGoHome = { text ->
+                                    viewModel.pasteToSandbox(text)
+                                    navigateTo(SwiftKeyDest.HOME.route)
+                                    showMessage("Inserted into Keyboard Playground")
+                                },
+                                onShowSnackbar = ::showMessage
+                            )
+                        }
+                        composable(SwiftKeyDest.THEMES.route) {
+                            ThemesScreen(
+                                viewModel = viewModel,
+                                onShowSnackbar = ::showMessage
+                            )
+                        }
+                        composable(SwiftKeyDest.LANGUAGES.route) {
+                            LanguagesScreen(
+                                viewModel = viewModel,
+                                onShowSnackbar = ::showMessage
+                            )
+                        }
+                        composable(SwiftKeyDest.SETTINGS.route) {
+                            SettingsScreen(
+                                viewModel = viewModel,
+                                cloudSyncViewModel = cloudSyncViewModel,
+                                userDisplayName = currentUser.displayName,
+                                userEmail = currentUser.email,
+                                onSignOut = onSignOut,
+                                onShowSnackbar = ::showMessage
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

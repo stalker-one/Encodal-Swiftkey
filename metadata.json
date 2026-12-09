@@ -1,0 +1,6 @@
+{
+  "name": "Encodal SwiftKey",
+  "description": "Intelligent AI keyboard with swipe-to-type, smart predictions, Copilot AI rewrite & compose, AI image & meme generator, 100+ themes, custom photo backgrounds, and 700+ languages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Encodal SwiftKey</string>
+    <string name="ime_service_label">Encodal SwiftKey AI</string>
+</resources>

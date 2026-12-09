@@ -1,0 +1,129 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidKeyboardProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.activeThemeId is string && data.activeThemeId.size() >= 1 && data.activeThemeId.size() <= 100 &&
+             data.activeLanguageCodes is list && data.activeLanguageCodes.size() >= 1 && data.activeLanguageCodes.size() <= 5 &&
+             data.activeLanguageCodes[0] is string &&
+             data.currentLanguageCode is string && data.currentLanguageCode.size() >= 2 && data.currentLanguageCode.size() <= 40 &&
+             data.heightScale is number && data.heightScale >= 0.5 && data.heightScale <= 2.0 &&
+             data.layoutMode is string && data.layoutMode in ['STANDARD', 'ONE_HANDED_LEFT', 'ONE_HANDED_RIGHT', 'SPLIT_THUMB', 'FLOATING'] &&
+             data.swipeToTypeEnabled is bool &&
+             data.autoCorrectEnabled is bool &&
+             data.totalWordsTyped is int && data.totalWordsTyped >= 0 &&
+             data.totalSwipesCompleted is int && data.totalSwipesCompleted >= 0 &&
+             data.totalKeystrokesSaved is int && data.totalKeystrokesSaved >= 0;
+    }
+
+    function isValidLearnedWord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.word is string && data.word.size() >= 1 && data.word.size() <= 80 &&
+             data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 40 &&
+             data.frequency is int && data.frequency >= 1 && data.frequency <= 1000000 &&
+             data.slangOrNickname is bool;
+    }
+
+    function isValidClipboardClip(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             data.pinned is bool;
+    }
+
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && docId == 'settings';
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       docId == 'settings' &&
+                       incoming().keys().hasAll(['userId', 'activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidKeyboardProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       docId == 'settings' &&
+                       isValidKeyboardProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && docId == 'settings';
+    }
+
+    match /users/{userId}/learned_words/{wordId} {
+      allow get: if isOwner(userId) && isValidId(wordId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(wordId) &&
+                       incoming().keys().hasAll(['userId', 'word', 'languageCode', 'frequency', 'slangOrNickname', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'word', 'languageCode', 'frequency', 'slangOrNickname', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidLearnedWord(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(wordId) &&
+                       isValidLearnedWord(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['word', 'languageCode', 'frequency', 'slangOrNickname', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(wordId);
+    }
+
+    match /users/{userId}/clipboard_clips/{clipId} {
+      allow get: if isOwner(userId) && isValidId(clipId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(clipId) &&
+                       incoming().keys().hasAll(['userId', 'text', 'pinned', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'text', 'pinned', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidClipboardClip(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(clipId) &&
+                       isValidClipboardClip(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['text', 'pinned', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(clipId);
+    }
+  }
+}

@@ -1,0 +1,350 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.keyboard.model.KeyboardThemeCatalog
+import com.example.keyboard.model.KeyboardThemeSpec
+import com.example.keyboard.model.ThemeCategory
+import com.example.ui.SwiftKeyViewModel
+import java.io.File
+
+@Composable
+fun ThemesScreen(
+    viewModel: SwiftKeyViewModel,
+    onShowSnackbar: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+
+    var selectedCategory by remember { mutableStateOf<ThemeCategory?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.setCustomPhotoTheme(uri.toString())
+            onShowSnackbar("Custom photo theme applied!")
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            viewModel.setCustomPhotoTheme(uri.toString())
+            onShowSnackbar("Camera photo applied as keyboard theme!")
+        }
+    }
+
+    fun launchCameraForTheme() {
+        val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+        val file = File(dir, "theme_cam_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCameraForTheme()
+        else onShowSnackbar("Camera permission is needed to take a photo.")
+    }
+
+    val filteredThemes = remember(selectedCategory, searchQuery) {
+        KeyboardThemeCatalog.allThemes.filter { theme ->
+            val catMatch = selectedCategory == null || theme.category == selectedCategory
+            val qMatch = searchQuery.isBlank() || theme.name.contains(searchQuery, ignoreCase = true)
+            catMatch && qMatch
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .widthIn(max = 760.dp)
+    ) {
+        Text("Themes & Customizer", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "${KeyboardThemeCatalog.allThemes.size} colorful themes + custom photo backgrounds",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        // Custom Photo Theme Studio Card
+        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("Custom Photo Keyboard", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f).testTag("themes_pick_photo_btn")
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pick Photo")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) launchCameraForTheme()
+                            else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.weight(1f).testTag("themes_camera_photo_btn")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Camera")
+                    }
+                }
+
+                if (prefs.activeThemeId == "custom_photo" && !prefs.customPhotoUri.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Backdrop Dimness: ${(prefs.customPhotoDim * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = prefs.customPhotoDim,
+                        onValueChange = { viewModel.updateCustomPhotoTuning(it, prefs.customPhotoKeyOpacity) },
+                        valueRange = 0.1f..0.85f
+                    )
+                    Text("Keycap Opacity: ${(prefs.customPhotoKeyOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = prefs.customPhotoKeyOpacity,
+                        onValueChange = { viewModel.updateCustomPhotoTuning(prefs.customPhotoDim, it) },
+                        valueRange = 0.25f..0.95f
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search 100+ themes...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("themes_search_input")
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp)
+        ) {
+            FilterChip(
+                selected = selectedCategory == null,
+                onClick = { selectedCategory = null },
+                label = { Text("All (${KeyboardThemeCatalog.allThemes.size})") }
+            )
+            ThemeCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.label) }
+                )
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 156.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            items(filteredThemes, key = { it.id }) { theme ->
+                val isSelected = prefs.activeThemeId == theme.id
+                ThemePreviewCard(
+                    theme = theme,
+                    isSelected = isSelected,
+                    onClick = {
+                        viewModel.selectTheme(theme.id)
+                        onShowSnackbar("Applied theme: ${theme.name}")
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreviewCard(
+    theme: KeyboardThemeSpec,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isSelected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            // Miniature realistic keycap layout preview
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+                    .background(Brush.verticalGradient(listOf(theme.bgStart, theme.bgEnd)))
+                    .padding(8.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxSize()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("Q", "W", "E", "R", "T", "Y").forEach { k ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(theme.keyBg)
+                            ) {
+                                Text(k, color = theme.keyText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                        listOf("A", "S", "D", "F", "G").forEach { k ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(theme.keyBg)
+                            ) {
+                                Text(k, color = theme.keyText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(theme.specialKeyBg)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(3.2f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(theme.keyBg)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(theme.accent)
+                        )
+                    }
+                }
+                if (isSelected) {
+                    Icon(
+                        Icons.Default.CheckCircle,
+                        contentDescription = "Selected",
+                        tint = theme.accent,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(20.dp)
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(theme.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(theme.category.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}

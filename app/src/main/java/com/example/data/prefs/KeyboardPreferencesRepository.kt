@@ -1,0 +1,241 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.swiftKeyDataStore: DataStore<Preferences> by preferencesDataStore(name = "encodal_swiftkey_prefs")
+
+enum class KeyboardLayoutMode(val label: String, val description: String) {
+    STANDARD("Full QWERTY", "Classic edge-to-edge layout"),
+    ONE_HANDED_LEFT("One-Handed Left", "Compact keyboard docked left"),
+    ONE_HANDED_RIGHT("One-Handed Right", "Compact keyboard docked right"),
+    SPLIT_THUMB("Split Thumb", "Divided layout for dual-thumb typing"),
+    FLOATING("Floating", "Elevated compact card keyboard")
+}
+
+data class KeyboardPreferences(
+    val activeThemeId: String = "swiftkey_cobalt",
+    val customPhotoUri: String? = null,
+    val customPhotoDim: Float = 0.45f,
+    val customPhotoKeyOpacity: Float = 0.72f,
+    val activeLanguageCodes: List<String> = listOf("en_us", "es_es"),
+    val currentLanguageCode: String = "en_us",
+    val heightScale: Float = 1.0f,
+    val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
+    val showNumberRow: Boolean = true,
+    val showArrowKeys: Boolean = false,
+    val showKeyBorders: Boolean = true,
+    val swipeToTypeEnabled: Boolean = true,
+    val autoCorrectEnabled: Boolean = true,
+    val autoCapitalizeEnabled: Boolean = true,
+    val doubleSpacePeriod: Boolean = true,
+    val soundOnKeypress: Boolean = false,
+    val hapticOnKeypress: Boolean = true,
+    val toolbarOrder: List<String> = DEFAULT_TOOLBAR_ORDER,
+    val totalWordsTyped: Int = 0,
+    val totalSwipesCompleted: Int = 0,
+    val totalKeystrokesSaved: Int = 0
+) {
+    companion object {
+        val DEFAULT_TOOLBAR_ORDER = listOf(
+            "copilot",
+            "tone",
+            "compose",
+            "emoji",
+            "gif",
+            "clipboard",
+            "voice",
+            "theme",
+            "resize"
+        )
+        const val MAX_ACTIVE_LANGUAGES = 5
+    }
+}
+
+class KeyboardPreferencesRepository(private val context: Context) {
+    private object Keys {
+        val ACTIVE_THEME_ID = stringPreferencesKey("active_theme_id")
+        val CUSTOM_PHOTO_URI = stringPreferencesKey("custom_photo_uri")
+        val CUSTOM_PHOTO_DIM = floatPreferencesKey("custom_photo_dim")
+        val CUSTOM_PHOTO_KEY_OPACITY = floatPreferencesKey("custom_photo_key_opacity")
+        val ACTIVE_LANGUAGES = stringPreferencesKey("active_languages")
+        val CURRENT_LANGUAGE = stringPreferencesKey("current_language")
+        val HEIGHT_SCALE = floatPreferencesKey("height_scale")
+        val LAYOUT_MODE = stringPreferencesKey("layout_mode")
+        val SHOW_NUMBER_ROW = booleanPreferencesKey("show_number_row")
+        val SHOW_ARROW_KEYS = booleanPreferencesKey("show_arrow_keys")
+        val SHOW_KEY_BORDERS = booleanPreferencesKey("show_key_borders")
+        val SWIPE_ENABLED = booleanPreferencesKey("swipe_enabled")
+        val AUTOCORRECT_ENABLED = booleanPreferencesKey("autocorrect_enabled")
+        val AUTOCAP_ENABLED = booleanPreferencesKey("autocap_enabled")
+        val DOUBLE_SPACE_PERIOD = booleanPreferencesKey("double_space_period")
+        val SOUND_ON_KEY = booleanPreferencesKey("sound_on_key")
+        val HAPTIC_ON_KEY = booleanPreferencesKey("haptic_on_key")
+        val TOOLBAR_ORDER = stringPreferencesKey("toolbar_order")
+        val TOTAL_WORDS_TYPED = intPreferencesKey("total_words_typed")
+        val TOTAL_SWIPES = intPreferencesKey("total_swipes")
+        val TOTAL_SAVED_KEYS = intPreferencesKey("total_saved_keys")
+    }
+
+    val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
+        val langsRaw = prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es"
+        val langs = langsRaw.split(",").filter { it.isNotBlank() }.take(KeyboardPreferences.MAX_ACTIVE_LANGUAGES)
+            .ifEmpty { listOf("en_us") }
+        val currentLang = prefs[Keys.CURRENT_LANGUAGE]?.takeIf { it in langs } ?: langs.first()
+        val layoutModeName = prefs[Keys.LAYOUT_MODE] ?: KeyboardLayoutMode.STANDARD.name
+        val layoutMode = runCatching { KeyboardLayoutMode.valueOf(layoutModeName) }
+            .getOrDefault(KeyboardLayoutMode.STANDARD)
+        val toolbarRaw = prefs[Keys.TOOLBAR_ORDER]
+        val toolbarOrder = if (toolbarRaw.isNullOrBlank()) {
+            KeyboardPreferences.DEFAULT_TOOLBAR_ORDER
+        } else {
+            toolbarRaw.split(",").filter { it.isNotBlank() }
+        }
+
+        KeyboardPreferences(
+            activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: "swiftkey_cobalt",
+            customPhotoUri = prefs[Keys.CUSTOM_PHOTO_URI]?.takeIf { it.isNotBlank() },
+            customPhotoDim = prefs[Keys.CUSTOM_PHOTO_DIM] ?: 0.45f,
+            customPhotoKeyOpacity = prefs[Keys.CUSTOM_PHOTO_KEY_OPACITY] ?: 0.72f,
+            activeLanguageCodes = langs,
+            currentLanguageCode = currentLang,
+            heightScale = prefs[Keys.HEIGHT_SCALE] ?: 1.0f,
+            layoutMode = layoutMode,
+            showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true,
+            showArrowKeys = prefs[Keys.SHOW_ARROW_KEYS] ?: false,
+            showKeyBorders = prefs[Keys.SHOW_KEY_BORDERS] ?: true,
+            swipeToTypeEnabled = prefs[Keys.SWIPE_ENABLED] ?: true,
+            autoCorrectEnabled = prefs[Keys.AUTOCORRECT_ENABLED] ?: true,
+            autoCapitalizeEnabled = prefs[Keys.AUTOCAP_ENABLED] ?: true,
+            doubleSpacePeriod = prefs[Keys.DOUBLE_SPACE_PERIOD] ?: true,
+            soundOnKeypress = prefs[Keys.SOUND_ON_KEY] ?: false,
+            hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
+            toolbarOrder = toolbarOrder,
+            totalWordsTyped = prefs[Keys.TOTAL_WORDS_TYPED] ?: 0,
+            totalSwipesCompleted = prefs[Keys.TOTAL_SWIPES] ?: 0,
+            totalKeystrokesSaved = prefs[Keys.TOTAL_SAVED_KEYS] ?: 0
+        )
+    }
+
+    suspend fun setTheme(themeId: String) {
+        context.swiftKeyDataStore.edit { it[Keys.ACTIVE_THEME_ID] = themeId }
+    }
+
+    suspend fun setCustomPhotoTheme(uriString: String, dim: Float = 0.45f, keyOpacity: Float = 0.72f) {
+        context.swiftKeyDataStore.edit {
+            it[Keys.CUSTOM_PHOTO_URI] = uriString
+            it[Keys.CUSTOM_PHOTO_DIM] = dim
+            it[Keys.CUSTOM_PHOTO_KEY_OPACITY] = keyOpacity
+            it[Keys.ACTIVE_THEME_ID] = "custom_photo"
+        }
+    }
+
+    suspend fun updateCustomPhotoTuning(dim: Float, keyOpacity: Float) {
+        context.swiftKeyDataStore.edit {
+            it[Keys.CUSTOM_PHOTO_DIM] = dim
+            it[Keys.CUSTOM_PHOTO_KEY_OPACITY] = keyOpacity
+        }
+    }
+
+    suspend fun toggleActiveLanguage(code: String): Boolean {
+        var changed = false
+        context.swiftKeyDataStore.edit { prefs ->
+            val current = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es")
+                .split(",").filter { it.isNotBlank() }.toMutableList()
+            if (code in current) {
+                if (current.size > 1) {
+                    current.remove(code)
+                    prefs[Keys.ACTIVE_LANGUAGES] = current.joinToString(",")
+                    if (prefs[Keys.CURRENT_LANGUAGE] == code) {
+                        prefs[Keys.CURRENT_LANGUAGE] = current.first()
+                    }
+                    changed = true
+                }
+            } else if (current.size < KeyboardPreferences.MAX_ACTIVE_LANGUAGES) {
+                current.add(code)
+                prefs[Keys.ACTIVE_LANGUAGES] = current.joinToString(",")
+                prefs[Keys.CURRENT_LANGUAGE] = code
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    suspend fun setCurrentLanguage(code: String) {
+        context.swiftKeyDataStore.edit { it[Keys.CURRENT_LANGUAGE] = code }
+    }
+
+    suspend fun cycleNextLanguage() {
+        context.swiftKeyDataStore.edit { prefs ->
+            val langs = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es")
+                .split(",").filter { it.isNotBlank() }
+            if (langs.size > 1) {
+                val cur = prefs[Keys.CURRENT_LANGUAGE] ?: langs.first()
+                val idx = langs.indexOf(cur)
+                val next = langs[(idx + 1) % langs.size]
+                prefs[Keys.CURRENT_LANGUAGE] = next
+            }
+        }
+    }
+
+    suspend fun setHeightScale(scale: Float) {
+        context.swiftKeyDataStore.edit { it[Keys.HEIGHT_SCALE] = scale.coerceIn(0.82f, 1.35f) }
+    }
+
+    suspend fun setLayoutMode(mode: KeyboardLayoutMode) {
+        context.swiftKeyDataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
+    }
+
+    suspend fun updateTypingToggles(
+        showNumberRow: Boolean? = null,
+        showArrowKeys: Boolean? = null,
+        showKeyBorders: Boolean? = null,
+        swipeToTypeEnabled: Boolean? = null,
+        autoCorrectEnabled: Boolean? = null,
+        autoCapitalizeEnabled: Boolean? = null,
+        doubleSpacePeriod: Boolean? = null,
+        soundOnKeypress: Boolean? = null,
+        hapticOnKeypress: Boolean? = null
+    ) {
+        context.swiftKeyDataStore.edit { prefs ->
+            showNumberRow?.let { prefs[Keys.SHOW_NUMBER_ROW] = it }
+            showArrowKeys?.let { prefs[Keys.SHOW_ARROW_KEYS] = it }
+            showKeyBorders?.let { prefs[Keys.SHOW_KEY_BORDERS] = it }
+            swipeToTypeEnabled?.let { prefs[Keys.SWIPE_ENABLED] = it }
+            autoCorrectEnabled?.let { prefs[Keys.AUTOCORRECT_ENABLED] = it }
+            autoCapitalizeEnabled?.let { prefs[Keys.AUTOCAP_ENABLED] = it }
+            doubleSpacePeriod?.let { prefs[Keys.DOUBLE_SPACE_PERIOD] = it }
+            soundOnKeypress?.let { prefs[Keys.SOUND_ON_KEY] = it }
+            hapticOnKeypress?.let { prefs[Keys.HAPTIC_ON_KEY] = it }
+        }
+    }
+
+    suspend fun moveToolbarItem(fromIndex: Int, toIndex: Int) {
+        context.swiftKeyDataStore.edit { prefs ->
+            val list = (prefs[Keys.TOOLBAR_ORDER]?.split(",")?.filter { it.isNotBlank() }
+                ?: KeyboardPreferences.DEFAULT_TOOLBAR_ORDER).toMutableList()
+            if (fromIndex in list.indices && toIndex in list.indices) {
+                val item = list.removeAt(fromIndex)
+                list.add(toIndex, item)
+                prefs[Keys.TOOLBAR_ORDER] = list.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun incrementTypingStats(wordsDelta: Int = 0, swipesDelta: Int = 0, savedKeysDelta: Int = 0) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.TOTAL_WORDS_TYPED] = (prefs[Keys.TOTAL_WORDS_TYPED] ?: 0) + wordsDelta
+            prefs[Keys.TOTAL_SWIPES] = (prefs[Keys.TOTAL_SWIPES] ?: 0) + swipesDelta
+            prefs[Keys.TOTAL_SAVED_KEYS] = (prefs[Keys.TOTAL_SAVED_KEYS] ?: 0) + savedKeysDelta
+        }
+    }
+}

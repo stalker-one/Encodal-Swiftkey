@@ -1,0 +1,81 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SwiftKeyDao {
+    // Learned words
+    @Query("SELECT * FROM learned_words ORDER BY frequency DESC, lastUsedAt DESC")
+    fun observeAllLearnedWords(): Flow<List<LearnedWordEntity>>
+
+    @Query("SELECT * FROM learned_words WHERE wordLower = :wordLower AND languageCode = :languageCode LIMIT 1")
+    suspend fun getLearnedWord(wordLower: String, languageCode: String): LearnedWordEntity?
+
+    @Query("SELECT * FROM learned_words WHERE wordLower LIKE :prefix || '%' ORDER BY frequency DESC LIMIT :limit")
+    suspend fun searchLearnedWords(prefix: String, limit: Int = 10): List<LearnedWordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearnedWord(entity: LearnedWordEntity)
+
+    @Query("DELETE FROM learned_words WHERE id = :id")
+    suspend fun deleteLearnedWord(id: Long)
+
+    @Query("DELETE FROM learned_words")
+    suspend fun clearLearnedWords()
+
+    // Bigrams
+    @Query("SELECT * FROM bigrams WHERE prevWordLower = :prevWordLower AND nextWord = :nextWord AND languageCode = :languageCode LIMIT 1")
+    suspend fun getBigram(prevWordLower: String, nextWord: String, languageCode: String): BigramEntity?
+
+    @Query("SELECT * FROM bigrams WHERE prevWordLower = :prevWordLower ORDER BY count DESC, lastUsedAt DESC LIMIT :limit")
+    suspend fun getNextWordPredictions(prevWordLower: String, limit: Int = 5): List<BigramEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBigram(entity: BigramEntity)
+
+    @Query("DELETE FROM bigrams")
+    suspend fun clearBigrams()
+
+    // Emoji affinities
+    @Query("SELECT * FROM emoji_affinities WHERE triggerWordLower = :wordLower AND emoji = :emoji LIMIT 1")
+    suspend fun getEmojiAffinity(wordLower: String, emoji: String): EmojiAffinityEntity?
+
+    @Query("SELECT * FROM emoji_affinities WHERE triggerWordLower = :wordLower ORDER BY count DESC LIMIT 4")
+    suspend fun getEmojisForWord(wordLower: String): List<EmojiAffinityEntity>
+
+    @Query("SELECT emoji FROM emoji_affinities GROUP BY emoji ORDER BY SUM(count) DESC LIMIT 24")
+    fun observeTopLearnedEmojis(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEmojiAffinity(entity: EmojiAffinityEntity)
+
+    // Clipboard
+    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 40")
+    fun observeClipboardItems(): Flow<List<ClipboardItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClipboardItem(item: ClipboardItemEntity)
+
+    @Query("UPDATE clipboard_items SET isPinned = :pinned WHERE id = :id")
+    suspend fun setClipboardPinned(id: Long, pinned: Boolean)
+
+    @Query("DELETE FROM clipboard_items WHERE id = :id")
+    suspend fun deleteClipboardItem(id: Long)
+
+    @Query("DELETE FROM clipboard_items WHERE isPinned = 0")
+    suspend fun clearUnpinnedClipboard()
+
+    // Saved AI Creations
+    @Query("SELECT * FROM saved_ai_creations ORDER BY createdAt DESC")
+    fun observeAiCreations(): Flow<List<SavedAiCreationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAiCreation(entity: SavedAiCreationEntity): Long
+
+    @Query("DELETE FROM saved_ai_creations WHERE id = :id")
+    suspend fun deleteAiCreation(id: Long)
+}
