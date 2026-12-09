@@ -58,6 +58,15 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+      # Keep the fallback debug certificate stable between CI runs so APK updates
+      # are signed with the same key. The checked-in base64 keystore, if present,
+      # is still handled by the following preparation step.
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: encodal-swiftkey-debug-keystore-v1
+
       - name: Prepare signing keystores & optional Google Services config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -165,10 +174,27 @@ jobs:
             cp "${APK_SOURCE}" "${OUT_APK}"
           fi
 
+          echo "Checking APK archive integrity:"
+          unzip -t "${OUT_APK}" >/dev/null
+          echo "APK archive integrity passed."
+
           if [ -x "${APKSIGNER}" ]; then
             echo "Verifying final APK signature (versionCode=${VER_CODE}, mode=${SIGNED_MODE}):"
             "${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}"
+          else
+            echo "Error: apksigner is unavailable; cannot verify APK signature."
+            exit 1
           fi
+
+          AAPT="${BUILD_TOOLS_DIR}/aapt"
+          if [ -x "${AAPT}" ]; then
+            echo "APK package metadata:"
+            "${AAPT}" dump badging "${OUT_APK}" | head -n 1
+          else
+            echo "Error: aapt is unavailable; cannot verify APK package metadata."
+            exit 1
+          fi
+
           if [ -x "${ZIPALIGN}" ]; then
             "${ZIPALIGN}" -c -P 16 -v 4 "${OUT_APK}" >/dev/null
             echo "Zipalign 16KB page verification passed."
