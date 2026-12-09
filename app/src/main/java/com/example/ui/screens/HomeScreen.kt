@@ -149,7 +149,7 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val letterRows = remember(prefs.currentLanguageCode) {
+    val letterRows = remember(prefs.currentLanguageCode, prefs.keyRowPreset) {
         viewModel.getLayoutRowsForCurrentLanguage()
     }
 
@@ -558,8 +558,10 @@ fun HomeScreen(
                 onClearUnpinnedClipboard = viewModel::clearUnpinnedClipboard,
                 onHeightChange = viewModel::setHeightScale,
                 onLayoutChange = viewModel::setLayoutMode,
+                onKeyRowPresetChange = viewModel::setKeyRowPreset,
                 onToggleNumberRow = { viewModel.updateToggles(showNumberRow = !prefs.showNumberRow) },
-                onToggleArrows = { viewModel.updateToggles(showArrowKeys = !prefs.showArrowKeys) }
+                onToggleArrows = { viewModel.updateToggles(showArrowKeys = !prefs.showArrowKeys) },
+                onToggleQuickEmojiStrip = { viewModel.updateToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) }
             )
         )
     }

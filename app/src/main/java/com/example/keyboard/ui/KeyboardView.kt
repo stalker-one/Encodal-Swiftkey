@@ -3,10 +3,12 @@ package com.example.keyboard.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
@@ -142,11 +146,25 @@ private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
 )
 
 private val NUMBER_KEY_SYMBOLS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+private val NUMBER_ROW_VARIANTS: Map<String, List<String>> = mapOf(
+    "1" to listOf("1", "¹", "½", "⅓", "¼", "!"),
+    "2" to listOf("2", "²", "⅔", "@"),
+    "3" to listOf("3", "³", "¾", "#"),
+    "4" to listOf("4", "⁴", "$"),
+    "5" to listOf("5", "⁵", "€", "%"),
+    "6" to listOf("6", "⁶", "^"),
+    "7" to listOf("7", "⁷", "&"),
+    "8" to listOf("8", "⁸", "∞", "*"),
+    "9" to listOf("9", "⁹", "("),
+    "0" to listOf("0", "⁰", "°", "∅", ")")
+)
 private val KEY_SHAPE = RoundedCornerShape(8.dp)
 
 /**
- * Low-latency, high-responsiveness [KeyboardView] with:
- * - Zero-delay tap detection for rapid multi-thumb typing
+ * Core customizable Jetpack Compose KeyboardView featuring:
+ * - Optional quick-access emoji strip & slide-up Emoji Drawer trigger
+ * - Dedicated toggleable Number Row (1–0) with key-anchored superscript/symbol long-press
+ * - Customizable letter key rows (QWERTY / QWERTZ / AZERTY / Colemak / Dvorak / Auto + Split/One-Handed/Floating)
  * - Key-anchored press & long-press symbol popups (shown directly at the pressed key, never at the top)
  * - Slide-to-select long-press accents/symbols on release
  * - Long-press Backspace word-by-word deletion
@@ -164,6 +182,8 @@ fun KeyboardView(
     layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
     showNumberRow: Boolean = true,
     showArrowKeys: Boolean = false,
+    showQuickEmojiStrip: Boolean = false,
+    quickEmojiList: List<String> = emptyList(),
     showKeyBorders: Boolean = true,
     swipeEnabled: Boolean = true,
     activeLanguageLabel: String = "English (US)",
@@ -171,6 +191,7 @@ fun KeyboardView(
     shiftMode: ShiftMode = ShiftMode.ONCE,
     onShiftModeChange: (ShiftMode) -> Unit = {},
     onKeyText: (String) -> Unit = {},
+    onQuickEmojiTap: (String) -> Unit = onKeyText,
     onBackspace: () -> Unit = {},
     onBackspaceWord: () -> Unit = onBackspace,
     onEnter: () -> Unit = {},
@@ -181,7 +202,7 @@ fun KeyboardView(
     onSwipePathFinished: (List<Offset>) -> Unit = {},
     onFeedback: () -> Unit = {}
 ) {
-    var symbolPage by remember { mutableIntStateOf(0) } // 0 = QWERTY letters, 1 = ?123, 2 = =\<
+    var symbolPage by remember { mutableIntStateOf(0) } // 0 = letter rows, 1 = ?123, 2 = =\<
 
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -189,17 +210,48 @@ fun KeyboardView(
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        // Dedicated Number Row
+        // Quick Emoji Strip directly above Number Row
+        if (showQuickEmojiStrip && symbolPage == 0 && quickEmojiList.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 2.dp)
+                    .testTag("kb_quick_emoji_strip")
+            ) {
+                quickEmojiList.forEach { emoji ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(keyBg.copy(alpha = 0.72f))
+                            .clickable {
+                                onFeedback()
+                                onQuickEmojiTap(emoji)
+                            }
+                    ) {
+                        Text(emoji, fontSize = 18.sp)
+                    }
+                }
+            }
+        }
+
+        // Dedicated Number Row with key-anchored superscript/symbol long-press
         if (showNumberRow && symbolPage == 0) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("kb_number_row")
             ) {
                 NUMBER_KEY_SYMBOLS.forEach { num ->
                     KeyboardKeyCap(
                         label = num,
                         hintLabel = null,
-                        variants = emptyList(),
+                        variants = NUMBER_ROW_VARIANTS[num].orEmpty(),
                         bgColor = keyBg,
                         textColor = theme.keyText,
                         hintColor = theme.keyText.copy(alpha = 0.45f),
@@ -214,7 +266,12 @@ fun KeyboardView(
                         onTap = {
                             onFeedback()
                             onKeyText(num)
-                        }
+                        },
+                        onVariantSelected = { sym ->
+                            onFeedback()
+                            onKeyText(sym)
+                        },
+                        onLongPressFeedback = onFeedback
                     )
                 }
             }
@@ -615,7 +672,7 @@ private fun QwertyRowsWithSwipeOverlay(
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().testTag("kb_key_rows")
         ) {
             letterRows.forEachIndexed { rowIdx, rowKeys ->
                 Row(

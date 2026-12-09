@@ -3,6 +3,7 @@ package com.example.keyboard.engine
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.prefs.KeyRowPreset
 import com.example.keyboard.model.EmojiAndGifCatalog
 import com.example.keyboard.model.KeyboardLayoutScript
 import kotlin.math.abs
@@ -119,7 +120,38 @@ class PredictionAndSwipeEngine(
         map
     }
 
-    fun getLayoutRows(script: KeyboardLayoutScript): List<List<String>> {
+    fun getLayoutRows(
+        script: KeyboardLayoutScript,
+        preset: KeyRowPreset = KeyRowPreset.AUTO
+    ): List<List<String>> {
+        when (preset) {
+            KeyRowPreset.QWERTY -> return listOf(
+                listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                listOf("z", "x", "c", "v", "b", "n", "m")
+            )
+            KeyRowPreset.QWERTZ -> return listOf(
+                listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p"),
+                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                listOf("y", "x", "c", "v", "b", "n", "m")
+            )
+            KeyRowPreset.AZERTY -> return listOf(
+                listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p"),
+                listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m"),
+                listOf("w", "x", "c", "v", "b", "n")
+            )
+            KeyRowPreset.COLEMAK -> return listOf(
+                listOf("q", "w", "f", "p", "g", "j", "l", "u", "y"),
+                listOf("a", "r", "s", "t", "d", "h", "n", "e", "i", "o"),
+                listOf("z", "x", "c", "v", "b", "k", "m")
+            )
+            KeyRowPreset.DVORAK -> return listOf(
+                listOf("'", ",", ".", "p", "y", "f", "g", "c", "r", "l"),
+                listOf("a", "o", "e", "u", "i", "d", "h", "t", "n", "s"),
+                listOf(";", "q", "j", "k", "x", "b", "m", "w", "v", "z")
+            )
+            KeyRowPreset.AUTO -> Unit
+        }
         return when (script) {
             KeyboardLayoutScript.QWERTZ -> listOf(
                 listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü"),

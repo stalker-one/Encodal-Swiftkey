@@ -346,24 +346,29 @@ fun AppUpdateModal(
                                                 Text("Download APK", fontSize = 12.sp, maxLines = 1)
                                             }
 
-                                            OutlinedButton(
-                                                onClick = {
-                                                    GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)
-                                                },
-                                                modifier = Modifier
-                                                    .weight(0.9f)
-                                                    .testTag("update_modal_open_release_btn")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("GitHub", fontSize = 12.sp, maxLines = 1)
-                                            }
-                                        }
-                                    } else if (release.htmlUrl.isNotBlank()) {
+                                              OutlinedButton(
+                                                  onClick = {
+                                                      GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)
+                                                  },
+                                                  modifier = Modifier
+                                                      .weight(0.9f)
+                                                      .testTag("update_modal_open_release_btn")
+                                              ) {
+                                                  Icon(
+                                                      imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                      contentDescription = null,
+                                                      modifier = Modifier.size(16.dp)
+                                                  )
+                                                  Spacer(Modifier.width(6.dp))
+                                                  Text("GitHub", fontSize = 12.sp, maxLines = 1)
+                                              }
+                                          }
+                                          Text(
+                                              text = "Tip: If Android shows \"package conflicts with an existing package\", uninstall any older test build once before installing this release.",
+                                              style = MaterialTheme.typography.bodySmall,
+                                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                                          )
+                                      } else if (release.htmlUrl.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = {
                                                 GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)

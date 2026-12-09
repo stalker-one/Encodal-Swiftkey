@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.encodalswiftkey.vkmrzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 2
+    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 100
     versionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

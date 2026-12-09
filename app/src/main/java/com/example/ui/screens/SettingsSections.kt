@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.model.KeyboardThemeCatalog
@@ -379,6 +380,7 @@ fun KeyboardPreferencesSettingsCard(
     prefs: KeyboardPreferences,
     onHeightScaleChange: (Float) -> Unit,
     onLayoutModeChange: (KeyboardLayoutMode) -> Unit,
+    onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     onUpdateToggles: (
         showNumberRow: Boolean?,
         showArrowKeys: Boolean?,
@@ -386,7 +388,8 @@ fun KeyboardPreferencesSettingsCard(
         autoCorrect: Boolean?,
         autoCap: Boolean?,
         doubleSpacePeriod: Boolean?,
-        emojiPredictions: Boolean?
+        emojiPredictions: Boolean?,
+        quickEmojiStrip: Boolean?
     ) -> Unit,
     onNavigateToLanguages: () -> Unit
 ) {
@@ -413,6 +416,20 @@ fun KeyboardPreferencesSettingsCard(
                 valueRange = 0.82f..1.35f
             )
 
+            Text("Key Row Layout", style = MaterialTheme.typography.labelLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                KeyRowPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = prefs.keyRowPreset == preset,
+                        onClick = { onKeyRowPresetChange(preset) },
+                        label = { Text(preset.label) }
+                    )
+                }
+            }
+
             Text("Layout Mode", style = MaterialTheme.typography.labelLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -430,25 +447,28 @@ fun KeyboardPreferencesSettingsCard(
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
             SettingsToggleRow("Number Row", prefs.showNumberRow) {
-                onUpdateToggles(it, null, null, null, null, null, null)
+                onUpdateToggles(it, null, null, null, null, null, null, null)
+            }
+            SettingsToggleRow("Quick Emoji Strip", prefs.showQuickEmojiStrip) {
+                onUpdateToggles(null, null, null, null, null, null, null, it)
             }
             SettingsToggleRow("Cursor Arrow Keys", prefs.showArrowKeys) {
-                onUpdateToggles(null, it, null, null, null, null, null)
+                onUpdateToggles(null, it, null, null, null, null, null, null)
             }
             SettingsToggleRow("Swipe-to-Type (Flow)", prefs.swipeToTypeEnabled) {
-                onUpdateToggles(null, null, it, null, null, null, null)
+                onUpdateToggles(null, null, it, null, null, null, null, null)
             }
             SettingsToggleRow("Smart Autocorrect", prefs.autoCorrectEnabled) {
-                onUpdateToggles(null, null, null, it, null, null, null)
+                onUpdateToggles(null, null, null, it, null, null, null, null)
             }
             SettingsToggleRow("Auto-Capitalize Sentences", prefs.autoCapitalizeEnabled) {
-                onUpdateToggles(null, null, null, null, it, null, null)
+                onUpdateToggles(null, null, null, null, it, null, null, null)
             }
             SettingsToggleRow("Double-Space Period", prefs.doubleSpacePeriod) {
-                onUpdateToggles(null, null, null, null, null, it, null)
+                onUpdateToggles(null, null, null, null, null, it, null, null)
             }
             SettingsToggleRow("Adaptive Emoji Predictions", prefs.emojiPredictionsEnabled) {
-                onUpdateToggles(null, null, null, null, null, null, it)
+                onUpdateToggles(null, null, null, null, null, null, it, null)
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))

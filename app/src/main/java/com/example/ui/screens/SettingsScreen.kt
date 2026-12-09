@@ -358,7 +358,8 @@ fun SettingsScreen(
             prefs = prefs,
             onHeightScaleChange = viewModel::setHeightScale,
             onLayoutModeChange = viewModel::setLayoutMode,
-            onUpdateToggles = { showNum, showArrows, swipe, autoCorrect, autoCap, dblSpace, emojiPred ->
+            onKeyRowPresetChange = viewModel::setKeyRowPreset,
+            onUpdateToggles = { showNum, showArrows, swipe, autoCorrect, autoCap, dblSpace, emojiPred, quickEmojiStrip ->
                 viewModel.updateToggles(
                     showNumberRow = showNum,
                     showArrowKeys = showArrows,
@@ -366,7 +367,8 @@ fun SettingsScreen(
                     autoCorrectEnabled = autoCorrect,
                     autoCapitalizeEnabled = autoCap,
                     doubleSpacePeriod = dblSpace,
-                    emojiPredictionsEnabled = emojiPred
+                    emojiPredictionsEnabled = emojiPred,
+                    showQuickEmojiStrip = quickEmojiStrip
                 )
             },
             onNavigateToLanguages = onNavigateToLanguages

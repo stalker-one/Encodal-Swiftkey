@@ -124,7 +124,7 @@ jobs:
 
           VER_NAME="${{ steps.meta.outputs.tag }}"
           VER_NAME="${VER_NAME#v}"
-          VER_CODE=$((10 + ${{ github.run_number }}))
+          VER_CODE=$((100 + ${{ github.run_number }}))
 
           if [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ] && [ -f "my-upload-key.jks" ]; then
             "${GRADLE_CMD}" :app:assembleRelease -PappVersionCode="${VER_CODE}" -PappVersionName="${VER_NAME}" --no-daemon
@@ -139,6 +139,8 @@ jobs:
             exit 1
           fi
           cp "${APK_SOURCE}" "release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk"
+          echo "Built APK certificate fingerprint (versionCode=${VER_CODE}):"
+          keytool -printcert -jarfile "release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk" | grep -E "SHA1:|SHA256:" || true
 
       - name: Build What's New release notes
         run: |

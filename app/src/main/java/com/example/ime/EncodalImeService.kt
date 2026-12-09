@@ -122,7 +122,7 @@ class EncodalImeService :
                 val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
                 val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
                 val lang = LanguageCatalog.getByCode(prefs.currentLanguageCode)
-                val rows = predictionEngine.getLayoutRows(lang.script)
+                val rows = predictionEngine.getLayoutRows(lang.script, prefs.keyRowPreset)
 
                 EncodalSwiftKeyTheme {
                     SwiftKeyKeyboardSurface(
@@ -382,11 +382,17 @@ class EncodalImeService :
         onLayoutChange = { mode ->
             serviceScope.launch { prefsRepo.setLayoutMode(mode) }
         },
+        onKeyRowPresetChange = { preset ->
+            serviceScope.launch { prefsRepo.setKeyRowPreset(preset) }
+        },
         onToggleNumberRow = {
             serviceScope.launch { prefsRepo.updateTypingToggles(showNumberRow = !prefs.showNumberRow) }
         },
         onToggleArrows = {
             serviceScope.launch { prefsRepo.updateTypingToggles(showArrowKeys = !prefs.showArrowKeys) }
+        },
+        onToggleQuickEmojiStrip = {
+            serviceScope.launch { prefsRepo.updateTypingToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) }
         }
     )
 

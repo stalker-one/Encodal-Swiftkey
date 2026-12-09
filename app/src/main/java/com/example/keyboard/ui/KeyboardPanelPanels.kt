@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.RewriteTone
 import com.example.data.local.ClipboardItemEntity
+import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.model.EmojiAndGifCatalog
@@ -130,9 +131,10 @@ fun EmojiGifStickerPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(248.dp)
+            .height(252.dp)
             .background(theme.bgStart.copy(alpha = 0.96f))
             .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("kb_emoji_drawer")
     ) {
         // Header: Back, Search, Mode Switch
         Row(
@@ -693,16 +695,20 @@ fun ResizeAndLayoutInlinePanel(
     prefs: KeyboardPreferences,
     onHeightChange: (Float) -> Unit,
     onLayoutChange: (KeyboardLayoutMode) -> Unit,
+    onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     onToggleArrows: () -> Unit,
     onToggleNumberRow: () -> Unit,
+    onToggleQuickEmojiStrip: () -> Unit,
     onClose: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(235.dp)
+            .height(276.dp)
             .background(theme.bgStart.copy(alpha = 0.97f))
+            .verticalScroll(rememberScrollState())
             .padding(10.dp)
+            .testTag("kb_resize_layout_panel")
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
@@ -710,10 +716,10 @@ fun ResizeAndLayoutInlinePanel(
             }
             Icon(Icons.Default.Height, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Size & Layout", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("Key Rows, Size & Layout", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
         }
 
-        Text("Height: ${(prefs.heightScale * 100).toInt()}%", color = theme.keyText, fontSize = 12.5.sp)
+        Text("Height: ${(prefs.heightScale * 100).toInt()}%", color = theme.keyText, fontSize = 12.sp)
         Slider(
             value = prefs.heightScale,
             onValueChange = onHeightChange,
@@ -721,8 +727,30 @@ fun ResizeAndLayoutInlinePanel(
             colors = SliderDefaults.colors(thumbColor = theme.accent, activeTrackColor = theme.accent)
         )
 
-        Text("Layout Mode", color = theme.keyText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
+        Text("Key Row Arrangement", color = theme.keyText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            KeyRowPreset.entries.forEach { preset ->
+                val selected = prefs.keyRowPreset == preset
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) theme.accent else theme.keyBg)
+                        .clickable { onKeyRowPresetChange(preset) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("kb_key_layout_chip_${preset.name}")
+                ) {
+                    Text(preset.label, color = if (selected) Color.White else theme.keyText, fontSize = 11.5.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text("Layout Mode", color = theme.keyText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -734,24 +762,32 @@ fun ResizeAndLayoutInlinePanel(
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) theme.accent else theme.keyBg)
                         .clickable { onLayoutChange(mode) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(mode.label, color = if (selected) Color.White else theme.keyText, fontSize = 11.5.sp)
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
             FilterChip(
                 selected = prefs.showNumberRow,
                 onClick = onToggleNumberRow,
-                label = { Text("Number Row", fontSize = 12.sp) }
+                label = { Text("Number Row", fontSize = 11.5.sp) }
+            )
+            FilterChip(
+                selected = prefs.showQuickEmojiStrip,
+                onClick = onToggleQuickEmojiStrip,
+                label = { Text("Emoji Strip", fontSize = 11.5.sp) }
             )
             FilterChip(
                 selected = prefs.showArrowKeys,
                 onClick = onToggleArrows,
-                label = { Text("Arrow Keys", fontSize = 12.sp) }
+                label = { Text("Arrow Keys", fontSize = 11.5.sp) }
             )
         }
     }

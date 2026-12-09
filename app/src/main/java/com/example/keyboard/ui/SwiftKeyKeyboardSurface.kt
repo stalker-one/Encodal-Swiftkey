@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.ai.RewriteTone
 import com.example.data.local.ClipboardItemEntity
+import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.engine.PredictionResult
@@ -132,8 +133,10 @@ data class KeyboardCallbacks(
     val onClearUnpinnedClipboard: () -> Unit,
     val onHeightChange: (Float) -> Unit,
     val onLayoutChange: (KeyboardLayoutMode) -> Unit,
+    val onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     val onToggleNumberRow: () -> Unit,
-    val onToggleArrows: () -> Unit
+    val onToggleArrows: () -> Unit,
+    val onToggleQuickEmojiStrip: () -> Unit
 )
 
 @Composable
@@ -489,8 +492,10 @@ fun SwiftKeyKeyboardSurface(
                             prefs = prefs,
                             onHeightChange = callbacks.onHeightChange,
                             onLayoutChange = callbacks.onLayoutChange,
+                            onKeyRowPresetChange = callbacks.onKeyRowPresetChange,
                             onToggleArrows = callbacks.onToggleArrows,
                             onToggleNumberRow = callbacks.onToggleNumberRow,
+                            onToggleQuickEmojiStrip = callbacks.onToggleQuickEmojiStrip,
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
 
@@ -515,6 +520,11 @@ fun SwiftKeyKeyboardSurface(
                         )
 
                         KeyboardInlinePanel.NONE -> {
+                            val quickEmojiList = remember(topLearnedEmojis) {
+                                (topLearnedEmojis + listOf("😂", "❤️", "👍", "🔥", "😍", "🙏", "🎉", "✨", "😎", "🚀"))
+                                    .distinct()
+                                    .take(10)
+                            }
                             KeyboardView(
                                 letterRows = letterRows,
                                 theme = theme,
@@ -525,6 +535,8 @@ fun SwiftKeyKeyboardSurface(
                                 layoutMode = prefs.layoutMode,
                                 showNumberRow = prefs.showNumberRow,
                                 showArrowKeys = prefs.showArrowKeys,
+                                showQuickEmojiStrip = prefs.showQuickEmojiStrip,
+                                quickEmojiList = quickEmojiList,
                                 showKeyBorders = prefs.showKeyBorders,
                                 swipeEnabled = prefs.swipeToTypeEnabled,
                                 activeLanguageLabel = activeLanguage.displayName,
@@ -532,6 +544,7 @@ fun SwiftKeyKeyboardSurface(
                                 shiftMode = shiftMode,
                                 onShiftModeChange = { shiftMode = it },
                                 onKeyText = callbacks.onKeyText,
+                                onQuickEmojiTap = callbacks.onEmojiClick,
                                 onBackspace = callbacks.onBackspace,
                                 onBackspaceWord = callbacks.onBackspaceWord,
                                 onEnter = callbacks.onEnter,

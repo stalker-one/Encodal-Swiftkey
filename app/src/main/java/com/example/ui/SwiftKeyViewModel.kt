@@ -29,6 +29,7 @@ import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SavedAiCreationEntity
 import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
@@ -220,8 +221,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun getLayoutRowsForCurrentLanguage(): List<List<String>> {
-        val lang = LanguageCatalog.getByCode(prefs.value.currentLanguageCode)
-        return predictionEngine.getLayoutRows(lang.script)
+        val currentPrefs = prefs.value
+        val lang = LanguageCatalog.getByCode(currentPrefs.currentLanguageCode)
+        return predictionEngine.getLayoutRows(lang.script, currentPrefs.keyRowPreset)
     }
 
     fun updateSandboxText(newText: String) {
@@ -770,6 +772,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
     }
 
+    fun setKeyRowPreset(preset: KeyRowPreset) {
+        viewModelScope.launch { prefsRepo.setKeyRowPreset(preset) }
+    }
+
     fun updateToggles(
         showNumberRow: Boolean? = null,
         showArrowKeys: Boolean? = null,
@@ -780,13 +786,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         doubleSpacePeriod: Boolean? = null,
         soundOnKeypress: Boolean? = null,
         hapticOnKeypress: Boolean? = null,
-        emojiPredictionsEnabled: Boolean? = null
+        emojiPredictionsEnabled: Boolean? = null,
+        showQuickEmojiStrip: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateTypingToggles(
                 showNumberRow, showArrowKeys, showKeyBorders, swipeToTypeEnabled,
                 autoCorrectEnabled, autoCapitalizeEnabled, doubleSpacePeriod,
-                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled
+                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled, showQuickEmojiStrip
             )
         }
     }

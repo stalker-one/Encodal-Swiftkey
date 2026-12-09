@@ -22,6 +22,15 @@ enum class KeyboardLayoutMode(val label: String, val description: String) {
     FLOATING("Floating", "Elevated compact card keyboard")
 }
 
+enum class KeyRowPreset(val label: String) {
+    AUTO("Auto (Language)"),
+    QWERTY("QWERTY"),
+    QWERTZ("QWERTZ"),
+    AZERTY("AZERTY"),
+    COLEMAK("Colemak"),
+    DVORAK("Dvorak")
+}
+
 data class KeyboardPreferences(
     val activeThemeId: String = "swiftkey_cobalt",
     val customPhotoUri: String? = null,
@@ -31,8 +40,10 @@ data class KeyboardPreferences(
     val currentLanguageCode: String = "en_us",
     val heightScale: Float = 1.0f,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
+    val keyRowPreset: KeyRowPreset = KeyRowPreset.AUTO,
     val showNumberRow: Boolean = true,
     val showArrowKeys: Boolean = false,
+    val showQuickEmojiStrip: Boolean = true,
     val showKeyBorders: Boolean = true,
     val swipeToTypeEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = true,
@@ -91,8 +102,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val CURRENT_LANGUAGE = stringPreferencesKey("current_language")
         val HEIGHT_SCALE = floatPreferencesKey("height_scale")
         val LAYOUT_MODE = stringPreferencesKey("layout_mode")
+        val KEY_ROW_PRESET = stringPreferencesKey("key_row_preset")
         val SHOW_NUMBER_ROW = booleanPreferencesKey("show_number_row")
         val SHOW_ARROW_KEYS = booleanPreferencesKey("show_arrow_keys")
+        val SHOW_QUICK_EMOJI_STRIP = booleanPreferencesKey("show_quick_emoji_strip")
         val SHOW_KEY_BORDERS = booleanPreferencesKey("show_key_borders")
         val SWIPE_ENABLED = booleanPreferencesKey("swipe_enabled")
         val AUTOCORRECT_ENABLED = booleanPreferencesKey("autocorrect_enabled")
@@ -119,6 +132,9 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val layoutModeName = prefs[Keys.LAYOUT_MODE] ?: KeyboardLayoutMode.STANDARD.name
         val layoutMode = runCatching { KeyboardLayoutMode.valueOf(layoutModeName) }
             .getOrDefault(KeyboardLayoutMode.STANDARD)
+        val keyRowPresetName = prefs[Keys.KEY_ROW_PRESET] ?: KeyRowPreset.AUTO.name
+        val keyRowPreset = runCatching { KeyRowPreset.valueOf(keyRowPresetName) }
+            .getOrDefault(KeyRowPreset.AUTO)
         val toolbarRaw = prefs[Keys.TOOLBAR_ORDER]
         val toolbarOrder = if (toolbarRaw.isNullOrBlank()) {
             KeyboardPreferences.DEFAULT_TOOLBAR_ORDER
@@ -142,8 +158,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
             currentLanguageCode = currentLang,
             heightScale = prefs[Keys.HEIGHT_SCALE] ?: 1.0f,
             layoutMode = layoutMode,
+            keyRowPreset = keyRowPreset,
             showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true,
             showArrowKeys = prefs[Keys.SHOW_ARROW_KEYS] ?: false,
+            showQuickEmojiStrip = prefs[Keys.SHOW_QUICK_EMOJI_STRIP] ?: true,
             showKeyBorders = prefs[Keys.SHOW_KEY_BORDERS] ?: true,
             swipeToTypeEnabled = prefs[Keys.SWIPE_ENABLED] ?: true,
             autoCorrectEnabled = prefs[Keys.AUTOCORRECT_ENABLED] ?: true,
@@ -232,6 +250,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
         context.swiftKeyDataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
     }
 
+    suspend fun setKeyRowPreset(preset: KeyRowPreset) {
+        context.swiftKeyDataStore.edit { it[Keys.KEY_ROW_PRESET] = preset.name }
+    }
+
     suspend fun updateTypingToggles(
         showNumberRow: Boolean? = null,
         showArrowKeys: Boolean? = null,
@@ -242,7 +264,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
         doubleSpacePeriod: Boolean? = null,
         soundOnKeypress: Boolean? = null,
         hapticOnKeypress: Boolean? = null,
-        emojiPredictionsEnabled: Boolean? = null
+        emojiPredictionsEnabled: Boolean? = null,
+        showQuickEmojiStrip: Boolean? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             showNumberRow?.let { prefs[Keys.SHOW_NUMBER_ROW] = it }
@@ -255,6 +278,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             soundOnKeypress?.let { prefs[Keys.SOUND_ON_KEY] = it }
             hapticOnKeypress?.let { prefs[Keys.HAPTIC_ON_KEY] = it }
             emojiPredictionsEnabled?.let { prefs[Keys.EMOJI_PREDICTIONS] = it }
+            showQuickEmojiStrip?.let { prefs[Keys.SHOW_QUICK_EMOJI_STRIP] = it }
         }
     }
 
