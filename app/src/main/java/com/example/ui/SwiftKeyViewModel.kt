@@ -711,14 +711,25 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         autoCapitalizeEnabled: Boolean? = null,
         doubleSpacePeriod: Boolean? = null,
         soundOnKeypress: Boolean? = null,
-        hapticOnKeypress: Boolean? = null
+        hapticOnKeypress: Boolean? = null,
+        emojiPredictionsEnabled: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateTypingToggles(
                 showNumberRow, showArrowKeys, showKeyBorders, swipeToTypeEnabled,
                 autoCorrectEnabled, autoCapitalizeEnabled, doubleSpacePeriod,
-                soundOnKeypress, hapticOnKeypress
+                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled
             )
+        }
+    }
+
+    fun setFeedbackTuning(
+        hapticIntensityLevel: Int? = null,
+        soundVolume: Float? = null,
+        longPressDelayMs: Int? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.setFeedbackTuning(hapticIntensityLevel, soundVolume, longPressDelayMs)
         }
     }
 

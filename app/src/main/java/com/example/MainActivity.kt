@@ -297,6 +297,8 @@ private fun EncodalSwiftKeyApp(
                                 userDisplayName = currentUser.displayName,
                                 userEmail = currentUser.email,
                                 onSignOut = onSignOut,
+                                onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
+                                onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
                                 onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
                             )

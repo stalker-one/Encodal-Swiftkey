@@ -1,5 +1,7 @@
 package com.example.keyboard.ui
 
+import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -156,12 +159,25 @@ fun SwiftKeyKeyboardSurface(
     var popupKeyLabel by remember { mutableStateOf<String?>(null) }
 
     val view = LocalView.current
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     fun triggerFeedback() {
         if (prefs.hapticOnKeypress) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val constant = when (prefs.hapticIntensityLevel) {
+                1 -> HapticFeedbackConstants.CLOCK_TICK
+                3 -> HapticFeedbackConstants.VIRTUAL_KEY
+                else -> HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
         }
         if (prefs.soundOnKeypress) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
+            if (audioManager != null) {
+                audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, prefs.soundVolume)
+            } else {
+                view.playSoundEffect(SoundEffectConstants.CLICK)
+            }
         }
     }
 
@@ -281,7 +297,7 @@ fun SwiftKeyKeyboardSurface(
                         theme = theme,
                         showToolbar = showToolbarStrip,
                         toolbarOrder = prefs.toolbarOrder,
-                        predictions = predictions,
+                        predictions = if (prefs.emojiPredictionsEnabled) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
                         onToggleToolbar = { showToolbarStrip = !showToolbarStrip },
                         onPredictionClick = { word ->

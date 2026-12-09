@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
-import com.example.data.prefs.KeyboardLayoutMode
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.SwiftKeyViewModel
@@ -81,6 +80,8 @@ fun SettingsScreen(
     userDisplayName: String?,
     userEmail: String?,
     onSignOut: () -> Unit,
+    onNavigateToThemes: () -> Unit,
+    onNavigateToLanguages: () -> Unit,
     onOpenUpdateModal: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
@@ -303,67 +304,45 @@ fun SettingsScreen(
             }
         }
 
-        // Layout & Size
-        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text("Size & Layout", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text("Keyboard Height: ${(prefs.heightScale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = prefs.heightScale,
-                    onValueChange = viewModel::setHeightScale,
-                    valueRange = 0.82f..1.35f
-                )
-                Text("Layout Mode", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    KeyboardLayoutMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = prefs.layoutMode == mode,
-                            onClick = { viewModel.setLayoutMode(mode) },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-                ToggleRow("Number Row", prefs.showNumberRow) {
-                    viewModel.updateToggles(showNumberRow = it)
-                }
-                ToggleRow("Cursor Arrow Keys", prefs.showArrowKeys) {
-                    viewModel.updateToggles(showArrowKeys = it)
-                }
-                ToggleRow("Key Borders", prefs.showKeyBorders) {
-                    viewModel.updateToggles(showKeyBorders = it)
-                }
-            }
-        }
+        // Theme Selections & Mini Preview
+        ThemeSelectionSettingsCard(
+            prefs = prefs,
+            onSelectTheme = { themeId ->
+                viewModel.selectTheme(themeId)
+                onShowSnackbar("Theme applied")
+            },
+            onToggleKeyBorders = { viewModel.updateToggles(showKeyBorders = it) },
+            onNavigateToThemes = onNavigateToThemes
+        )
 
-        // Typing & Flow
-        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text("Typing & AI Predictions", style = MaterialTheme.typography.titleMedium)
-                ToggleRow("Swipe-to-Type (Flow)", prefs.swipeToTypeEnabled) {
-                    viewModel.updateToggles(swipeToTypeEnabled = it)
-                }
-                ToggleRow("Smart Autocorrect", prefs.autoCorrectEnabled) {
-                    viewModel.updateToggles(autoCorrectEnabled = it)
-                }
-                ToggleRow("Auto-Capitalize", prefs.autoCapitalizeEnabled) {
-                    viewModel.updateToggles(autoCapitalizeEnabled = it)
-                }
-                ToggleRow("Double-Space Period", prefs.doubleSpacePeriod) {
-                    viewModel.updateToggles(doubleSpacePeriod = it)
-                }
-                ToggleRow("Haptic Key Vibration", prefs.hapticOnKeypress) {
-                    viewModel.updateToggles(hapticOnKeypress = it)
-                }
-                ToggleRow("Keypress Sound", prefs.soundOnKeypress) {
-                    viewModel.updateToggles(soundOnKeypress = it)
-                }
-            }
-        }
+        // Sound & Vibration Feedback
+        SoundAndVibrationSettingsCard(
+            prefs = prefs,
+            onToggleHaptic = { viewModel.updateToggles(hapticOnKeypress = it) },
+            onToggleSound = { viewModel.updateToggles(soundOnKeypress = it) },
+            onHapticLevelChange = { viewModel.setFeedbackTuning(hapticIntensityLevel = it) },
+            onSoundVolumeChange = { viewModel.setFeedbackTuning(soundVolume = it) },
+            onLongPressDelayChange = { viewModel.setFeedbackTuning(longPressDelayMs = it) }
+        )
+
+        // Keyboard Preferences, Layout & Multilingual
+        KeyboardPreferencesSettingsCard(
+            prefs = prefs,
+            onHeightScaleChange = viewModel::setHeightScale,
+            onLayoutModeChange = viewModel::setLayoutMode,
+            onUpdateToggles = { showNum, showArrows, swipe, autoCorrect, autoCap, dblSpace, emojiPred ->
+                viewModel.updateToggles(
+                    showNumberRow = showNum,
+                    showArrowKeys = showArrows,
+                    swipeToTypeEnabled = swipe,
+                    autoCorrectEnabled = autoCorrect,
+                    autoCapitalizeEnabled = autoCap,
+                    doubleSpacePeriod = dblSpace,
+                    emojiPredictionsEnabled = emojiPred
+                )
+            },
+            onNavigateToLanguages = onNavigateToLanguages
+        )
 
         // Personal Dictionary & Slang Learning
         ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -519,20 +498,6 @@ fun SettingsScreen(
     }
 }
 
-@Composable
-private fun ToggleRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
 
 @Composable
 private fun PermissionRow(

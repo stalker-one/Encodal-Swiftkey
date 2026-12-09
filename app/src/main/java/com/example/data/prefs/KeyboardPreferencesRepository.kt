@@ -40,6 +40,10 @@ data class KeyboardPreferences(
     val doubleSpacePeriod: Boolean = true,
     val soundOnKeypress: Boolean = false,
     val hapticOnKeypress: Boolean = true,
+    val hapticIntensityLevel: Int = 2, // 1=Light, 2=Medium, 3=Strong
+    val soundVolume: Float = 0.65f,
+    val longPressDelayMs: Int = 300,
+    val emojiPredictionsEnabled: Boolean = true,
     val toolbarOrder: List<String> = DEFAULT_TOOLBAR_ORDER,
     val totalWordsTyped: Int = 0,
     val totalSwipesCompleted: Int = 0,
@@ -81,6 +85,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val DOUBLE_SPACE_PERIOD = booleanPreferencesKey("double_space_period")
         val SOUND_ON_KEY = booleanPreferencesKey("sound_on_key")
         val HAPTIC_ON_KEY = booleanPreferencesKey("haptic_on_key")
+        val HAPTIC_INTENSITY_LEVEL = intPreferencesKey("haptic_intensity_level")
+        val SOUND_VOLUME = floatPreferencesKey("sound_volume")
+        val LONG_PRESS_DELAY_MS = intPreferencesKey("long_press_delay_ms")
+        val EMOJI_PREDICTIONS = booleanPreferencesKey("emoji_predictions")
         val TOOLBAR_ORDER = stringPreferencesKey("toolbar_order")
         val TOTAL_WORDS_TYPED = intPreferencesKey("total_words_typed")
         val TOTAL_SWIPES = intPreferencesKey("total_swipes")
@@ -121,6 +129,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
             doubleSpacePeriod = prefs[Keys.DOUBLE_SPACE_PERIOD] ?: true,
             soundOnKeypress = prefs[Keys.SOUND_ON_KEY] ?: false,
             hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
+            hapticIntensityLevel = (prefs[Keys.HAPTIC_INTENSITY_LEVEL] ?: 2).coerceIn(1, 3),
+            soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.65f).coerceIn(0.1f, 1.0f),
+            longPressDelayMs = (prefs[Keys.LONG_PRESS_DELAY_MS] ?: 300).coerceIn(180, 600),
+            emojiPredictionsEnabled = prefs[Keys.EMOJI_PREDICTIONS] ?: true,
             toolbarOrder = toolbarOrder,
             totalWordsTyped = prefs[Keys.TOTAL_WORDS_TYPED] ?: 0,
             totalSwipesCompleted = prefs[Keys.TOTAL_SWIPES] ?: 0,
@@ -207,7 +219,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
         autoCapitalizeEnabled: Boolean? = null,
         doubleSpacePeriod: Boolean? = null,
         soundOnKeypress: Boolean? = null,
-        hapticOnKeypress: Boolean? = null
+        hapticOnKeypress: Boolean? = null,
+        emojiPredictionsEnabled: Boolean? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             showNumberRow?.let { prefs[Keys.SHOW_NUMBER_ROW] = it }
@@ -219,6 +232,19 @@ class KeyboardPreferencesRepository(private val context: Context) {
             doubleSpacePeriod?.let { prefs[Keys.DOUBLE_SPACE_PERIOD] = it }
             soundOnKeypress?.let { prefs[Keys.SOUND_ON_KEY] = it }
             hapticOnKeypress?.let { prefs[Keys.HAPTIC_ON_KEY] = it }
+            emojiPredictionsEnabled?.let { prefs[Keys.EMOJI_PREDICTIONS] = it }
+        }
+    }
+
+    suspend fun setFeedbackTuning(
+        hapticIntensityLevel: Int? = null,
+        soundVolume: Float? = null,
+        longPressDelayMs: Int? = null
+    ) {
+        context.swiftKeyDataStore.edit { prefs ->
+            hapticIntensityLevel?.let { prefs[Keys.HAPTIC_INTENSITY_LEVEL] = it.coerceIn(1, 3) }
+            soundVolume?.let { prefs[Keys.SOUND_VOLUME] = it.coerceIn(0.1f, 1.0f) }
+            longPressDelayMs?.let { prefs[Keys.LONG_PRESS_DELAY_MS] = it.coerceIn(180, 600) }
         }
     }
 

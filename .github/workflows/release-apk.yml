@@ -58,8 +58,13 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare signing keystores & Gradle wrapper fallback
+      - name: Prepare signing keystores & optional Google Services config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ] && [ ! -f "app/google-services.json" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
+          fi
           if [ ! -f "debug.keystore" ]; then
             if [ -f "debug.keystore.base64" ]; then
               base64 -d debug.keystore.base64 > debug.keystore
