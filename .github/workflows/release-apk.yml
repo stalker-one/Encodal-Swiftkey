@@ -2,6 +2,9 @@ name: Release APK to GitHub Releases
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
@@ -32,32 +35,73 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Gradle
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Resolve release version tag
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag_name }}"
-          else
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare signing keystores & Gradle wrapper fallback
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            if [ -f "debug.keystore.base64" ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
 
       - name: Build Android APK
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          chmod +x ./gradlew
           mkdir -p release-artifacts
+          if [ -f "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+
           if [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ] && [ -f "my-upload-key.jks" ]; then
-            ./gradlew :app:assembleRelease
+            "${GRADLE_CMD}" :app:assembleRelease --no-daemon
             APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            ./gradlew :app:assembleDebug
+            "${GRADLE_CMD}" :app:assembleDebug --no-daemon
             APK_SOURCE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "${APK_SOURCE}" ] || [ ! -f "${APK_SOURCE}" ]; then
+            echo "Error: APK build output not found."
+            exit 1
           fi
           cp "${APK_SOURCE}" "release-artifacts/encodal-swiftkey-${{ steps.meta.outputs.tag }}.apk"
 
@@ -84,5 +128,6 @@ jobs:
           name: Encodal SwiftKey ${{ steps.meta.outputs.tag }}
           body_path: release-notes.md
           generate_release_notes: true
+          make_latest: true
           files: |
             release-artifacts/*.apk
