@@ -447,17 +447,35 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         launchInlineAi { aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName) }
     }
 
-    fun runInlineTranslate(text: String, sourceLang: String, targetLang: String) {
-        if (text.isBlank()) return
-        launchInlineAi { aiRepo.streamTranslation(text, sourceLang, targetLang) }
+    fun runInlineTranslate(
+        text: String,
+        sourceLang: String,
+        targetLang: String,
+        preferFreeGoogle: Boolean = false
+    ) {
+        if (text.isBlank()) {
+            inlineAiJob?.cancel()
+            _inlineCopilotLoading.value = false
+            _inlineCopilotError.value = null
+            _inlineCopilotOutput.value = ""
+            return
+        }
+        launchInlineAi(preservePreviousOutput = true) {
+            aiRepo.streamTranslation(text, sourceLang, targetLang, preferFreeGoogle)
+        }
     }
 
-    private fun launchInlineAi(streamBlock: () -> kotlinx.coroutines.flow.Flow<String>) {
+    private fun launchInlineAi(
+        preservePreviousOutput: Boolean = false,
+        streamBlock: () -> kotlinx.coroutines.flow.Flow<String>
+    ) {
         inlineAiJob?.cancel()
         inlineAiJob = viewModelScope.launch {
             _inlineCopilotLoading.value = true
             _inlineCopilotError.value = null
-            _inlineCopilotOutput.value = ""
+            if (!preservePreviousOutput) {
+                _inlineCopilotOutput.value = ""
+            }
             try {
                 streamBlock().collectLatest { _inlineCopilotOutput.value = it }
             } catch (e: CancellationException) {
@@ -562,21 +580,30 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Studio Translator (All Languages)
-    fun translateInStudio(text: String, sourceLang: String, targetLang: String) {
-        if (text.isBlank()) return
+    fun translateInStudio(
+        text: String,
+        sourceLang: String,
+        targetLang: String,
+        preferFreeGoogle: Boolean = false
+    ) {
+        if (text.isBlank()) {
+            translateJob?.cancel()
+            _translateState.value = AiStreamState.Idle
+            return
+        }
         translateJob?.cancel()
         translateJob = viewModelScope.launch {
             _translateState.value = AiStreamState.Loading
             try {
                 var finalOut = ""
-                aiRepo.streamTranslation(text, sourceLang, targetLang).collectLatest { chunk ->
+                aiRepo.streamTranslation(text, sourceLang, targetLang, preferFreeGoogle).collectLatest { chunk ->
                     finalOut = chunk
                     _translateState.value = AiStreamState.Streaming(chunk)
                 }
                 _translateState.value = if (finalOut.isNotBlank()) {
                     AiStreamState.Success(finalOut)
                 } else {
-                    AiStreamState.Error("Model returned an empty translation.")
+                    AiStreamState.Error("Translator returned an empty response.")
                 }
             } catch (e: CancellationException) {
                 throw e

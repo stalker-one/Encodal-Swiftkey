@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.credentials.CredentialManager
 import com.example.BuildConfig
+import com.example.auth.onGoogleSignInClicked
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.SwiftKeyViewModel
@@ -77,9 +80,11 @@ import com.example.ui.theme.AccentEmerald
 fun SettingsScreen(
     viewModel: SwiftKeyViewModel,
     cloudSyncViewModel: CloudSyncViewModel?,
+    isFirebaseAvailable: Boolean = true,
     userDisplayName: String?,
     userEmail: String?,
     onSignOut: () -> Unit,
+    onRequestSignIn: () -> Unit = {},
     onNavigateToThemes: () -> Unit,
     onNavigateToLanguages: () -> Unit,
     onOpenUpdateModal: () -> Unit,
@@ -122,27 +127,106 @@ fun SettingsScreen(
 
         // Cloud Account & Firestore Sync
         if (cloudSyncViewModel == null) {
+            val scope = rememberCoroutineScope()
+            val credentialManager = remember(context) {
+                runCatching { CredentialManager.create(context) }.getOrNull()
+            }
+            var signInLoading by remember { mutableStateOf(false) }
+            var signInError by remember { mutableStateOf<String?>(null) }
+
             ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(14.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Person,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Local Mode Active",
-                            style = MaterialTheme.typography.titleMedium
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = "Google Sign-In & Cloud Sync require Firebase config (google-services.json) in the build. All local keyboard features remain active.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isFirebaseAvailable) "Guest Mode Active" else "Local Mode Active",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (isFirebaseAvailable) {
+                                    "Using keyboard without login. All themes, 700+ languages, AI tools & local clipboard work locally. Sign in with Google to sync pinned clips & settings across devices."
+                                } else {
+                                    "Google Sign-In & Cloud Sync require Firebase config (google-services.json) in the build. All local keyboard features remain active."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (!signInError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = signInError.orEmpty(),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    if (isFirebaseAvailable) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    val cm = credentialManager
+                                    if (cm == null) {
+                                        onRequestSignIn()
+                                        return@Button
+                                    }
+                                    signInLoading = true
+                                    signInError = null
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = cm,
+                                        onAuthSuccess = {
+                                            signInLoading = false
+                                            onShowSnackbar("Signed in with Google")
+                                        },
+                                        onAuthError = { err ->
+                                            signInLoading = false
+                                            signInError = err
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            signInLoading = false
+                                        }
+                                    )
+                                },
+                                enabled = !signInLoading,
+                                modifier = Modifier.weight(1f).testTag("settings_guest_sign_in_btn")
+                            ) {
+                                if (signInLoading) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Signing in...", fontSize = 12.sp)
+                                } else {
+                                    Text("Sign in with Google", fontSize = 12.sp)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onRequestSignIn,
+                                enabled = !signInLoading,
+                                modifier = Modifier.testTag("settings_guest_auth_screen_btn")
+                            ) {
+                                Text("Login Screen", fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }

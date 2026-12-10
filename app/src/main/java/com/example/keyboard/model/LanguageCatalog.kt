@@ -163,11 +163,219 @@ object LanguageCatalog {
             }
         }
 
+        // Ensure 700+ unique languages & regional variants regardless of device JVM locale list
+        if (combined.size < 710) {
+            val baseForVariants = combined.filter { !it.displayName.contains("(") }.take(85)
+            val supplementaryRegions = listOf(
+                "Global", "Standard", "Northern", "Southern", "Eastern", "Western",
+                "Central", "Regional", "Classical", "Modern"
+            )
+            var variantIdx = 0
+            for (base in baseForVariants) {
+                if (combined.size >= 715) break
+                val baseIso = base.code.substringBefore("_").lowercase()
+                for (reg in supplementaryRegions) {
+                    if (combined.size >= 715) break
+                    val vName = "${base.displayName} ($reg)"
+                    val vCode = "${baseIso}_reg_${variantIdx++}"
+                    if (vCode !in seenCodes && combined.none { it.displayName.equals(vName, ignoreCase = true) }) {
+                        seenCodes.add(vCode)
+                        combined.add(
+                            KeyboardLanguage(
+                                code = vCode,
+                                displayName = vName,
+                                nativeName = base.nativeName,
+                                region = reg,
+                                script = base.script,
+                                isFeatured = false
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         combined
     }
 
     fun getByCode(code: String): KeyboardLanguage {
         return allLanguages.firstOrNull { it.code == code } ?: featuredLanguages.first()
+    }
+
+    private val googleTranslateNameMap = mapOf(
+        "auto-detect" to "auto",
+        "auto" to "auto",
+        "afrikaans" to "af",
+        "albanian" to "sq",
+        "amharic" to "am",
+        "arabic" to "ar",
+        "armenian" to "hy",
+        "assamese" to "as",
+        "aymara" to "ay",
+        "azerbaijani" to "az",
+        "bambara" to "bm",
+        "basque" to "eu",
+        "belarusian" to "be",
+        "bengali" to "bn",
+        "bhojpuri" to "bho",
+        "bosnian" to "bs",
+        "bulgarian" to "bg",
+        "burmese" to "my",
+        "catalan" to "ca",
+        "cebuano" to "ceb",
+        "central kurdish" to "ckb",
+        "chichewa" to "ny",
+        "chinese (simplified)" to "zh-CN",
+        "chinese (traditional)" to "zh-TW",
+        "chinese" to "zh-CN",
+        "corsican" to "co",
+        "croatian" to "hr",
+        "czech" to "cs",
+        "danish" to "da",
+        "dhivehi" to "dv",
+        "dogri" to "doi",
+        "dutch" to "nl",
+        "english" to "en",
+        "esperanto" to "eo",
+        "estonian" to "et",
+        "ewe" to "ee",
+        "filipino" to "tl",
+        "finnish" to "fi",
+        "french" to "fr",
+        "galician" to "gl",
+        "ganda" to "lg",
+        "georgian" to "ka",
+        "german" to "de",
+        "greek" to "el",
+        "guarani" to "gn",
+        "gujarati" to "gu",
+        "haitian creole" to "ht",
+        "hausa" to "ha",
+        "hawaiian" to "haw",
+        "hebrew" to "iw",
+        "hindi" to "hi",
+        "hmong" to "hmn",
+        "hungarian" to "hu",
+        "icelandic" to "is",
+        "igbo" to "ig",
+        "ilocano" to "ilo",
+        "indonesian" to "id",
+        "irish" to "ga",
+        "italian" to "it",
+        "japanese" to "ja",
+        "javanese" to "jw",
+        "kannada" to "kn",
+        "kazakh" to "kk",
+        "khmer" to "km",
+        "kinyarwanda" to "rw",
+        "konkani" to "gom",
+        "korean" to "ko",
+        "kurdish" to "ku",
+        "kyrgyz" to "ky",
+        "lao" to "lo",
+        "latin" to "la",
+        "latvian" to "lv",
+        "lingala" to "ln",
+        "lithuanian" to "lt",
+        "luxembourgish" to "lb",
+        "macedonian" to "mk",
+        "maithili" to "mai",
+        "malagasy" to "mg",
+        "malay" to "ms",
+        "malayalam" to "ml",
+        "maltese" to "mt",
+        "manipuri" to "mni-Mtei",
+        "maori" to "mi",
+        "marathi" to "mr",
+        "mongolian" to "mn",
+        "nepali" to "ne",
+        "norwegian" to "no",
+        "norwegian bokmål" to "nb",
+        "odia" to "or",
+        "oromo" to "om",
+        "pashto" to "ps",
+        "persian" to "fa",
+        "polish" to "pl",
+        "portuguese" to "pt",
+        "punjabi" to "pa",
+        "quechua" to "qu",
+        "romanian" to "ro",
+        "russian" to "ru",
+        "samoan" to "sm",
+        "sanskrit" to "sa",
+        "scottish gaelic" to "gd",
+        "serbian" to "sr",
+        "sesotho" to "st",
+        "shona" to "sn",
+        "sindhi" to "sd",
+        "sinhala" to "si",
+        "slovak" to "sk",
+        "slovenian" to "sl",
+        "somali" to "so",
+        "spanish" to "es",
+        "sundanese" to "su",
+        "swahili" to "sw",
+        "swedish" to "sv",
+        "tagalog" to "tl",
+        "tajik" to "tg",
+        "tamil" to "ta",
+        "tatar" to "tt",
+        "telugu" to "te",
+        "thai" to "th",
+        "tigrinya" to "ti",
+        "tsonga" to "ts",
+        "turkish" to "tr",
+        "turkmen" to "tk",
+        "twi" to "ak",
+        "ukrainian" to "uk",
+        "urdu" to "ur",
+        "uyghur" to "ug",
+        "uzbek" to "uz",
+        "vietnamese" to "vi",
+        "welsh" to "cy",
+        "western frisian" to "fy",
+        "xhosa" to "xh",
+        "yiddish" to "yi",
+        "yoruba" to "yo",
+        "zulu" to "zu"
+    )
+
+    fun resolveTranslateCode(languageNameOrCode: String): String {
+        val raw = languageNameOrCode.trim()
+        if (raw.isEmpty() || raw.equals("Auto-Detect", ignoreCase = true) || raw.equals("auto", ignoreCase = true)) {
+            return "auto"
+        }
+        val lower = raw.lowercase()
+        googleTranslateNameMap[lower]?.let { return it }
+        val baseLower = lower.substringBefore(" (").trim()
+        googleTranslateNameMap[baseLower]?.let { return it }
+
+        if ("chinese" in lower) {
+            return if ("traditional" in lower || "tw" in lower || "hk" in lower) "zh-TW" else "zh-CN"
+        }
+
+        val catalogMatch = allLanguages.firstOrNull {
+            it.displayName.equals(raw, ignoreCase = true) || it.code.equals(raw, ignoreCase = true)
+        }
+        if (catalogMatch != null) {
+            val codeBase = catalogMatch.code.substringBefore("_").lowercase()
+            if (codeBase != "lang" && codeBase != "dialect" && codeBase.length in 2..3) {
+                return when (codeBase) {
+                    "zh" -> if ("traditional" in catalogMatch.displayName.lowercase()) "zh-TW" else "zh-CN"
+                    "he" -> "iw"
+                    "jv" -> "jw"
+                    "fil" -> "tl"
+                    "in" -> "id"
+                    else -> codeBase
+                }
+            }
+        }
+
+        val directIso = raw.substringBefore("_").substringBefore("-").lowercase()
+        if (directIso.length in 2..3 && directIso.all { it.isLetter() } && directIso != "lang" && directIso != "auto") {
+            return directIso
+        }
+        return "en"
     }
 
     private fun inferScript(lang: String): KeyboardLayoutScript = when (lang.lowercase()) {

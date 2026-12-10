@@ -531,7 +531,9 @@ fun HomeScreen(
                 onAskCopilot = viewModel::runInlineCopilotAsk,
                 onRewriteTone = viewModel::runInlineToneRewrite,
                 onComposeDraft = viewModel::runInlineCompose,
-                onTranslateText = viewModel::runInlineTranslate,
+                onTranslateText = { text, src, tgt, preferFree ->
+                    viewModel.runInlineTranslate(text, src, tgt, preferFree)
+                },
                 onReplaceEditorText = viewModel::replaceSandboxText,
                 onSelectAll = {
                     if (sandboxText.isNotBlank()) {

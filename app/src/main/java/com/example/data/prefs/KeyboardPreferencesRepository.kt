@@ -59,7 +59,8 @@ data class KeyboardPreferences(
     val totalWordsTyped: Int = 0,
     val totalSwipesCompleted: Int = 0,
     val totalKeystrokesSaved: Int = 0,
-    val githubRepoSlug: String = ""
+    val githubRepoSlug: String = "",
+    val guestModeEnabled: Boolean = false
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -122,6 +123,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val TOTAL_SWIPES = intPreferencesKey("total_swipes")
         val TOTAL_SAVED_KEYS = intPreferencesKey("total_saved_keys")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val GUEST_MODE_ENABLED = booleanPreferencesKey("guest_mode_enabled")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -177,7 +179,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
             totalWordsTyped = prefs[Keys.TOTAL_WORDS_TYPED] ?: 0,
             totalSwipesCompleted = prefs[Keys.TOTAL_SWIPES] ?: 0,
             totalKeystrokesSaved = prefs[Keys.TOTAL_SAVED_KEYS] ?: 0,
-            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: ""
+            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
+            guestModeEnabled = prefs[Keys.GUEST_MODE_ENABLED] ?: false
         )
     }
 
@@ -338,6 +341,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun setGithubRepoSlug(slug: String) {
         context.swiftKeyDataStore.edit { prefs ->
             prefs[Keys.GITHUB_REPO_SLUG] = slug.trim()
+        }
+    }
+
+    suspend fun setGuestMode(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.GUEST_MODE_ENABLED] = enabled
         }
     }
 }

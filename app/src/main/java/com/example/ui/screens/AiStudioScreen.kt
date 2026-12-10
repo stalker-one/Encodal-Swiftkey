@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -294,10 +295,19 @@ private fun TranslateStudioTab(
     var inputText by remember(sandboxText) { mutableStateOf(sandboxText) }
     var sourceLang by remember { mutableStateOf("Auto-Detect") }
     var targetLang by remember { mutableStateOf("Spanish (ES)") }
+    var preferFreeGoogle by remember { mutableStateOf(false) }
+    var liveAutoTranslate by remember { mutableStateOf(true) }
     var pickingFor by remember { mutableStateOf<String?>(null) } // "source" or "target"
     var searchQuery by remember { mutableStateOf("") }
 
-    val quickTargets = listOf("Spanish (ES)", "Hindi", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
+    val quickTargets = listOf("Spanish (ES)", "Hindi", "Urdu", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
+
+    LaunchedEffect(inputText, sourceLang, targetLang, preferFreeGoogle, liveAutoTranslate) {
+        if (liveAutoTranslate && inputText.isNotBlank()) {
+            kotlinx.coroutines.delay(450)
+            viewModel.translateInStudio(inputText, sourceLang, targetLang, preferFreeGoogle)
+        }
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -306,7 +316,28 @@ private fun TranslateStudioTab(
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        Text("AI Translator (All 700+ Languages)", style = MaterialTheme.typography.titleLarge)
+        Text("AI Translator (${LanguageCatalog.allLanguages.size}+ Languages)", style = MaterialTheme.typography.titleLarge)
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            FilterChip(
+                selected = liveAutoTranslate,
+                onClick = { liveAutoTranslate = !liveAutoTranslate },
+                label = { Text(if (liveAutoTranslate) "Live Translate ON" else "Live Translate OFF") }
+            )
+            FilterChip(
+                selected = !preferFreeGoogle,
+                onClick = { preferFreeGoogle = false },
+                label = { Text("AI + Free Fallback") }
+            )
+            FilterChip(
+                selected = preferFreeGoogle,
+                onClick = { preferFreeGoogle = true },
+                label = { Text("Free Google Translate") }
+            )
+        }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -351,7 +382,7 @@ private fun TranslateStudioTab(
                     onClick = {
                         targetLang = lang
                         if (inputText.isNotBlank()) {
-                            viewModel.translateInStudio(inputText, sourceLang, lang)
+                            viewModel.translateInStudio(inputText, sourceLang, lang, preferFreeGoogle)
                         }
                     },
                     label = { Text(lang) }
@@ -363,14 +394,14 @@ private fun TranslateStudioTab(
             value = inputText,
             onValueChange = { inputText = it },
             label = { Text("Text to translate") },
-            placeholder = { Text("Enter text in any language...") },
+            placeholder = { Text("Type in any language for real-time translation...") },
             minLines = 3,
             maxLines = 6,
             modifier = Modifier.fillMaxWidth().testTag("studio_translate_input")
         )
 
         Button(
-            onClick = { viewModel.translateInStudio(inputText, sourceLang, targetLang) },
+            onClick = { viewModel.translateInStudio(inputText, sourceLang, targetLang, preferFreeGoogle) },
             enabled = inputText.isNotBlank() && translateState !is AiStreamState.Loading,
             modifier = Modifier.fillMaxWidth().testTag("studio_translate_btn")
         ) {

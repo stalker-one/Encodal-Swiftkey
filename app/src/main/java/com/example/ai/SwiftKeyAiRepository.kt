@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
+import com.example.keyboard.model.LanguageCatalog
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -21,13 +23,20 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "SwiftKeyAiRepo"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -164,6 +173,13 @@ class SwiftKeyAiRepository {
         )
     }
 
+    private val freeTranslateClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
@@ -296,8 +312,21 @@ class SwiftKeyAiRepository {
     fun streamTranslation(
         text: String,
         sourceLanguageName: String,
-        targetLanguageName: String
+        targetLanguageName: String,
+        preferFreeGoogle: Boolean = false
     ): Flow<String> = flow {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            emit("")
+            return@flow
+        }
+
+        if (preferFreeGoogle) {
+            val translated = translateViaFreeGoogle(cleanText, sourceLanguageName, targetLanguageName)
+            emit(translated)
+            return@flow
+        }
+
         val sourceInstruction = if (sourceLanguageName.equals("Auto-Detect", ignoreCase = true)) {
             "Automatically detect the source language"
         } else {
@@ -309,10 +338,99 @@ class SwiftKeyAiRepository {
             Return ONLY the translated text without quotes, labels, pronunciation notes, or explanation.
 
             Text:
-            $text
+            $cleanText
         """.trimIndent()
 
-        emitStreamedPrompt(prompt) { emit(it) }
+        var emittedAny = false
+        var aiFailure: Exception? = null
+        val isFirebaseConfigured = runCatching {
+            FirebaseApp.getInstance()
+            true
+        }.getOrDefault(false)
+
+        if (isFirebaseConfigured) {
+            try {
+                emitStreamedPrompt(prompt) { chunk ->
+                    if (chunk.isNotBlank()) {
+                        emittedAny = true
+                        emit(chunk)
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                aiFailure = e
+                Log.w(TAG, "AI translation timed out, falling back to free Google Translator", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aiFailure = e
+                Log.w(TAG, "AI translation failed, falling back to free Google Translator", e)
+            }
+        }
+
+        if (!emittedAny) {
+            try {
+                val googleResult = translateViaFreeGoogle(cleanText, sourceLanguageName, targetLanguageName)
+                if (googleResult.isNotBlank()) {
+                    emit(googleResult)
+                    return@flow
+                }
+            } catch (fallbackErr: CancellationException) {
+                throw fallbackErr
+            } catch (fallbackErr: Exception) {
+                Log.e(TAG, "Free Google Translator fallback failed", fallbackErr)
+                if (aiFailure != null) {
+                    throw IllegalStateException(
+                        "Translation failed (${aiFailure.localizedMessage ?: fallbackErr.localizedMessage ?: "network error"}).",
+                        fallbackErr
+                    )
+                }
+                throw fallbackErr
+            }
+            if (aiFailure != null) throw aiFailure
+        }
+    }
+
+    suspend fun translateViaFreeGoogle(
+        text: String,
+        sourceLanguageName: String,
+        targetLanguageName: String
+    ): String = withContext(Dispatchers.IO) {
+        val sl = LanguageCatalog.resolveTranslateCode(sourceLanguageName)
+        val tl = LanguageCatalog.resolveTranslateCode(targetLanguageName)
+        val encodedQ = URLEncoder.encode(text, "UTF-8")
+        val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$encodedQ"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Android)")
+            .get()
+            .build()
+
+        freeTranslateClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Google Translator HTTP ${response.code}")
+            }
+            val body = response.body?.string().orEmpty()
+            if (body.isBlank()) {
+                throw IllegalStateException("Google Translator returned empty response")
+            }
+            val root = JSONArray(body)
+            val clauses = root.optJSONArray(0)
+                ?: throw IllegalStateException("Unexpected Google Translator response format")
+            val result = StringBuilder()
+            for (i in 0 until clauses.length()) {
+                val clause = clauses.optJSONArray(i) ?: continue
+                val piece = clause.optString(0)
+                if (piece.isNotEmpty() && piece != "null") {
+                    result.append(piece)
+                }
+            }
+            val finalStr = result.toString().trim()
+            if (finalStr.isBlank()) {
+                throw IllegalStateException("Google Translator returned blank translation")
+            }
+            finalStr
+        }
     }
 
     private suspend fun emitStreamedPrompt(

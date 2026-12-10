@@ -46,6 +46,7 @@ import com.example.keyboard.model.LanguageCatalog
 import com.example.keyboard.ui.KeyboardCallbacks
 import com.example.keyboard.ui.SwiftKeyKeyboardSurface
 import com.example.ui.theme.EncodalSwiftKeyTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -304,8 +305,17 @@ class EncodalImeService :
                 aiRepo.streamComposeDraft(topic, tone, com.example.ai.ComposeFormat.MESSAGE, com.example.ai.ComposeLength.SHORT)
             }
         },
-        onTranslateText = { text, sourceLang, targetLang ->
-            runAiFlow { aiRepo.streamTranslation(text, sourceLang, targetLang) }
+        onTranslateText = { text, sourceLang, targetLang, preferFreeGoogle ->
+            if (text.isBlank()) {
+                aiJob?.cancel()
+                copilotLoading = false
+                copilotError = null
+                copilotOutput = ""
+            } else {
+                runAiFlow(preservePreviousOutput = true) {
+                    aiRepo.streamTranslation(text, sourceLang, targetLang, preferFreeGoogle)
+                }
+            }
         },
         onReplaceEditorText = { newText ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
@@ -425,19 +435,27 @@ class EncodalImeService :
 
     private fun syncEditorPreview() {
         val before = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
-        currentEditorPreview = before
+        val after = currentInputConnection?.getTextAfterCursor(200, 0)?.toString().orEmpty()
+        currentEditorPreview = before + after
     }
 
-    private fun runAiFlow(streamProvider: () -> kotlinx.coroutines.flow.Flow<String>) {
+    private fun runAiFlow(
+        preservePreviousOutput: Boolean = false,
+        streamProvider: () -> kotlinx.coroutines.flow.Flow<String>
+    ) {
         aiJob?.cancel()
         aiJob = serviceScope.launch {
             copilotLoading = true
             copilotError = null
-            copilotOutput = ""
+            if (!preservePreviousOutput) {
+                copilotOutput = ""
+            }
             try {
                 streamProvider().collectLatest { text ->
                     copilotOutput = text
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("EncodalImeService", "IME Copilot failed", e)
                 copilotError = e.localizedMessage ?: "AI request failed."

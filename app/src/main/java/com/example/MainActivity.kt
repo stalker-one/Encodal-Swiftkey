@@ -60,6 +60,7 @@ import com.example.ai.configureAppCheck
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOutFromGoogle
+import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.SwiftKeyViewModel
 import com.example.ui.components.AppUpdateModal
@@ -111,6 +112,10 @@ class MainActivity : ComponentActivity() {
 private fun AppContent(initialRoute: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefsRepo = remember(context) {
+        KeyboardPreferencesRepository(context.applicationContext)
+    }
+    val localPrefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = null)
     val firebaseAuth = remember(context) {
         runCatching {
             if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
@@ -125,9 +130,11 @@ private fun AppContent(initialRoute: String?) {
         EncodalSwiftKeyApp(
             initialRoute = initialRoute,
             currentUser = null,
+            isFirebaseAvailable = false,
             viewModel = swiftKeyViewModel,
             cloudSyncViewModel = null,
-            onSignOut = {}
+            onSignOut = {},
+            onRequestSignIn = {}
         )
         return
     }
@@ -140,8 +147,8 @@ private fun AppContent(initialRoute: String?) {
         mutableStateOf(runCatching { firebaseAuth.currentUser != null }.getOrDefault(false))
     }
 
-    LaunchedEffect(firebaseAuth) {
-        if (currentUser == null && credentialManager != null) {
+    LaunchedEffect(firebaseAuth, localPrefs?.guestModeEnabled) {
+        if (currentUser == null && localPrefs?.guestModeEnabled != true && credentialManager != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -154,9 +161,17 @@ private fun AppContent(initialRoute: String?) {
         }
     }
 
+    LaunchedEffect(currentUser) {
+        if (currentUser != null && localPrefs?.guestModeEnabled == true) {
+            prefsRepo.setGuestMode(false)
+        }
+    }
+
     val signedInUser = currentUser
-    if (signedInUser == null) {
-        if (!autoSignInChecked) {
+    val isGuestMode = localPrefs?.guestModeEnabled == true
+
+    if (signedInUser == null && !isGuestMode) {
+        if (!autoSignInChecked || localPrefs == null) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize()
@@ -165,9 +180,25 @@ private fun AppContent(initialRoute: String?) {
             }
         } else {
             AuthScreen(
-                onAuthSuccess = { autoSignInChecked = true }
+                onAuthSuccess = { autoSignInChecked = true },
+                onContinueAsGuest = {
+                    scope.launch { prefsRepo.setGuestMode(true) }
+                }
             )
         }
+    } else if (signedInUser == null) {
+        val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
+        EncodalSwiftKeyApp(
+            initialRoute = initialRoute,
+            currentUser = null,
+            isFirebaseAvailable = true,
+            viewModel = swiftKeyViewModel,
+            cloudSyncViewModel = null,
+            onSignOut = {},
+            onRequestSignIn = {
+                scope.launch { prefsRepo.setGuestMode(false) }
+            }
+        )
     } else {
         key(signedInUser.uid) {
             val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
@@ -178,6 +209,7 @@ private fun AppContent(initialRoute: String?) {
             EncodalSwiftKeyApp(
                 initialRoute = initialRoute,
                 currentUser = signedInUser,
+                isFirebaseAvailable = true,
                 viewModel = swiftKeyViewModel,
                 cloudSyncViewModel = cloudSyncViewModel,
                 onSignOut = {
@@ -189,7 +221,8 @@ private fun AppContent(initialRoute: String?) {
                     } else {
                         runCatching { firebaseAuth.signOut() }
                     }
-                }
+                },
+                onRequestSignIn = {}
             )
         }
     }
@@ -199,9 +232,11 @@ private fun AppContent(initialRoute: String?) {
 private fun EncodalSwiftKeyApp(
     initialRoute: String?,
     currentUser: FirebaseUser?,
+    isFirebaseAvailable: Boolean,
     viewModel: SwiftKeyViewModel,
     cloudSyncViewModel: CloudSyncViewModel?,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onRequestSignIn: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -322,9 +357,11 @@ private fun EncodalSwiftKeyApp(
                             SettingsScreen(
                                 viewModel = viewModel,
                                 cloudSyncViewModel = cloudSyncViewModel,
+                                isFirebaseAvailable = isFirebaseAvailable,
                                 userDisplayName = currentUser?.displayName,
                                 userEmail = currentUser?.email,
                                 onSignOut = onSignOut,
+                                onRequestSignIn = onRequestSignIn,
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
                                 onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
                                 onOpenUpdateModal = viewModel::openUpdateModal,

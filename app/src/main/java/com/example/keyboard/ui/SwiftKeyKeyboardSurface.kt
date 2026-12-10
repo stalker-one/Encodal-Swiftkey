@@ -38,7 +38,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -51,15 +53,18 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +122,7 @@ data class KeyboardCallbacks(
     val onAskCopilot: (String) -> Unit,
     val onRewriteTone: (String, RewriteTone) -> Unit,
     val onComposeDraft: (String, RewriteTone) -> Unit,
-    val onTranslateText: (text: String, sourceLang: String, targetLang: String) -> Unit,
+    val onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
     val onReplaceEditorText: (String) -> Unit,
     val onSelectAll: () -> Unit,
     val onCopyAll: () -> Unit,
@@ -165,7 +170,35 @@ fun SwiftKeyKeyboardSurface(
     var showToolbarStrip by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(KeyboardInlinePanel.NONE) }
     var copilotInitialTab by remember { mutableIntStateOf(0) }
+    var editPanelInitialTab by remember { mutableIntStateOf(0) }
     var floatingOffset by remember { mutableStateOf(Offset.Zero) }
+
+    var translatorSourceLang by remember { mutableStateOf("Auto-Detect") }
+    var translatorTargetLang by remember { mutableStateOf("Spanish (ES)") }
+    var translatorPreferFreeGoogle by remember { mutableStateOf(false) }
+    var liveTranslateBarEnabled by remember { mutableStateOf(false) }
+
+    val latestTranslateCallback by rememberUpdatedState(callbacks.onTranslateText)
+    LaunchedEffect(
+        liveTranslateBarEnabled,
+        activePanel,
+        currentEditorText,
+        translatorSourceLang,
+        translatorTargetLang,
+        translatorPreferFreeGoogle
+    ) {
+        val usingInlineTranslatorPanel = activePanel == KeyboardInlinePanel.TRANSLATOR ||
+            (activePanel == KeyboardInlinePanel.TEXT_EDIT && editPanelInitialTab == 1)
+        if (liveTranslateBarEnabled && !usingInlineTranslatorPanel && currentEditorText.isNotBlank()) {
+            kotlinx.coroutines.delay(420)
+            latestTranslateCallback(
+                currentEditorText,
+                translatorSourceLang,
+                translatorTargetLang,
+                translatorPreferFreeGoogle
+            )
+        }
+    }
 
     val view = LocalView.current
     val context = LocalContext.current
@@ -301,13 +334,27 @@ fun SwiftKeyKeyboardSurface(
                         }
                     }
 
-                    // SwiftKey Toolbar & Prediction Bar
+                    // SwiftKey Toolbar, Live Translation Strip & Prediction Bar
                     SwiftKeyTopBar(
                         theme = theme,
                         showToolbar = showToolbarStrip,
                         toolbarOrder = prefs.toolbarOrder,
                         predictions = if (prefs.emojiPredictionsEnabled) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
+                        liveTranslateEnabled = liveTranslateBarEnabled,
+                        translatorTargetLang = translatorTargetLang,
+                        liveTranslateOutput = copilotOutput,
+                        liveTranslateLoading = copilotLoading,
+                        liveTranslateError = copilotError,
+                        onApplyLiveTranslation = { translated ->
+                            triggerFeedback()
+                            callbacks.onReplaceEditorText(translated)
+                        },
+                        onDisableLiveTranslate = { liveTranslateBarEnabled = false },
+                        onOpenTranslateInEditMenu = {
+                            editPanelInitialTab = 1
+                            activePanel = KeyboardInlinePanel.TEXT_EDIT
+                        },
                         onToggleToolbar = { showToolbarStrip = !showToolbarStrip },
                         onPredictionClick = { word ->
                             triggerFeedback()
@@ -328,6 +375,7 @@ fun SwiftKeyKeyboardSurface(
                                     activePanel = if (activePanel == KeyboardInlinePanel.TRANSLATOR) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TRANSLATOR
                                 }
                                 "edit" -> {
+                                    editPanelInitialTab = 0
                                     activePanel = if (activePanel == KeyboardInlinePanel.TEXT_EDIT) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TEXT_EDIT
                                 }
                                 "tone" -> {
@@ -422,9 +470,17 @@ fun SwiftKeyKeyboardSurface(
                         KeyboardInlinePanel.TRANSLATOR -> TranslatorInlinePanel(
                             theme = theme,
                             currentEditorText = currentEditorText,
+                            sourceLang = translatorSourceLang,
+                            targetLang = translatorTargetLang,
+                            preferFreeGoogle = translatorPreferFreeGoogle,
+                            liveBarEnabled = liveTranslateBarEnabled,
                             aiOutput = copilotOutput,
                             isLoading = copilotLoading,
                             errorMessage = copilotError,
+                            onSourceLangChange = { translatorSourceLang = it },
+                            onTargetLangChange = { translatorTargetLang = it },
+                            onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
+                            onToggleLiveBar = { liveTranslateBarEnabled = !liveTranslateBarEnabled },
                             onTranslate = callbacks.onTranslateText,
                             onInsertOutput = {
                                 callbacks.onPasteClipboard(it)
@@ -440,6 +496,28 @@ fun SwiftKeyKeyboardSurface(
                         KeyboardInlinePanel.TEXT_EDIT -> TextEditInlinePanel(
                             theme = theme,
                             toolbarOrder = prefs.toolbarOrder,
+                            initialTab = editPanelInitialTab,
+                            currentEditorText = currentEditorText,
+                            translatorSourceLang = translatorSourceLang,
+                            translatorTargetLang = translatorTargetLang,
+                            translatorPreferFreeGoogle = translatorPreferFreeGoogle,
+                            liveTranslateBarEnabled = liveTranslateBarEnabled,
+                            aiOutput = copilotOutput,
+                            isLoading = copilotLoading,
+                            errorMessage = copilotError,
+                            onSourceLangChange = { translatorSourceLang = it },
+                            onTargetLangChange = { translatorTargetLang = it },
+                            onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
+                            onToggleLiveBar = { liveTranslateBarEnabled = !liveTranslateBarEnabled },
+                            onTranslate = callbacks.onTranslateText,
+                            onInsertOutput = {
+                                callbacks.onPasteClipboard(it)
+                                activePanel = KeyboardInlinePanel.NONE
+                            },
+                            onReplaceEditorText = {
+                                callbacks.onReplaceEditorText(it)
+                                activePanel = KeyboardInlinePanel.NONE
+                            },
                             onArrowKey = {
                                 triggerFeedback()
                                 callbacks.onArrowKey(it)
@@ -506,7 +584,10 @@ fun SwiftKeyKeyboardSurface(
                                 when (id) {
                                     "copilot" -> { copilotInitialTab = 0; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
                                     "translate" -> activePanel = KeyboardInlinePanel.TRANSLATOR
-                                    "edit" -> activePanel = KeyboardInlinePanel.TEXT_EDIT
+                                    "edit" -> {
+                                        editPanelInitialTab = 0
+                                        activePanel = KeyboardInlinePanel.TEXT_EDIT
+                                    }
                                     "tone" -> { copilotInitialTab = 1; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
                                     "compose" -> { copilotInitialTab = 2; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
                                     "emoji", "gif" -> activePanel = KeyboardInlinePanel.EMOJI_GIF
@@ -570,6 +651,14 @@ private fun SwiftKeyTopBar(
     toolbarOrder: List<String>,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
+    liveTranslateEnabled: Boolean,
+    translatorTargetLang: String,
+    liveTranslateOutput: String,
+    liveTranslateLoading: Boolean,
+    liveTranslateError: String?,
+    onApplyLiveTranslation: (String) -> Unit,
+    onDisableLiveTranslate: () -> Unit,
+    onOpenTranslateInEditMenu: () -> Unit,
     onToggleToolbar: () -> Unit,
     onPredictionClick: (String) -> Unit,
     onEmojiHintClick: (String) -> Unit,
@@ -580,6 +669,96 @@ private fun SwiftKeyTopBar(
             .fillMaxWidth()
             .background(theme.barBg)
     ) {
+        // Real-Time Top Bar Live Translation Strip (shown when pinned from Translate / Edit menu)
+        AnimatedVisibility(visible = liveTranslateEnabled) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.specialKeyBg)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .testTag("kb_live_translate_strip")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.accent.copy(alpha = 0.22f))
+                        .clickable(onClick = onOpenTranslateInEditMenu)
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = translatorTargetLang.substringBefore(" ("),
+                        color = theme.accent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    when {
+                        liveTranslateLoading && liveTranslateOutput.isBlank() -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = theme.accent)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Translating live...", color = theme.keyText.copy(alpha = 0.7f), fontSize = 11.5.sp)
+                            }
+                        }
+                        !liveTranslateError.isNullOrBlank() && liveTranslateOutput.isBlank() -> {
+                            Text(
+                                text = liveTranslateError,
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        liveTranslateOutput.isNotBlank() -> {
+                            Text(
+                                text = liveTranslateOutput,
+                                color = theme.keyText,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Type on keyboard for real-time translation...",
+                                color = theme.keyText.copy(alpha = 0.55f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (liveTranslateOutput.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent)
+                            .clickable { onApplyLiveTranslation(liveTranslateOutput) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("kb_live_translate_apply")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Apply", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close live translation bar",
+                    tint = theme.keyText.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(onClick = onDisableLiveTranslate)
+                        .testTag("kb_live_translate_close")
+                )
+            }
+        }
         // Row 1: Predictions Strip (always fast and responsive)
         Row(
             verticalAlignment = Alignment.CenterVertically,

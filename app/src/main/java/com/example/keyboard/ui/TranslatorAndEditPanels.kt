@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -61,10 +62,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,61 +84,151 @@ import androidx.compose.ui.unit.sp
 import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.model.KeyboardThemeSpec
 import com.example.keyboard.model.LanguageCatalog
+import kotlinx.coroutines.delay
 
 @Composable
 fun TranslatorInlinePanel(
     theme: KeyboardThemeSpec,
     currentEditorText: String,
+    sourceLang: String,
+    targetLang: String,
+    preferFreeGoogle: Boolean,
+    liveBarEnabled: Boolean,
     aiOutput: String,
     isLoading: Boolean,
     errorMessage: String?,
-    onTranslate: (text: String, sourceLang: String, targetLang: String) -> Unit,
+    onSourceLangChange: (String) -> Unit,
+    onTargetLangChange: (String) -> Unit,
+    onTogglePreferFreeGoogle: () -> Unit,
+    onToggleLiveBar: () -> Unit,
+    onTranslate: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
     onInsertOutput: (String) -> Unit,
     onReplaceEditorText: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    var sourceLang by remember { mutableStateOf("Auto-Detect") }
-    var targetLang by remember { mutableStateOf("Spanish (ES)") }
-    var inputText by remember(currentEditorText) { mutableStateOf(currentEditorText) }
-    var pickingFor by remember { mutableStateOf<String?>(null) } // "source" | "target" | null
-    var langQuery by remember { mutableStateOf("") }
-
-    val filteredLangs = remember(langQuery, pickingFor) {
-        val base = LanguageCatalog.allLanguages
-        val q = langQuery.trim()
-        val matched = if (q.isEmpty()) base else base.filter {
-            it.displayName.contains(q, ignoreCase = true) ||
-                it.nativeName.contains(q, ignoreCase = true) ||
-                it.region.contains(q, ignoreCase = true)
-        }
-        matched.take(80)
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(276.dp)
+            .height(286.dp)
             .background(theme.bgStart.copy(alpha = 0.97f))
             .padding(8.dp)
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("kb_translate_close")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
+            }
+            Icon(Icons.Default.Translate, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Real-Time Translator (${LanguageCatalog.allLanguages.size}+)",
+                color = theme.keyText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        RealTimeTranslatorContent(
+            theme = theme,
+            currentEditorText = currentEditorText,
+            sourceLang = sourceLang,
+            targetLang = targetLang,
+            preferFreeGoogle = preferFreeGoogle,
+            liveBarEnabled = liveBarEnabled,
+            aiOutput = aiOutput,
+            isLoading = isLoading,
+            errorMessage = errorMessage,
+            onSourceLangChange = onSourceLangChange,
+            onTargetLangChange = onTargetLangChange,
+            onTogglePreferFreeGoogle = onTogglePreferFreeGoogle,
+            onToggleLiveBar = onToggleLiveBar,
+            onTranslate = onTranslate,
+            onInsertOutput = onInsertOutput,
+            onReplaceEditorText = onReplaceEditorText,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+fun RealTimeTranslatorContent(
+    theme: KeyboardThemeSpec,
+    currentEditorText: String,
+    sourceLang: String,
+    targetLang: String,
+    preferFreeGoogle: Boolean,
+    liveBarEnabled: Boolean,
+    aiOutput: String,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onSourceLangChange: (String) -> Unit,
+    onTargetLangChange: (String) -> Unit,
+    onTogglePreferFreeGoogle: () -> Unit,
+    onToggleLiveBar: () -> Unit,
+    onTranslate: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
+    onInsertOutput: (String) -> Unit,
+    onReplaceEditorText: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var customInput by remember { mutableStateOf<String?>(null) }
+    val effectiveInput = customInput ?: currentEditorText
+    var liveAutoTranslate by remember { mutableStateOf(true) }
+    var pickingFor by remember { mutableStateOf<String?>(null) } // "source" | "target" | null
+    var langQuery by remember { mutableStateOf("") }
+
+    val latestTranslate by rememberUpdatedState(onTranslate)
+
+    val quickTargets = remember {
+        listOf("Spanish (ES)", "Hindi", "Urdu", "Arabic", "French", "German", "Japanese", "Portuguese (BR)")
+    }
+
+    LaunchedEffect(effectiveInput, sourceLang, targetLang, preferFreeGoogle, liveAutoTranslate) {
+        if (liveAutoTranslate && effectiveInput.isNotBlank()) {
+            delay(420)
+            latestTranslate(effectiveInput, sourceLang, targetLang, preferFreeGoogle)
+        }
+    }
+
+    val filteredLangs = remember(langQuery) {
+        val base = LanguageCatalog.allLanguages
+        val q = langQuery.trim()
+        if (q.isEmpty()) {
+            base.take(120)
+        } else {
+            base.filter {
+                it.displayName.contains(q, ignoreCase = true) ||
+                    it.nativeName.contains(q, ignoreCase = true) ||
+                    it.region.contains(q, ignoreCase = true) ||
+                    it.code.contains(q, ignoreCase = true)
+            }.take(120)
+        }
+    }
+
+    Column(modifier = modifier) {
         if (pickingFor != null) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                IconButton(onClick = { pickingFor = null }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { pickingFor = null }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
                 }
                 Text(
-                    text = if (pickingFor == "source") "Select Source Language" else "Translate Into (700+ Languages)",
+                    text = if (pickingFor == "source") "Source (${LanguageCatalog.allLanguages.size}+)" else "Target (${LanguageCatalog.allLanguages.size}+ Languages)",
                     color = theme.keyText,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(theme.keyBg)
                     .padding(horizontal = 10.dp)
             ) {
@@ -143,21 +236,25 @@ fun TranslatorInlinePanel(
                 Spacer(Modifier.width(6.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (langQuery.isEmpty()) {
-                        Text("Search 700+ languages...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.5.sp)
+                        Text(
+                            "Search ${LanguageCatalog.allLanguages.size}+ languages...",
+                            color = theme.keyText.copy(alpha = 0.5f),
+                            fontSize = 12.sp
+                        )
                     }
                     BasicTextField(
                         value = langQuery,
                         onValueChange = { langQuery = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = theme.keyText, fontSize = 12.5.sp),
+                        textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
                         cursorBrush = SolidColor(theme.accent),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("kb_translate_lang_search")
                     )
                 }
                 if (langQuery.isNotEmpty()) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "Clear",
+                        contentDescription = "Clear search",
                         tint = theme.keyText.copy(alpha = 0.6f),
                         modifier = Modifier.size(16.dp).clickable { langQuery = "" }
                     )
@@ -177,12 +274,12 @@ fun TranslatorInlinePanel(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(theme.accent.copy(alpha = 0.2f))
                                 .clickable {
-                                    sourceLang = "Auto-Detect"
+                                    onSourceLangChange("Auto-Detect")
                                     pickingFor = null
                                 }
-                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            Text("Auto-Detect Language", color = theme.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Auto-Detect Language", color = theme.accent, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
                 }
@@ -194,14 +291,16 @@ fun TranslatorInlinePanel(
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.keyBg)
                             .clickable {
-                                if (pickingFor == "source") sourceLang = lang.displayName
-                                else targetLang = lang.displayName
+                                val nextSrc = if (pickingFor == "source") lang.displayName else sourceLang
+                                val nextTgt = if (pickingFor == "target") lang.displayName else targetLang
+                                if (pickingFor == "source") onSourceLangChange(lang.displayName)
+                                else onTargetLangChange(lang.displayName)
                                 pickingFor = null
-                                if (inputText.isNotBlank()) {
-                                    onTranslate(inputText, sourceLang, targetLang)
+                                if (effectiveInput.isNotBlank()) {
+                                    onTranslate(effectiveInput, nextSrc, nextTgt, preferFreeGoogle)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(lang.displayName, color = theme.keyText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -213,169 +312,255 @@ fun TranslatorInlinePanel(
             return@Column
         }
 
-        // Main Translator Header
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onClose, modifier = Modifier.size(36.dp).testTag("kb_translate_close")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
-            }
-            Icon(Icons.Default.Translate, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("AI Translator", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Button(
-                onClick = { if (inputText.isNotBlank()) onTranslate(inputText, sourceLang, targetLang) },
-                enabled = inputText.isNotBlank() && !isLoading,
-                colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(30.dp).testTag("kb_translate_go")
-            ) {
-                Text("Translate", fontSize = 11.5.sp, color = Color.White)
-            }
-        }
-
-        // Language selector row: [Source] <-> [Target]
+        // Row 1: Language selector + Translate action
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(32.dp)
+                    .height(30.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(theme.keyBg)
                     .clickable { langQuery = ""; pickingFor = "source" }
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("kb_translate_src")
             ) {
-                Text(sourceLang, color = theme.keyText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sourceLang, color = theme.keyText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(
                 onClick = {
+                    val newSrc: String
+                    val newTgt: String
                     if (sourceLang != "Auto-Detect") {
-                        val tmp = sourceLang
-                        sourceLang = targetLang
-                        targetLang = tmp
+                        newSrc = targetLang
+                        newTgt = sourceLang
                     } else {
-                        sourceLang = targetLang
-                        targetLang = "English (US)"
+                        newSrc = targetLang
+                        newTgt = "English (US)"
                     }
-                    if (inputText.isNotBlank()) onTranslate(inputText, sourceLang, targetLang)
+                    onSourceLangChange(newSrc)
+                    onTargetLangChange(newTgt)
+                    if (effectiveInput.isNotBlank()) {
+                        onTranslate(effectiveInput, newSrc, newTgt, preferFreeGoogle)
+                    }
                 },
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(28.dp)
             ) {
-                Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages", tint = theme.accent, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages", tint = theme.accent, modifier = Modifier.size(17.dp))
             }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(32.dp)
+                    .height(30.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(theme.accent.copy(alpha = 0.22f))
                     .clickable { langQuery = ""; pickingFor = "target" }
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("kb_translate_tgt")
             ) {
-                Text(targetLang, color = theme.accent, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(targetLang, color = theme.accent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                onClick = {
+                    if (effectiveInput.isNotBlank()) {
+                        onTranslate(effectiveInput, sourceLang, targetLang, preferFreeGoogle)
+                    }
+                },
+                enabled = effectiveInput.isNotBlank() && !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(30.dp).testTag("kb_translate_go")
+            ) {
+                Text("Go", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Text input bar
+        // Row 2: Real-time toggle + Free Google toggle + Live Top Bar pin + Quick targets
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 5.dp)
+        ) {
+            TranslatorPillChip(
+                label = if (liveAutoTranslate) "Live ON" else "Live OFF",
+                selected = liveAutoTranslate,
+                theme = theme,
+                onClick = { liveAutoTranslate = !liveAutoTranslate },
+                modifier = Modifier.testTag("kb_translate_live_auto")
+            )
+            TranslatorPillChip(
+                label = if (preferFreeGoogle) "Free Google" else "AI + Free",
+                selected = preferFreeGoogle,
+                theme = theme,
+                onClick = onTogglePreferFreeGoogle,
+                modifier = Modifier.testTag("kb_translate_engine_chip")
+            )
+            TranslatorPillChip(
+                label = if (liveBarEnabled) "Top Bar ON" else "Pin Top Bar",
+                selected = liveBarEnabled,
+                theme = theme,
+                onClick = onToggleLiveBar,
+                modifier = Modifier.testTag("kb_translate_live_bar_toggle")
+            )
+            quickTargets.forEach { lang ->
+                TranslatorPillChip(
+                    label = lang.substringBefore(" ("),
+                    selected = targetLang == lang,
+                    theme = theme,
+                    onClick = {
+                        onTargetLangChange(lang)
+                        if (effectiveInput.isNotBlank()) {
+                            onTranslate(effectiveInput, sourceLang, lang, preferFreeGoogle)
+                        }
+                    }
+                )
+            }
+        }
+
+        // Row 3: Text input bar (auto-syncs with editor text until edited; tap Sync to re-attach)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(theme.keyBg)
-                .padding(horizontal = 10.dp, vertical = 7.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Box(modifier = Modifier.weight(1f)) {
-                if (inputText.isEmpty()) {
-                    Text("Type or paste text to translate...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.5.sp)
+                if (effectiveInput.isEmpty()) {
+                    Text("Type in editor or here for live translation...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.sp)
                 }
                 BasicTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
+                    value = effectiveInput,
+                    onValueChange = { customInput = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = theme.keyText, fontSize = 12.5.sp),
+                    textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
                     cursorBrush = SolidColor(theme.accent),
                     modifier = Modifier.fillMaxWidth().testTag("kb_translate_input")
                 )
             }
-            if (inputText.isNotEmpty()) {
+            if (customInput != null && customInput != currentEditorText) {
+                Icon(
+                    Icons.Default.Sync,
+                    contentDescription = "Sync from editor",
+                    tint = theme.accent,
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(16.dp)
+                        .clickable { customInput = null }
+                )
+            }
+            if (effectiveInput.isNotEmpty()) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "Clear",
                     tint = theme.keyText.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp).clickable { inputText = "" }
+                    modifier = Modifier.size(16.dp).clickable { customInput = "" }
                 )
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
 
-        // Translation Output Box
+        // Row 4: Real-time output box
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(theme.specialKeyBg)
-                .padding(10.dp)
+                .padding(8.dp)
         ) {
             when {
                 isLoading && aiOutput.isBlank() -> {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.Center)) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = theme.accent)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = theme.accent)
                         Spacer(Modifier.width(8.dp))
-                        Text("Translating to $targetLang...", color = theme.keyText, fontSize = 12.5.sp)
+                        Text("Translating to $targetLang...", color = theme.keyText, fontSize = 12.sp)
                     }
                 }
-                !errorMessage.isNullOrBlank() -> {
-                    Text(errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp)
+                !errorMessage.isNullOrBlank() && aiOutput.isBlank() -> {
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Text(errorMessage, color = Color(0xFFFCA5A5), fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                if (effectiveInput.isNotBlank()) {
+                                    onTranslate(effectiveInput, sourceLang, targetLang, true)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("Retry via Free Google", fontSize = 10.5.sp, color = Color.White)
+                        }
+                    }
                 }
                 aiOutput.isNotBlank() -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            text = aiOutput,
-                            color = theme.keyText,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
-                        )
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            Text(
+                                text = aiOutput,
+                                color = theme.keyText,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+                            )
+                            if (isLoading) {
+                                Spacer(Modifier.width(6.dp))
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = theme.accent
+                                )
+                            }
+                        }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                         ) {
                             Button(
                                 onClick = { onReplaceEditorText(aiOutput) },
-                                colors = ButtonDefaults.buttonColors(containerColor = theme.specialKeyBg),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(28.dp)
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.keyBg),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(26.dp).testTag("kb_translate_replace")
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = null, tint = theme.accent, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Replace", color = theme.keyText, fontSize = 11.sp)
+                                Text("Replace", color = theme.keyText, fontSize = 10.5.sp)
                             }
                             Button(
                                 onClick = { onInsertOutput(aiOutput) },
                                 colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(28.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(26.dp).testTag("kb_translate_insert")
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Insert", color = Color.White, fontSize = 11.sp)
+                                Text("Insert", color = Color.White, fontSize = 10.5.sp)
                             }
                         }
                     }
                 }
                 else -> {
                     Text(
-                        "Pick any of 700+ world languages and tap Translate for instant AI translation.",
+                        "Real-time translation across ${LanguageCatalog.allLanguages.size}+ languages. Start typing to translate automatically.",
                         color = theme.keyText.copy(alpha = 0.55f),
-                        fontSize = 12.sp
+                        fontSize = 11.5.sp
                     )
                 }
             }
@@ -384,9 +569,51 @@ fun TranslatorInlinePanel(
 }
 
 @Composable
+private fun TranslatorPillChip(
+    label: String,
+    selected: Boolean,
+    theme: KeyboardThemeSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) theme.accent else theme.keyBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else theme.keyText.copy(alpha = 0.85f),
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 fun TextEditInlinePanel(
     theme: KeyboardThemeSpec,
     toolbarOrder: List<String>,
+    initialTab: Int = 0,
+    currentEditorText: String,
+    translatorSourceLang: String,
+    translatorTargetLang: String,
+    translatorPreferFreeGoogle: Boolean,
+    liveTranslateBarEnabled: Boolean,
+    aiOutput: String,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onSourceLangChange: (String) -> Unit,
+    onTargetLangChange: (String) -> Unit,
+    onTogglePreferFreeGoogle: () -> Unit,
+    onToggleLiveBar: () -> Unit,
+    onTranslate: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
+    onInsertOutput: (String) -> Unit,
+    onReplaceEditorText: (String) -> Unit,
     onArrowKey: (Int) -> Unit,
     onMoveCursorHome: () -> Unit,
     onMoveCursorEnd: () -> Unit,
@@ -401,24 +628,32 @@ fun TextEditInlinePanel(
     onResetToolbarOrder: () -> Unit,
     onClose: () -> Unit
 ) {
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Text Edit, 1 = Top Bar Customize
+    var subTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Edit, 1 = Translate (700+), 2 = Top Bar
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(256.dp)
+            .height(if (subTab == 1) 288.dp else 264.dp)
             .background(theme.bgStart.copy(alpha = 0.97f))
             .padding(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onClose, modifier = Modifier.size(36.dp).testTag("kb_edit_close")) {
+            IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("kb_edit_close")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
             }
-            Icon(Icons.Default.Edit, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Edit & Top Bar", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.Edit, contentDescription = null, tint = theme.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Edit Menu",
+                color = theme.keyText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
-            listOf("Text Edit", "Top Bar").forEachIndexed { idx, label ->
+            listOf("Edit", "Translate", "Top Bar").forEachIndexed { idx, label ->
                 val active = subTab == idx
                 Box(
                     modifier = Modifier
@@ -426,128 +661,161 @@ fun TextEditInlinePanel(
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (active) theme.accent else theme.specialKeyBg)
                         .clickable { subTab = idx }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
                         .testTag("kb_edit_tab_$idx")
                 ) {
-                    Text(label, color = if (active) Color.White else theme.keyText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        label,
+                        color = if (active) Color.White else theme.keyText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
         }
 
         Spacer(Modifier.height(6.dp))
 
-        if (subTab == 0) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            ) {
-                // Left column: Cursor D-Pad
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f).fillMaxSize()
+        when (subTab) {
+            0 -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                        EditActionButton(theme, Icons.Default.FirstPage, "Start", onMoveCursorHome, Modifier.weight(1f))
-                        EditActionButton(theme, Icons.Default.KeyboardArrowUp, "Up", { onArrowKey(1) }, Modifier.weight(1f))
-                        EditActionButton(theme, Icons.Default.LastPage, "End", onMoveCursorEnd, Modifier.weight(1f))
+                    // Left column: Cursor D-Pad
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f).fillMaxSize()
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                            EditActionButton(theme, Icons.Default.FirstPage, "Start", onMoveCursorHome, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.Default.KeyboardArrowUp, "Up", { onArrowKey(1) }, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.Default.LastPage, "End", onMoveCursorEnd, Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                            EditActionButton(theme, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", { onArrowKey(0) }, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.Default.KeyboardArrowDown, "Down", { onArrowKey(2) }, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Right", { onArrowKey(3) }, Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                            EditActionButton(theme, Icons.AutoMirrored.Filled.Backspace, "Del Word", onBackspaceWord, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.Default.DeleteSweep, "Clear", onClearAllText, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.Default.Translate, "Translate", { subTab = 1 }, Modifier.weight(1f))
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                        EditActionButton(theme, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", { onArrowKey(0) }, Modifier.weight(1f))
-                        EditActionButton(theme, Icons.Default.KeyboardArrowDown, "Down", { onArrowKey(2) }, Modifier.weight(1f))
-                        EditActionButton(theme, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Right", { onArrowKey(3) }, Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                        EditActionButton(theme, Icons.AutoMirrored.Filled.Backspace, "Del Word", onBackspaceWord, Modifier.weight(1f))
-                        EditActionButton(theme, Icons.Default.DeleteSweep, "Clear", onClearAllText, Modifier.weight(1f))
-                    }
-                }
 
-                // Right column: Select / Copy / Cut / Paste
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.width(122.dp).fillMaxSize()
-                ) {
-                    EditActionButton(theme, Icons.Default.SelectAll, "Select All", onSelectAll, Modifier.weight(1f).fillMaxWidth())
-                    EditActionButton(theme, Icons.Default.ContentCopy, "Copy", onCopyAll, Modifier.weight(1f).fillMaxWidth())
-                    EditActionButton(theme, Icons.Default.ContentCut, "Cut", onCutAll, Modifier.weight(1f).fillMaxWidth())
-                    EditActionButton(theme, Icons.Default.ContentPaste, "Paste", onPasteFromClipboard, Modifier.weight(1f).fillMaxWidth())
+                    // Right column: Select / Copy / Cut / Paste
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.width(114.dp).fillMaxSize()
+                    ) {
+                        EditActionButton(theme, Icons.Default.SelectAll, "Select All", onSelectAll, Modifier.weight(1f).fillMaxWidth())
+                        EditActionButton(theme, Icons.Default.ContentCopy, "Copy", onCopyAll, Modifier.weight(1f).fillMaxWidth())
+                        EditActionButton(theme, Icons.Default.ContentCut, "Cut", onCutAll, Modifier.weight(1f).fillMaxWidth())
+                        EditActionButton(theme, Icons.Default.ContentPaste, "Paste", onPasteFromClipboard, Modifier.weight(1f).fillMaxWidth())
+                    }
                 }
             }
-        } else {
-            // Top Bar Customize: Show/Hide + Reorder tools
-            val orderedWithHidden = remember(toolbarOrder) {
-                toolbarOrder + KeyboardPreferences.ALL_TOOLBAR_TOOLS.filter { it !in toolbarOrder }
+
+            1 -> {
+                RealTimeTranslatorContent(
+                    theme = theme,
+                    currentEditorText = currentEditorText,
+                    sourceLang = translatorSourceLang,
+                    targetLang = translatorTargetLang,
+                    preferFreeGoogle = translatorPreferFreeGoogle,
+                    liveBarEnabled = liveTranslateBarEnabled,
+                    aiOutput = aiOutput,
+                    isLoading = isLoading,
+                    errorMessage = errorMessage,
+                    onSourceLangChange = onSourceLangChange,
+                    onTargetLangChange = onTargetLangChange,
+                    onTogglePreferFreeGoogle = onTogglePreferFreeGoogle,
+                    onToggleLiveBar = onToggleLiveBar,
+                    onTranslate = onTranslate,
+                    onInsertOutput = onInsertOutput,
+                    onReplaceEditorText = onReplaceEditorText,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-            ) {
-                Text("Toggle & reorder top bar icons", color = theme.keyText.copy(alpha = 0.7f), fontSize = 11.5.sp)
+
+            else -> {
+                // Top Bar Customize: Show/Hide + Reorder tools
+                val orderedWithHidden = remember(toolbarOrder) {
+                    toolbarOrder + KeyboardPreferences.ALL_TOOLBAR_TOOLS.filter { it !in toolbarOrder }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(theme.specialKeyBg)
-                        .clickable { onResetToolbarOrder() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                 ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = theme.accent, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            ) {
-                items(orderedWithHidden, key = { it }) { toolId ->
-                    val enabled = toolId in toolbarOrder
-                    val visibleIdx = toolbarOrder.indexOf(toolId)
-                    val (icon, title) = toolbarToolMeta(toolId)
+                    Text("Toggle & reorder top bar icons", color = theme.keyText.copy(alpha = 0.7f), fontSize = 11.5.sp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (enabled) theme.keyBg else theme.specialKeyBg.copy(alpha = 0.5f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .background(theme.specialKeyBg)
+                            .clickable { onResetToolbarOrder() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Icon(icon, contentDescription = title, tint = if (enabled) theme.accent else theme.keyText.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = title,
-                            color = if (enabled) theme.keyText else theme.keyText.copy(alpha = 0.45f),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (enabled && visibleIdx > 0) {
-                            IconButton(
-                                onClick = { onMoveToolbarItem(visibleIdx, visibleIdx - 1) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", tint = theme.keyText, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                        if (enabled && visibleIdx in 0 until toolbarOrder.lastIndex) {
-                            IconButton(
-                                onClick = { onMoveToolbarItem(visibleIdx, visibleIdx + 1) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", tint = theme.keyText, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                        IconButton(
-                            onClick = { onToggleToolbarItem(toolId) },
-                            modifier = Modifier.size(30.dp)
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, tint = theme.accent, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset", color = theme.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    items(orderedWithHidden, key = { it }) { toolId ->
+                        val enabled = toolId in toolbarOrder
+                        val visibleIdx = toolbarOrder.indexOf(toolId)
+                        val (icon, title) = toolbarToolMeta(toolId)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (enabled) theme.keyBg else theme.specialKeyBg.copy(alpha = 0.5f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = if (enabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = if (enabled) "Hide $title" else "Show $title",
-                                tint = if (enabled) theme.accent else theme.keyText.copy(alpha = 0.45f),
-                                modifier = Modifier.size(16.dp)
+                            Icon(icon, contentDescription = title, tint = if (enabled) theme.accent else theme.keyText.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = title,
+                                color = if (enabled) theme.keyText else theme.keyText.copy(alpha = 0.45f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (enabled && visibleIdx > 0) {
+                                IconButton(
+                                    onClick = { onMoveToolbarItem(visibleIdx, visibleIdx - 1) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", tint = theme.keyText, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            if (enabled && visibleIdx in 0 until toolbarOrder.lastIndex) {
+                                IconButton(
+                                    onClick = { onMoveToolbarItem(visibleIdx, visibleIdx + 1) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", tint = theme.keyText, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            IconButton(
+                                onClick = { onToggleToolbarItem(toolId) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (enabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (enabled) "Hide $title" else "Show $title",
+                                    tint = if (enabled) theme.accent else theme.keyText.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
