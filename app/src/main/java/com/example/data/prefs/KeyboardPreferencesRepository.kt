@@ -39,16 +39,30 @@ data class KeyboardPreferences(
     val activeLanguageCodes: List<String> = listOf("en_us", "es_es"),
     val currentLanguageCode: String = "en_us",
     val heightScale: Float = 1.0f,
+    val keyboardWidthScale: Float = 1.0f,
+    val keyboardHorizontalOffsetRatio: Float = 0f,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
     val keyRowPreset: KeyRowPreset = KeyRowPreset.AUTO,
     val showNumberRow: Boolean = true,
     val showArrowKeys: Boolean = false,
     val showQuickEmojiStrip: Boolean = true,
+    val dedicatedEmojiKey: Boolean = true,
+    val emojiOnEnterKey: Boolean = false,
+    val emojiFontStyle: String = "google", // "system" | "google"
     val showKeyBorders: Boolean = true,
     val swipeToTypeEnabled: Boolean = true,
+    val showPredictionsAfterFlow: Boolean = true,
+    val transliterationEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = true,
+    val undoAutocorrectOnBackspace: Boolean = true,
+    val quickPredictionInsert: Boolean = false,
     val autoCapitalizeEnabled: Boolean = true,
+    val autoSpaceAfterPunctuation: Boolean = false,
     val doubleSpacePeriod: Boolean = true,
+    val spacebarCursorControl: Boolean = true,
+    val quickDeleteEnabled: Boolean = true,
+    val grammarCheckEnabled: Boolean = false,
+    val incognitoMode: Boolean = false,
     val soundOnKeypress: Boolean = false,
     val hapticOnKeypress: Boolean = true,
     val hapticIntensityLevel: Int = 2, // 1=Light, 2=Medium, 3=Strong
@@ -67,6 +81,7 @@ data class KeyboardPreferences(
             "copilot",
             "translate",
             "edit",
+            "translit",
             "tone",
             "compose",
             "emoji",
@@ -80,6 +95,7 @@ data class KeyboardPreferences(
             "copilot",
             "translate",
             "edit",
+            "translit",
             "tone",
             "compose",
             "emoji",
@@ -124,6 +140,20 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val TOTAL_SAVED_KEYS = intPreferencesKey("total_saved_keys")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
         val GUEST_MODE_ENABLED = booleanPreferencesKey("guest_mode_enabled")
+        val KEYBOARD_WIDTH_SCALE = floatPreferencesKey("keyboard_width_scale")
+        val KEYBOARD_OFFSET_RATIO = floatPreferencesKey("keyboard_offset_ratio")
+        val DEDICATED_EMOJI_KEY = booleanPreferencesKey("dedicated_emoji_key")
+        val EMOJI_ON_ENTER_KEY = booleanPreferencesKey("emoji_on_enter_key")
+        val EMOJI_FONT_STYLE = stringPreferencesKey("emoji_font_style")
+        val TRANSLITERATION_ENABLED = booleanPreferencesKey("transliteration_enabled")
+        val UNDO_AUTOCORRECT_BACKSPACE = booleanPreferencesKey("undo_autocorrect_backspace")
+        val QUICK_PREDICTION_INSERT = booleanPreferencesKey("quick_prediction_insert")
+        val AUTO_SPACE_PUNCTUATION = booleanPreferencesKey("auto_space_punctuation")
+        val SPACEBAR_CURSOR_CONTROL = booleanPreferencesKey("spacebar_cursor_control")
+        val QUICK_DELETE_ENABLED = booleanPreferencesKey("quick_delete_enabled")
+        val SHOW_PREDICTIONS_AFTER_FLOW = booleanPreferencesKey("show_predictions_after_flow")
+        val GRAMMAR_CHECK_ENABLED = booleanPreferencesKey("grammar_check_enabled")
+        val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -142,11 +172,15 @@ class KeyboardPreferencesRepository(private val context: Context) {
             KeyboardPreferences.DEFAULT_TOOLBAR_ORDER
         } else {
             val saved = toolbarRaw.split(",").filter { it.isNotBlank() }.toMutableList()
-            // Ensure newly added core tools ('translate', 'edit') are surfaced if user still has the legacy default set
+            // Ensure newly added core tools ('translate', 'edit', 'translit') are surfaced if user still has the legacy default set
             if ("translate" !in saved && "edit" !in saved && saved.containsAll(listOf("copilot", "emoji", "clipboard"))) {
                 val copilotIdx = saved.indexOf("copilot").coerceAtLeast(0)
                 saved.add((copilotIdx + 1).coerceAtMost(saved.size), "edit")
                 saved.add((copilotIdx + 1).coerceAtMost(saved.size), "translate")
+            }
+            if ("translit" !in saved && saved.contains("edit")) {
+                val editIdx = saved.indexOf("edit")
+                saved.add((editIdx + 1).coerceAtMost(saved.size), "translit")
             }
             saved
         }
@@ -158,17 +192,31 @@ class KeyboardPreferencesRepository(private val context: Context) {
             customPhotoKeyOpacity = prefs[Keys.CUSTOM_PHOTO_KEY_OPACITY] ?: 0.72f,
             activeLanguageCodes = langs,
             currentLanguageCode = currentLang,
-            heightScale = prefs[Keys.HEIGHT_SCALE] ?: 1.0f,
+            heightScale = (prefs[Keys.HEIGHT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.45f),
+            keyboardWidthScale = (prefs[Keys.KEYBOARD_WIDTH_SCALE] ?: 1.0f).coerceIn(0.72f, 1.0f),
+            keyboardHorizontalOffsetRatio = (prefs[Keys.KEYBOARD_OFFSET_RATIO] ?: 0f).coerceIn(-1f, 1f),
             layoutMode = layoutMode,
             keyRowPreset = keyRowPreset,
             showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true,
             showArrowKeys = prefs[Keys.SHOW_ARROW_KEYS] ?: false,
             showQuickEmojiStrip = prefs[Keys.SHOW_QUICK_EMOJI_STRIP] ?: true,
+            dedicatedEmojiKey = prefs[Keys.DEDICATED_EMOJI_KEY] ?: true,
+            emojiOnEnterKey = prefs[Keys.EMOJI_ON_ENTER_KEY] ?: false,
+            emojiFontStyle = prefs[Keys.EMOJI_FONT_STYLE] ?: "google",
             showKeyBorders = prefs[Keys.SHOW_KEY_BORDERS] ?: true,
             swipeToTypeEnabled = prefs[Keys.SWIPE_ENABLED] ?: true,
+            showPredictionsAfterFlow = prefs[Keys.SHOW_PREDICTIONS_AFTER_FLOW] ?: true,
+            transliterationEnabled = prefs[Keys.TRANSLITERATION_ENABLED] ?: true,
             autoCorrectEnabled = prefs[Keys.AUTOCORRECT_ENABLED] ?: true,
+            undoAutocorrectOnBackspace = prefs[Keys.UNDO_AUTOCORRECT_BACKSPACE] ?: true,
+            quickPredictionInsert = prefs[Keys.QUICK_PREDICTION_INSERT] ?: false,
             autoCapitalizeEnabled = prefs[Keys.AUTOCAP_ENABLED] ?: true,
+            autoSpaceAfterPunctuation = prefs[Keys.AUTO_SPACE_PUNCTUATION] ?: false,
             doubleSpacePeriod = prefs[Keys.DOUBLE_SPACE_PERIOD] ?: true,
+            spacebarCursorControl = prefs[Keys.SPACEBAR_CURSOR_CONTROL] ?: true,
+            quickDeleteEnabled = prefs[Keys.QUICK_DELETE_ENABLED] ?: true,
+            grammarCheckEnabled = prefs[Keys.GRAMMAR_CHECK_ENABLED] ?: false,
+            incognitoMode = prefs[Keys.INCOGNITO_MODE] ?: false,
             soundOnKeypress = prefs[Keys.SOUND_ON_KEY] ?: false,
             hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
             hapticIntensityLevel = (prefs[Keys.HAPTIC_INTENSITY_LEVEL] ?: 2).coerceIn(1, 3),
@@ -246,7 +294,27 @@ class KeyboardPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setHeightScale(scale: Float) {
-        context.swiftKeyDataStore.edit { it[Keys.HEIGHT_SCALE] = scale.coerceIn(0.82f, 1.35f) }
+        context.swiftKeyDataStore.edit { it[Keys.HEIGHT_SCALE] = scale.coerceIn(0.75f, 1.45f) }
+    }
+
+    suspend fun setKeyboardSizeAndPosition(
+        heightScale: Float? = null,
+        widthScale: Float? = null,
+        offsetRatio: Float? = null
+    ) {
+        context.swiftKeyDataStore.edit { prefs ->
+            heightScale?.let { prefs[Keys.HEIGHT_SCALE] = it.coerceIn(0.75f, 1.45f) }
+            widthScale?.let { prefs[Keys.KEYBOARD_WIDTH_SCALE] = it.coerceIn(0.72f, 1.0f) }
+            offsetRatio?.let { prefs[Keys.KEYBOARD_OFFSET_RATIO] = it.coerceIn(-1f, 1f) }
+        }
+    }
+
+    suspend fun resetKeyboardSizeAndPosition() {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.HEIGHT_SCALE] = 1.0f
+            prefs[Keys.KEYBOARD_WIDTH_SCALE] = 1.0f
+            prefs[Keys.KEYBOARD_OFFSET_RATIO] = 0f
+        }
     }
 
     suspend fun setLayoutMode(mode: KeyboardLayoutMode) {
@@ -255,6 +323,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
 
     suspend fun setKeyRowPreset(preset: KeyRowPreset) {
         context.swiftKeyDataStore.edit { it[Keys.KEY_ROW_PRESET] = preset.name }
+    }
+
+    suspend fun setEmojiFontStyle(style: String) {
+        context.swiftKeyDataStore.edit { it[Keys.EMOJI_FONT_STYLE] = style }
     }
 
     suspend fun updateTypingToggles(
@@ -268,7 +340,18 @@ class KeyboardPreferencesRepository(private val context: Context) {
         soundOnKeypress: Boolean? = null,
         hapticOnKeypress: Boolean? = null,
         emojiPredictionsEnabled: Boolean? = null,
-        showQuickEmojiStrip: Boolean? = null
+        showQuickEmojiStrip: Boolean? = null,
+        dedicatedEmojiKey: Boolean? = null,
+        emojiOnEnterKey: Boolean? = null,
+        transliterationEnabled: Boolean? = null,
+        undoAutocorrectOnBackspace: Boolean? = null,
+        quickPredictionInsert: Boolean? = null,
+        autoSpaceAfterPunctuation: Boolean? = null,
+        spacebarCursorControl: Boolean? = null,
+        quickDeleteEnabled: Boolean? = null,
+        showPredictionsAfterFlow: Boolean? = null,
+        grammarCheckEnabled: Boolean? = null,
+        incognitoMode: Boolean? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             showNumberRow?.let { prefs[Keys.SHOW_NUMBER_ROW] = it }
@@ -282,6 +365,17 @@ class KeyboardPreferencesRepository(private val context: Context) {
             hapticOnKeypress?.let { prefs[Keys.HAPTIC_ON_KEY] = it }
             emojiPredictionsEnabled?.let { prefs[Keys.EMOJI_PREDICTIONS] = it }
             showQuickEmojiStrip?.let { prefs[Keys.SHOW_QUICK_EMOJI_STRIP] = it }
+            dedicatedEmojiKey?.let { prefs[Keys.DEDICATED_EMOJI_KEY] = it }
+            emojiOnEnterKey?.let { prefs[Keys.EMOJI_ON_ENTER_KEY] = it }
+            transliterationEnabled?.let { prefs[Keys.TRANSLITERATION_ENABLED] = it }
+            undoAutocorrectOnBackspace?.let { prefs[Keys.UNDO_AUTOCORRECT_BACKSPACE] = it }
+            quickPredictionInsert?.let { prefs[Keys.QUICK_PREDICTION_INSERT] = it }
+            autoSpaceAfterPunctuation?.let { prefs[Keys.AUTO_SPACE_PUNCTUATION] = it }
+            spacebarCursorControl?.let { prefs[Keys.SPACEBAR_CURSOR_CONTROL] = it }
+            quickDeleteEnabled?.let { prefs[Keys.QUICK_DELETE_ENABLED] = it }
+            showPredictionsAfterFlow?.let { prefs[Keys.SHOW_PREDICTIONS_AFTER_FLOW] = it }
+            grammarCheckEnabled?.let { prefs[Keys.GRAMMAR_CHECK_ENABLED] = it }
+            incognitoMode?.let { prefs[Keys.INCOGNITO_MODE] = it }
         }
     }
 

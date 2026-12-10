@@ -59,7 +59,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,7 +95,12 @@ import com.example.ui.theme.SwiftKeyMidnight
 @Composable
 fun HomeScreen(
     viewModel: SwiftKeyViewModel,
+    userAccountLabel: String = "Account",
+    startInResizeMode: Boolean = false,
+    onConsumeStartResizeMode: () -> Unit = {},
     onNavigateToThemes: () -> Unit,
+    onNavigateToSettings: () -> Unit = {},
+    onNavigateToLanguages: () -> Unit = {},
     onOpenUpdateModal: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
@@ -117,6 +124,14 @@ fun HomeScreen(
     val contactSuggestions by viewModel.contactSuggestions.collectAsStateWithLifecycle()
 
     var showContactsRow by remember { mutableStateOf(false) }
+    var resizeTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(startInResizeMode) {
+        if (startInResizeMode) {
+            resizeTrigger++
+            onConsumeStartResizeMode()
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -395,6 +410,14 @@ fun HomeScreen(
                             Text("AI Smart Fix & Replies", fontSize = 12.sp)
                         }
 
+                        OutlinedButton(
+                            onClick = { resizeTrigger++ },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp).testTag("sandbox_resize_btn")
+                        ) {
+                            Text("Select size", fontSize = 12.sp)
+                        }
+
                         if (isVoiceListening) {
                             Text(
                                 "Listening...",
@@ -507,6 +530,7 @@ fun HomeScreen(
             copilotError = inlineCopilotError,
             isVoiceListening = isVoiceListening,
             letterRows = letterRows,
+            externalResizeTrigger = resizeTrigger,
             callbacks = KeyboardCallbacks(
                 onKeyText = viewModel::onSandboxKeyText,
                 onBackspace = viewModel::onSandboxBackspace,
@@ -563,7 +587,27 @@ fun HomeScreen(
                 onKeyRowPresetChange = viewModel::setKeyRowPreset,
                 onToggleNumberRow = { viewModel.updateToggles(showNumberRow = !prefs.showNumberRow) },
                 onToggleArrows = { viewModel.updateToggles(showArrowKeys = !prefs.showArrowKeys) },
-                onToggleQuickEmojiStrip = { viewModel.updateToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) }
+                onToggleQuickEmojiStrip = { viewModel.updateToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) },
+                onResizeDimensions = viewModel::setKeyboardSizeAndPosition,
+                onResetResizeDimensions = viewModel::resetKeyboardSizeAndPosition,
+                onToggleTransliteration = {
+                    val next = !prefs.transliterationEnabled
+                    viewModel.updateToggles(transliterationEnabled = next)
+                    onShowSnackbar(if (next) "Transliteration (aあ) enabled" else "Transliteration disabled")
+                },
+                onToggleIncognito = {
+                    val next = !prefs.incognitoMode
+                    viewModel.updateToggles(incognitoMode = next)
+                    onShowSnackbar(if (next) "Incognito mode enabled" else "Incognito mode off")
+                },
+                onAddCustomWord = { word ->
+                    viewModel.addCustomLearnedSlang(word)
+                    onShowSnackbar("Saved \"$word\" to dictionary")
+                },
+                onOpenSettings = onNavigateToSettings,
+                onOpenLanguages = onNavigateToLanguages,
+                onOpenAccount = onNavigateToSettings,
+                userAccountLabel = userAccountLabel
             )
         )
     }

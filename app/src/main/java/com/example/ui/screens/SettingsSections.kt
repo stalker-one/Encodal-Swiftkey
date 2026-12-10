@@ -379,6 +379,9 @@ fun SoundAndVibrationSettingsCard(
 fun KeyboardPreferencesSettingsCard(
     prefs: KeyboardPreferences,
     onHeightScaleChange: (Float) -> Unit,
+    onWidthScaleChange: (Float) -> Unit = {},
+    onResetSize: () -> Unit = {},
+    onLaunchInteractiveResize: (() -> Unit)? = null,
     onLayoutModeChange: (KeyboardLayoutMode) -> Unit,
     onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     onUpdateToggles: (
@@ -399,21 +402,49 @@ fun KeyboardPreferencesSettingsCard(
 
     ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Keyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
-                Text("Keyboard Preferences & Layout", style = MaterialTheme.typography.titleMedium)
+                Text("Layout & Keys", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (onLaunchInteractiveResize != null) {
+                    OutlinedButton(
+                        onClick = onLaunchInteractiveResize,
+                        modifier = Modifier.testTag("settings_select_size_btn")
+                    ) {
+                        Text("Select size", fontSize = 12.sp)
+                    }
+                }
             }
 
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Keyboard Height: ${(prefs.heightScale * 100).toInt()}%",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Height: ${(prefs.heightScale * 100).toInt()}% • Width: ${(prefs.keyboardWidthScale * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Reset",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onResetSize)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
             Slider(
                 value = prefs.heightScale,
                 onValueChange = onHeightScaleChange,
-                valueRange = 0.82f..1.35f
+                valueRange = 0.78f..1.35f
+            )
+            Slider(
+                value = prefs.keyboardWidthScale,
+                onValueChange = onWidthScaleChange,
+                valueRange = 0.72f..1.0f
             )
 
             Text("Key Row Layout", style = MaterialTheme.typography.labelLarge)
@@ -514,7 +545,7 @@ fun KeyboardPreferencesSettingsCard(
 }
 
 @Composable
-private fun SettingsToggleRow(
+internal fun SettingsToggleRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit

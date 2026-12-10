@@ -97,6 +97,115 @@ class PredictionAndSwipeEngine(
         "merci" to listOf("beaucoup", "pour", "bien")
     )
 
+    private val transliterationMapByLang: Map<String, Map<String, List<String>>> = mapOf(
+        "ur" to mapOf(
+            "salam" to listOf("السلام", "سلام"),
+            "assalam" to listOf("السلام علیکم", "السلام"),
+            "alaikum" to listOf("علیکم"),
+            "mein" to listOf("میں", "مین"),
+            "main" to listOf("میں"),
+            "aap" to listOf("آپ"),
+            "ap" to listOf("آپ"),
+            "tum" to listOf("تم"),
+            "kya" to listOf("کیا"),
+            "kaise" to listOf("کیسے", "کیسی"),
+            "hai" to listOf("ہے"),
+            "hain" to listOf("ہیں"),
+            "hoon" to listOf("ہوں"),
+            "hun" to listOf("ہوں"),
+            "theek" to listOf("ٹھیک"),
+            "thik" to listOf("ٹھیک"),
+            "shukriya" to listOf("شکریہ"),
+            "meherbani" to listOf("مہربانی"),
+            "khuda" to listOf("خدا"),
+            "allah" to listOf("اللہ"),
+            "hafiz" to listOf("حافظ"),
+            "acha" to listOf("اچھا"),
+            "accha" to listOf("اچھا"),
+            "haan" to listOf("ہاں"),
+            "han" to listOf("ہاں"),
+            "nahi" to listOf("نہیں"),
+            "na" to listOf("نہ"),
+            "ji" to listOf("جی"),
+            "bhai" to listOf("بھائی"),
+            "dost" to listOf("دوست"),
+            "pyar" to listOf("پیار"),
+            "dil" to listOf("دل"),
+            "waqt" to listOf("وقت"),
+            "aaj" to listOf("آج"),
+            "kal" to listOf("کل"),
+            "ghar" to listOf("گھر"),
+            "kaam" to listOf("کام"),
+            "naam" to listOf("نام"),
+            "urdu" to listOf("اردو"),
+            "pakistan" to listOf("پاکستان"),
+            "subah" to listOf("صبح"),
+            "raat" to listOf("رات"),
+            "khush" to listOf("خوش"),
+            "bohat" to listOf("بہت"),
+            "bahut" to listOf("بہت"),
+            "chalo" to listOf("چلو")
+        ),
+        "ar" to mapOf(
+            "salam" to listOf("السلام", "سلام"),
+            "marhaba" to listOf("مرحبا"),
+            "shukran" to listOf("شكرا"),
+            "afwan" to listOf("عفوا"),
+            "habibi" to listOf("حبيبي"),
+            "ahlan" to listOf("أهلا"),
+            "yalla" to listOf("يلا"),
+            "inshallah" to listOf("إن شاء الله"),
+            "mashallah" to listOf("ما شاء الله"),
+            "sabah" to listOf("صباح"),
+            "khair" to listOf("خير"),
+            "masa" to listOf("مساء"),
+            "kaifa" to listOf("كيف"),
+            "tamam" to listOf("تمام"),
+            "ana" to listOf("أنا"),
+            "anta" to listOf("أنت"),
+            "naam" to listOf("نعم"),
+            "la" to listOf("لا"),
+            "allah" to listOf("الله")
+        ),
+        "hi" to mapOf(
+            "namaste" to listOf("नमस्ते"),
+            "namaskar" to listOf("नमस्कार"),
+            "kaise" to listOf("कैसे"),
+            "kya" to listOf("क्या"),
+            "hai" to listOf("है"),
+            "hain" to listOf("हैं"),
+            "main" to listOf("मैं"),
+            "mein" to listOf("में", "मैं"),
+            "aap" to listOf("आप"),
+            "theek" to listOf("ठीक"),
+            "shukriya" to listOf("शुक्रिया"),
+            "dhanyavad" to listOf("धन्यवाद"),
+            "haan" to listOf("हाँ"),
+            "nahi" to listOf("नहीं"),
+            "dost" to listOf("दोस्त"),
+            "bhai" to listOf("भाई"),
+            "pyar" to listOf("प्यार"),
+            "aaj" to listOf("आज"),
+            "kal" to listOf("कल"),
+            "ghar" to listOf("घर"),
+            "naam" to listOf("नाम"),
+            "bharat" to listOf("भारत"),
+            "accha" to listOf("अच्छा"),
+            "chalo" to listOf("चलो")
+        ),
+        "ru" to mapOf(
+            "privet" to listOf("привет"),
+            "spasibo" to listOf("спасибо"),
+            "kak" to listOf("как"),
+            "dela" to listOf("дела"),
+            "khorosho" to listOf("хорошо"),
+            "da" to listOf("да"),
+            "net" to listOf("нет"),
+            "poka" to listOf("пока"),
+            "drug" to listOf("друг")
+        )
+    )
+
     private val keyNormalizedPositions: Map<Char, Offset> by lazy {
         val rows = listOf(
             "qwertyuiop",
@@ -205,7 +314,8 @@ class PredictionAndSwipeEngine(
         currentToken: String,
         previousWord: String?,
         activeLanguageCodes: List<String>,
-        autoCorrectEnabled: Boolean
+        autoCorrectEnabled: Boolean,
+        transliterationEnabled: Boolean = false
     ): PredictionResult {
         val token = currentToken.trim()
         val langPrefixes = activeLanguageCodes.map { it.substringBefore("_") }.distinct()
@@ -218,7 +328,14 @@ class PredictionAndSwipeEngine(
                 localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }
             } else emptyList()
             val starterNext = nextWordStarterMap[prev].orEmpty()
-            val defaults = listOf("I", "The", "Hey")
+            val translitDefaults = if (transliterationEnabled) {
+                when {
+                    "ur" in langPrefixes || "ar" in langPrefixes -> listOf("السلام", "میں", "آپ")
+                    "hi" in langPrefixes -> listOf("नमस्ते", "मैं", "आप")
+                    else -> emptyList()
+                }
+            } else emptyList()
+            val defaults = translitDefaults + listOf("I", "The", "Hey")
             val merged = (learnedNext + starterNext + defaults).distinct()
             val emojiHint = suggestEmoji(prev)
             return PredictionResult(
@@ -231,6 +348,10 @@ class PredictionAndSwipeEngine(
         }
 
         val lower = token.lowercase()
+        val translitCandidates = if (transliterationEnabled) {
+            findTransliterations(lower, langPrefixes)
+        } else emptyList()
+
         val learnedPrefixMatches = localRepo.queryLearnedPrefix(lower, limit = 6).map { it.word }
         val lexiconPrefixMatches = lexicon.filter { it.startsWith(lower) }
         val exactMatch = (learnedPrefixMatches + lexicon).firstOrNull { it.equals(lower, ignoreCase = true) }
@@ -245,16 +366,22 @@ class PredictionAndSwipeEngine(
                 .map { it.first }
         } else emptyList()
 
-        val candidates = (learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches).distinct()
+        val candidates = (translitCandidates + learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches).distinct()
 
         val center = when {
+            translitCandidates.isNotEmpty() -> translitCandidates.first()
             exactMatch != null -> preserveCase(token, exactMatch)
             autoCorrectEnabled && candidates.isNotEmpty() -> preserveCase(token, candidates.first())
             else -> token
         }
-        val left = if (exactMatch != null || candidates.isEmpty()) token else candidates.getOrElse(1) { token }
+        val left = when {
+            translitCandidates.size >= 2 -> translitCandidates[1]
+            translitCandidates.isNotEmpty() -> token
+            exactMatch != null || candidates.isEmpty() -> token
+            else -> candidates.getOrElse(1) { token }
+        }
         val right = candidates.firstOrNull { !it.equals(center, ignoreCase = true) && !it.equals(left, ignoreCase = true) }
-            ?: candidates.getOrElse(2) { token }
+            ?: if (translitCandidates.isNotEmpty()) token else candidates.getOrElse(2) { token }
 
         val emojiHint = suggestEmoji(lower)
         return PredictionResult(
@@ -262,8 +389,24 @@ class PredictionAndSwipeEngine(
             center = center,
             right = right,
             emojiHint = emojiHint,
-            isAutocorrectCenter = autoCorrectEnabled && !center.equals(token, ignoreCase = true)
+            isAutocorrectCenter = (autoCorrectEnabled || translitCandidates.isNotEmpty()) && !center.equals(token, ignoreCase = true)
         )
+    }
+
+    private fun findTransliterations(lowerToken: String, langPrefixes: List<String>): List<String> {
+        if (lowerToken.length < 2) return emptyList()
+        val results = mutableListOf<String>()
+        for (lang in langPrefixes) {
+            val map = transliterationMapByLang[lang] ?: continue
+            map[lowerToken]?.let { results.addAll(it) }
+            if (results.isEmpty()) {
+                map.entries
+                    .filter { it.key.startsWith(lowerToken) }
+                    .take(2)
+                    .forEach { results.addAll(it.value) }
+            }
+        }
+        return results.distinct()
     }
 
     suspend fun matchSwipePath(

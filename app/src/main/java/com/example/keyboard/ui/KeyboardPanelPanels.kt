@@ -47,12 +47,19 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -694,6 +701,9 @@ fun ResizeAndLayoutInlinePanel(
     theme: KeyboardThemeSpec,
     prefs: KeyboardPreferences,
     onHeightChange: (Float) -> Unit,
+    onWidthChange: (Float) -> Unit = {},
+    onResetResize: () -> Unit = {},
+    onOpenInteractiveResize: () -> Unit = {},
     onLayoutChange: (KeyboardLayoutMode) -> Unit,
     onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     onToggleArrows: () -> Unit,
@@ -716,14 +726,54 @@ fun ResizeAndLayoutInlinePanel(
             }
             Icon(Icons.Default.Height, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Key Rows, Size & Layout", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("Key Rows, Size & Modes", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(theme.accent)
+                    .clickable(onClick = onOpenInteractiveResize)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("kb_launch_interactive_resize")
+            ) {
+                Icon(Icons.Default.OpenWith, contentDescription = "Drag to resize", tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Select size", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
-        Text("Height: ${(prefs.heightScale * 100).toInt()}%", color = theme.keyText, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "Height: ${(prefs.heightScale * 100).toInt()}% • Width: ${(prefs.keyboardWidthScale * 100).toInt()}%",
+                color = theme.keyText,
+                fontSize = 12.sp
+            )
+            Text(
+                "Reset",
+                color = theme.accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onResetResize)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
         Slider(
             value = prefs.heightScale,
             onValueChange = onHeightChange,
-            valueRange = 0.82f..1.35f,
+            valueRange = 0.78f..1.35f,
+            colors = SliderDefaults.colors(thumbColor = theme.accent, activeTrackColor = theme.accent)
+        )
+        Slider(
+            value = prefs.keyboardWidthScale,
+            onValueChange = onWidthChange,
+            valueRange = 0.72f..1.0f,
             colors = SliderDefaults.colors(thumbColor = theme.accent, activeTrackColor = theme.accent)
         )
 
@@ -793,59 +843,115 @@ fun ResizeAndLayoutInlinePanel(
     }
 }
 
+private data class GridToolItem(
+    val id: String,
+    val title: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val isActive: Boolean = false
+)
+
 @Composable
 fun MoreToolsInlinePanel(
     theme: KeyboardThemeSpec,
+    prefs: KeyboardPreferences,
+    accountLabel: String = "Account",
     onAction: (String) -> Unit,
+    onReorderItems: () -> Unit,
     onClose: () -> Unit
 ) {
+    val shortAccount = remember(accountLabel) {
+        if (accountLabel.length > 12) accountLabel.take(10) + "…" else accountLabel
+    }
     val tools = listOf(
-        Triple("copilot", "Copilot AI", Icons.Default.AutoAwesome),
-        Triple("translate", "Translator", Icons.Default.Translate),
-        Triple("edit", "Text Edit", Icons.Default.Edit),
-        Triple("tone", "Tone Rewrite", Icons.Default.Tune),
-        Triple("compose", "AI Compose", Icons.Default.EditNote),
-        Triple("emoji", "Emojis", Icons.Default.EmojiEmotions),
-        Triple("gif", "GIFs & Stickers", Icons.Default.GifBox),
-        Triple("clipboard", "Clipboard", Icons.Default.ContentPaste),
-        Triple("voice", "Voice Typing", Icons.Default.Mic),
-        Triple("theme", "Themes", Icons.Default.Palette),
-        Triple("resize", "Resize & Mode", Icons.Default.Height)
+        GridToolItem("account", shortAccount, Icons.Default.PersonOutline),
+        GridToolItem("translate", "Translate", Icons.Default.Translate),
+        GridToolItem("gif", "GIF", Icons.Default.GifBox),
+        GridToolItem("edit", "Edit", Icons.Default.Edit),
+        GridToolItem("emoji", "Stickers", Icons.Default.StickyNote2),
+        GridToolItem("settings", "Settings", Icons.Default.Settings),
+        GridToolItem("languages", "Languages", Icons.Default.Language),
+        GridToolItem("modes", "Layouts", Icons.Default.Keyboard),
+        GridToolItem("incognito", "Incognito", Icons.Default.VisibilityOff, isActive = prefs.incognitoMode),
+        GridToolItem("resize", "Resize", Icons.Default.OpenWith),
+        GridToolItem("theme", "Themes", Icons.Default.Palette),
+        GridToolItem("copilot", "Copilot AI", Icons.Default.AutoAwesome)
     )
 
     Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
-            .height(225.dp)
-            .background(theme.bgStart.copy(alpha = 0.97f))
-            .padding(10.dp)
+            .height(254.dp)
+            .background(theme.bgStart.copy(alpha = 0.98f))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag("kb_more_tools_grid")
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("kb_more_tools_close")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
             }
-            Text("SwiftKey Toolbar", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Spacer(Modifier.weight(1f))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, theme.keyText.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .clickable(onClick = onReorderItems)
+                    .padding(horizontal = 22.dp, vertical = 6.dp)
+                    .testTag("kb_reorder_items_btn")
+            ) {
+                Text(
+                    text = "Reorder items",
+                    color = theme.keyText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.size(34.dp))
         }
+
+        Spacer(Modifier.height(6.dp))
+
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize().padding(top = 4.dp)
+            columns = GridCells.Fixed(4),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            items(tools) { (id, title, icon) ->
+            items(tools, key = { it.id }) { tool ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(theme.keyBg)
-                        .clickable { onAction(id) }
-                        .padding(4.dp)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (tool.isActive) theme.accent.copy(alpha = 0.22f)
+                            else theme.keyBg.copy(alpha = 0.42f)
+                        )
+                        .clickable { onAction(tool.id) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag("kb_grid_tool_${tool.id}")
                 ) {
-                    Icon(icon, contentDescription = title, tint = theme.accent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.height(2.dp))
-                    Text(title, color = theme.keyText, fontSize = 10.5.sp, maxLines = 1)
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = tool.title,
+                        tint = if (tool.isActive) theme.accent else theme.keyText.copy(alpha = 0.86f),
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = tool.title,
+                        color = if (tool.isActive) theme.accent else theme.keyText,
+                        fontSize = 11.sp,
+                        fontWeight = if (tool.isActive) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

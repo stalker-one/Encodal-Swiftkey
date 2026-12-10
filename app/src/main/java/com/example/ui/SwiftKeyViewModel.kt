@@ -179,6 +179,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var lastAutocorrectOriginal: String? = null
+    private var lastAutocorrectReplacement: String? = null
     private var predictionJob: Job? = null
     private var inlineAiJob: Job? = null
     private var chatJob: Job? = null
@@ -232,8 +234,15 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxKeyText(ch: String) {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
+        val p = prefs.value
         val current = _sandboxText.value
-        val updated = current + ch
+        val isSinglePunct = ch.length == 1 && ch[0] in setOf(',', '.', '!', '?', ';', ':')
+        val toAppend = if (p.autoSpaceAfterPunctuation && isSinglePunct && !current.endsWith(" ")) {
+            "$ch "
+        } else ch
+        val updated = current + toAppend
         _sandboxText.value = updated
         if (ch.length == 1 && !ch[0].isLetterOrDigit()) {
             learnLastWordFromText(current)
@@ -243,6 +252,18 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun onSandboxBackspace() {
         val current = _sandboxText.value
+        val p = prefs.value
+        val orig = lastAutocorrectOriginal
+        val repl = lastAutocorrectReplacement
+        if (p.undoAutocorrectOnBackspace && orig != null && repl != null && current.endsWith(repl)) {
+            _sandboxText.value = current.dropLast(repl.length) + orig
+            lastAutocorrectOriginal = null
+            lastAutocorrectReplacement = null
+            refreshPredictions()
+            return
+        }
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         if (current.isNotEmpty()) {
             _sandboxText.value = current.dropLast(1)
             refreshPredictions()
@@ -250,6 +271,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxBackspaceWord() {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         val current = _sandboxText.value
         if (current.isEmpty()) return
         var i = current.length
@@ -277,19 +300,39 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val pred = _predictions.value
 
         if (p.doubleSpacePeriod && current.endsWith(" ") && !current.endsWith(". ") && current.length >= 2) {
+            lastAutocorrectOriginal = null
+            lastAutocorrectReplacement = null
             _sandboxText.value = current.dropLast(1) + ". "
+            refreshPredictions()
+            return
+        }
+
+        if (activeToken.isEmpty() && p.quickPredictionInsert && pred.center.isNotBlank()) {
+            val separator = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
+            val inserted = "$separator${pred.center} "
+            lastAutocorrectOriginal = ""
+            lastAutocorrectReplacement = inserted
+            _sandboxText.value = current + inserted
+            learnWord(pred.center, extractPreviousWord(current))
             refreshPredictions()
             return
         }
 
         if (p.autoCorrectEnabled && pred.isAutocorrectCenter && activeToken.isNotEmpty()) {
             val base = current.dropLast(activeToken.length)
-            _sandboxText.value = "$base${pred.center} "
+            val replacement = "${pred.center} "
+            lastAutocorrectOriginal = activeToken
+            lastAutocorrectReplacement = replacement
+            _sandboxText.value = "$base$replacement"
             learnWord(pred.center, extractPreviousWord(base))
-            viewModelScope.launch {
-                prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = 1)
+            if (!p.incognitoMode) {
+                viewModelScope.launch {
+                    prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = 1)
+                }
             }
         } else {
+            lastAutocorrectOriginal = null
+            lastAutocorrectReplacement = null
             _sandboxText.value = "$current "
             if (activeToken.isNotEmpty()) {
                 learnWord(activeToken, extractPreviousWord(current.dropLast(activeToken.length)))
@@ -299,6 +342,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxEnter() {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         val current = _sandboxText.value
         learnLastWordFromText(current)
         _sandboxText.value = "$current\n"
@@ -306,17 +351,21 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxPredictionClick(word: String) {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         val current = _sandboxText.value
         val activeToken = extractCurrentToken(current)
         val base = if (activeToken.isNotEmpty()) current.dropLast(activeToken.length) else current
         val separator = if (base.isNotEmpty() && !base.endsWith(" ") && !base.endsWith("\n")) " " else ""
         _sandboxText.value = "$base$separator$word "
         learnWord(word, extractPreviousWord(base))
-        viewModelScope.launch {
-            prefsRepo.incrementTypingStats(
-                wordsDelta = 1,
-                savedKeysDelta = (word.length - activeToken.length).coerceAtLeast(1)
-            )
+        if (!prefs.value.incognitoMode) {
+            viewModelScope.launch {
+                prefsRepo.incrementTypingStats(
+                    wordsDelta = 1,
+                    savedKeysDelta = (word.length - activeToken.length).coerceAtLeast(1)
+                )
+            }
         }
         refreshPredictions()
     }
@@ -325,8 +374,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val current = _sandboxText.value
         val prevWord = extractPreviousWord(current)
         _sandboxText.value = current + emoji
-        viewModelScope.launch {
-            localRepo.recordEmojiUsed(emoji, prevWord)
+        if (!prefs.value.incognitoMode) {
+            viewModelScope.launch {
+                localRepo.recordEmojiUsed(emoji, prevWord)
+            }
         }
     }
 
@@ -336,23 +387,28 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun onSandboxSwipeFinished(normalizedPoints: List<Offset>) {
         viewModelScope.launch {
-            val matches = predictionEngine.matchSwipePath(normalizedPoints, prefs.value.activeLanguageCodes)
+            val p = prefs.value
+            val matches = predictionEngine.matchSwipePath(normalizedPoints, p.activeLanguageCodes)
             val best = matches.firstOrNull() ?: return@launch
             val current = _sandboxText.value
             val spacer = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
             _sandboxText.value = "$current$spacer$best "
             learnWord(best, extractPreviousWord(current))
-            prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
-            _predictions.value = PredictionResult(
-                left = matches.getOrElse(1) { best },
-                center = best,
-                right = matches.getOrElse(2) { "The" }
-            )
+            if (!p.incognitoMode) {
+                prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+            }
+            if (p.showPredictionsAfterFlow) {
+                _predictions.value = PredictionResult(
+                    left = matches.getOrElse(1) { best },
+                    center = best,
+                    right = matches.getOrElse(2) { "The" }
+                )
+            }
         }
     }
 
     fun onSandboxArrowKey(dir: Int) {
-        // Insert subtle feedback or no-op in plain string sandbox
+        // Cursor feedback in plain string sandbox
     }
 
     fun copySandboxToClipboard() {
@@ -360,17 +416,23 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (text.isBlank()) return
         val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-        viewModelScope.launch { localRepo.saveClipboardText(text) }
+        if (!prefs.value.incognitoMode) {
+            viewModelScope.launch { localRepo.saveClipboardText(text) }
+        }
     }
 
     fun copyTextToClipboard(text: String) {
         if (text.isBlank()) return
         val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-        viewModelScope.launch { localRepo.saveClipboardText(text) }
+        if (!prefs.value.incognitoMode) {
+            viewModelScope.launch { localRepo.saveClipboardText(text) }
+        }
     }
 
     fun pasteToSandbox(text: String) {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         val cur = _sandboxText.value
         val sep = if (cur.isNotEmpty() && !cur.endsWith(" ") && !cur.endsWith("\n")) " " else ""
         _sandboxText.value = "$cur$sep$text"
@@ -386,6 +448,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun replaceSandboxText(text: String) {
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
         _sandboxText.value = text
         refreshPredictions()
     }
@@ -410,7 +474,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun learnWord(word: String, prevWord: String?) {
-        val lang = prefs.value.currentLanguageCode
+        val p = prefs.value
+        if (p.incognitoMode) return
+        val lang = p.currentLanguageCode
         viewModelScope.launch {
             localRepo.recordTypedWord(word, prevWord, lang)
             prefsRepo.incrementTypingStats(wordsDelta = 1)
@@ -423,11 +489,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             val text = _sandboxText.value
             val token = extractCurrentToken(text)
             val prev = extractPreviousWord(text.dropLast(token.length))
+            val p = prefs.value
             _predictions.value = predictionEngine.predict(
                 currentToken = token,
                 previousWord = prev,
-                activeLanguageCodes = prefs.value.activeLanguageCodes,
-                autoCorrectEnabled = prefs.value.autoCorrectEnabled
+                activeLanguageCodes = p.activeLanguageCodes,
+                autoCorrectEnabled = p.autoCorrectEnabled,
+                transliterationEnabled = p.transliterationEnabled
             )
         }
     }
@@ -795,12 +863,24 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setHeightScale(scale) }
     }
 
+    fun setKeyboardSizeAndPosition(heightScale: Float? = null, widthScale: Float? = null, offsetRatio: Float? = null) {
+        viewModelScope.launch { prefsRepo.setKeyboardSizeAndPosition(heightScale, widthScale, offsetRatio) }
+    }
+
+    fun resetKeyboardSizeAndPosition() {
+        viewModelScope.launch { prefsRepo.resetKeyboardSizeAndPosition() }
+    }
+
     fun setLayoutMode(mode: KeyboardLayoutMode) {
         viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
     }
 
     fun setKeyRowPreset(preset: KeyRowPreset) {
         viewModelScope.launch { prefsRepo.setKeyRowPreset(preset) }
+    }
+
+    fun setEmojiFontStyle(style: String) {
+        viewModelScope.launch { prefsRepo.setEmojiFontStyle(style) }
     }
 
     fun updateToggles(
@@ -814,14 +894,30 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         soundOnKeypress: Boolean? = null,
         hapticOnKeypress: Boolean? = null,
         emojiPredictionsEnabled: Boolean? = null,
-        showQuickEmojiStrip: Boolean? = null
+        showQuickEmojiStrip: Boolean? = null,
+        dedicatedEmojiKey: Boolean? = null,
+        emojiOnEnterKey: Boolean? = null,
+        transliterationEnabled: Boolean? = null,
+        undoAutocorrectOnBackspace: Boolean? = null,
+        quickPredictionInsert: Boolean? = null,
+        autoSpaceAfterPunctuation: Boolean? = null,
+        spacebarCursorControl: Boolean? = null,
+        quickDeleteEnabled: Boolean? = null,
+        showPredictionsAfterFlow: Boolean? = null,
+        grammarCheckEnabled: Boolean? = null,
+        incognitoMode: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateTypingToggles(
                 showNumberRow, showArrowKeys, showKeyBorders, swipeToTypeEnabled,
                 autoCorrectEnabled, autoCapitalizeEnabled, doubleSpacePeriod,
-                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled, showQuickEmojiStrip
+                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled, showQuickEmojiStrip,
+                dedicatedEmojiKey, emojiOnEnterKey, transliterationEnabled,
+                undoAutocorrectOnBackspace, quickPredictionInsert, autoSpaceAfterPunctuation,
+                spacebarCursorControl, quickDeleteEnabled, showPredictionsAfterFlow,
+                grammarCheckEnabled, incognitoMode
             )
+            refreshPredictions()
         }
     }
 

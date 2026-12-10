@@ -106,42 +106,42 @@ val EXTENDED_SYMBOL_ROWS: List<List<String>> = listOf(
 )
 
 private val KEY_HINT_SYMBOLS: Map<String, String> = mapOf(
-    "q" to "1", "w" to "2", "e" to "3", "r" to "4", "t" to "5",
-    "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0",
-    "a" to "@", "s" to "#", "d" to "$", "f" to "%", "g" to "&",
-    "h" to "-", "j" to "+", "k" to "(", "l" to ")",
-    "z" to "*", "x" to "\"", "c" to "'", "v" to ":", "b" to ";",
-    "n" to "!", "m" to "?"
+    "q" to "%", "w" to "^", "e" to "~", "r" to "|", "t" to "[",
+    "y" to "]", "u" to "<", "i" to ">", "o" to "{", "p" to "}",
+    "a" to "@", "s" to "#", "d" to "&", "f" to "*", "g" to "-",
+    "h" to "+", "j" to "=", "k" to "(", "l" to ")",
+    "z" to "_", "x" to "$", "c" to "\"", "v" to "'", "b" to ":",
+    "n" to ";", "m" to "/"
 )
 
 private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
-    "q" to listOf("1", "%"),
-    "w" to listOf("2", "~"),
-    "e" to listOf("3", "é", "è", "ê", "ë", "€"),
-    "r" to listOf("4", "®"),
-    "t" to listOf("5", "™", "þ"),
-    "y" to listOf("6", "ý", "ÿ", "¥"),
-    "u" to listOf("7", "ú", "ù", "û", "ü"),
-    "i" to listOf("8", "í", "ì", "î", "ï"),
-    "o" to listOf("9", "ó", "ò", "ô", "ö", "ø", "œ"),
-    "p" to listOf("0", "π"),
+    "q" to listOf("%", "1"),
+    "w" to listOf("^", "2", "~"),
+    "e" to listOf("~", "3", "é", "è", "ê", "ë", "€"),
+    "r" to listOf("|", "4", "®"),
+    "t" to listOf("[", "5", "™", "þ"),
+    "y" to listOf("]", "6", "ý", "ÿ", "¥"),
+    "u" to listOf("<", "7", "ú", "ù", "û", "ü"),
+    "i" to listOf(">", "8", "í", "ì", "î", "ï"),
+    "o" to listOf("{", "9", "ó", "ò", "ô", "ö", "ø", "œ"),
+    "p" to listOf("}", "0", "π"),
     "a" to listOf("@", "á", "à", "â", "ä", "ã", "å", "æ"),
     "s" to listOf("#", "ß", "ś", "š", "$"),
-    "d" to listOf("$", "ð"),
-    "f" to listOf("%"),
-    "g" to listOf("&"),
-    "h" to listOf("-", "_"),
-    "j" to listOf("+", "="),
-    "k" to listOf("(", "["),
-    "l" to listOf(")", "]", "£"),
-    "z" to listOf("*", "ž", "ź", "ż"),
-    "x" to listOf("\"", "×"),
-    "c" to listOf("'", "ç", "ć", "č", "©"),
-    "v" to listOf(":", "✓"),
-    "b" to listOf(";"),
-    "n" to listOf("!", "ñ", "ń"),
-    "m" to listOf("?", "µ"),
-    "." to listOf(".", ",", "?", "!", "…", ":", ";", "/"),
+    "d" to listOf("&", "ð"),
+    "f" to listOf("*"),
+    "g" to listOf("-"),
+    "h" to listOf("+"),
+    "j" to listOf("="),
+    "k" to listOf("("),
+    "l" to listOf(")", "£"),
+    "z" to listOf("_", "ž", "ź", "ż"),
+    "x" to listOf("$", "×"),
+    "c" to listOf("\"", "ç", "ć", "č", "©"),
+    "v" to listOf("'", "✓"),
+    "b" to listOf(":"),
+    "n" to listOf(";", "ñ", "ń"),
+    "m" to listOf("/", "µ"),
+    "." to listOf(".", ",", "!", "?", "…", ":", ";", "/"),
     "," to listOf(",", ";", "'", "\"")
 )
 
@@ -186,6 +186,10 @@ fun KeyboardView(
     quickEmojiList: List<String> = emptyList(),
     showKeyBorders: Boolean = true,
     swipeEnabled: Boolean = true,
+    dedicatedEmojiKey: Boolean = true,
+    emojiOnEnterKey: Boolean = false,
+    spacebarCursorControl: Boolean = true,
+    quickDeleteEnabled: Boolean = true,
     activeLanguageLabel: String = "English (US)",
     showLanguageIconOnSpace: Boolean = false,
     shiftMode: ShiftMode = ShiftMode.ONCE,
@@ -283,6 +287,7 @@ fun KeyboardView(
                 shiftMode = shiftMode,
                 layoutMode = layoutMode,
                 swipeEnabled = swipeEnabled,
+                quickDeleteEnabled = quickDeleteEnabled,
                 keyRowHeight = keyRowHeight,
                 longPressDelayMs = longPressDelayMs,
                 keyBg = keyBg,
@@ -293,7 +298,7 @@ fun KeyboardView(
                 accent = theme.accent,
                 flowTrailColor = theme.flowTrail,
                 showBorders = showKeyBorders,
-                showHintSymbols = !showNumberRow,
+                showHintSymbols = true,
                 onKeyTap = { ch ->
                     onFeedback()
                     val committed = if (shiftMode != ShiftMode.OFF) ch.uppercase() else ch
@@ -369,7 +374,7 @@ fun KeyboardView(
             )
         }
 
-        // Bottom Row: ?123/ABC | , | Emoji | Spacebar (Swipe for Language) | . | Enter
+        // Bottom Row: ?123/ABC | [Emoji] | , | Spacebar (Cursor Scrub / Language Swipe) | . | Enter
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -397,6 +402,27 @@ fun KeyboardView(
                 }
             )
 
+            if (dedicatedEmojiKey) {
+                FastTapIconKey(
+                    bgColor = specialKeyBg,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .height(keyRowHeight)
+                        .testTag("kb_key_emoji"),
+                    onTap = {
+                        onFeedback()
+                        onOpenEmojiPanel()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EmojiEmotions,
+                        contentDescription = "Emoji panel",
+                        tint = theme.specialKeyText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             KeyboardKeyCap(
                 label = ",",
                 hintLabel = null,
@@ -423,97 +449,127 @@ fun KeyboardView(
                 onLongPressFeedback = onFeedback
             )
 
-            FastTapIconKey(
-                bgColor = specialKeyBg,
-                modifier = Modifier
-                    .weight(0.95f)
-                    .height(keyRowHeight)
-                    .testTag("kb_key_emoji"),
-                onTap = {
-                    onFeedback()
-                    onOpenEmojiPanel()
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EmojiEmotions,
-                    contentDescription = "Emoji panel",
-                    tint = theme.specialKeyText,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            // Spacebar with active bilingual label, long-press cursor control & quick swipe language switch
+            val spaceScope = rememberCoroutineScope()
+            val latestCursorEnabled by rememberUpdatedState(spacebarCursorControl)
+            val latestSpaceDelay by rememberUpdatedState(longPressDelayMs)
+            val latestArrow by rememberUpdatedState(onArrowKey)
+            val latestSpaceTap by rememberUpdatedState(onSpace)
+            val latestCycleLang by rememberUpdatedState(onCycleLanguage)
+            val latestFeedback by rememberUpdatedState(onFeedback)
+            var isCursorScrubbing by remember { mutableStateOf(false) }
 
-            // Spacebar with active language label & horizontal swipe-to-switch-language
-            var spaceDragAccumulated by remember { mutableFloatStateOf(0f) }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(3.8f)
+                    .weight(if (dedicatedEmojiKey) 3.8f else 4.75f)
                     .height(keyRowHeight)
                     .clip(KEY_SHAPE)
-                    .background(keyBg)
+                    .background(if (isCursorScrubbing) theme.accent.copy(alpha = 0.24f) else keyBg)
                     .then(
                         if (showKeyBorders) {
                             Modifier.border(0.6.dp, theme.keyText.copy(alpha = 0.14f), KEY_SHAPE)
                         } else Modifier
                     )
                     .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = {
-                                onFeedback()
-                                onSpace()
-                            }
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { spaceDragAccumulated = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                spaceDragAccumulated += dragAmount
-                            },
-                            onDragEnd = {
-                                if (abs(spaceDragAccumulated) > 36f) {
-                                    onFeedback()
-                                    onCycleLanguage()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var prevX = down.position.x
+                            var totalDx = 0f
+                            var stepAccumulator = 0f
+                            var longPressActive = false
+                            val cursorJob = spaceScope.launch {
+                                delay(latestSpaceDelay.toLong().coerceIn(220L, 520L))
+                                if (latestCursorEnabled) {
+                                    longPressActive = true
+                                    isCursorScrubbing = true
+                                    latestFeedback()
                                 }
                             }
-                        )
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) break
+                                    val dx = change.position.x - prevX
+                                    prevX = change.position.x
+                                    totalDx += dx
+                                    if (longPressActive) {
+                                        stepAccumulator += dx
+                                        while (stepAccumulator >= 22f) {
+                                            latestArrow(3)
+                                            stepAccumulator -= 22f
+                                        }
+                                        while (stepAccumulator <= -22f) {
+                                            latestArrow(0)
+                                            stepAccumulator += 22f
+                                        }
+                                    } else if (abs(totalDx) > 28f) {
+                                        cursorJob.cancel()
+                                    }
+                                }
+                            } finally {
+                                cursorJob.cancel()
+                                val wasCursor = longPressActive
+                                isCursorScrubbing = false
+                                if (!wasCursor) {
+                                    if (abs(totalDx) > 42f) {
+                                        latestFeedback()
+                                        latestCycleLang()
+                                    } else {
+                                        latestFeedback()
+                                        latestSpaceTap()
+                                    }
+                                }
+                            }
+                        }
                     }
                     .testTag("kb_key_space")
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showLanguageIconOnSpace) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            tint = theme.accent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+                if (isCursorScrubbing) {
                     Text(
-                        text = activeLanguageLabel,
-                        color = theme.keyText.copy(alpha = 0.72f),
+                        text = "◀  Move cursor  ▶",
+                        color = theme.accent,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (showLanguageIconOnSpace) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = theme.accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = activeLanguageLabel,
+                            color = theme.keyText.copy(alpha = 0.76f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
             KeyboardKeyCap(
                 label = ".",
-                hintLabel = "…",
+                hintLabel = ",!?",
                 variants = LONG_PRESS_VARIANTS["."].orEmpty(),
                 bgColor = specialKeyBg,
                 textColor = theme.keyText,
-                hintColor = theme.keyText.copy(alpha = 0.4f),
+                hintColor = theme.keyText.copy(alpha = 0.45f),
                 accentColor = theme.accent,
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
                 longPressDelayMs = longPressDelayMs,
                 modifier = Modifier
-                    .weight(0.9f)
+                    .weight(0.95f)
                     .height(keyRowHeight)
                     .testTag("kb_key_period"),
                 onTap = {
@@ -527,23 +583,71 @@ fun KeyboardView(
                 onLongPressFeedback = onFeedback
             )
 
-            FastTapIconKey(
-                bgColor = theme.accent,
+            val enterScope = rememberCoroutineScope()
+            val latestEmojiOnEnter by rememberUpdatedState(emojiOnEnterKey)
+            val latestOpenEmoji by rememberUpdatedState(onOpenEmojiPanel)
+            val latestOnEnter by rememberUpdatedState(onEnter)
+            val latestEnterFeedback by rememberUpdatedState(onFeedback)
+            var enterPressed by remember { mutableStateOf(false) }
+
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1.45f)
                     .height(keyRowHeight)
-                    .testTag("kb_key_enter"),
-                onTap = {
-                    onFeedback()
-                    onEnter()
-                }
+                    .graphicsLayer {
+                        scaleX = if (enterPressed) 0.94f else 1f
+                        scaleY = if (enterPressed) 0.94f else 1f
+                    }
+                    .clip(KEY_SHAPE)
+                    .background(if (enterPressed) theme.accent.copy(alpha = 0.82f) else theme.accent)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            enterPressed = true
+                            var emojiOpened = false
+                            val longJob = if (latestEmojiOnEnter) {
+                                enterScope.launch {
+                                    delay(longPressDelayMs.toLong().coerceIn(220L, 550L))
+                                    emojiOpened = true
+                                    latestEnterFeedback()
+                                    latestOpenEmoji()
+                                }
+                            } else null
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) break
+                                }
+                            } finally {
+                                longJob?.cancel()
+                                enterPressed = false
+                            }
+                            if (!emojiOpened) {
+                                latestEnterFeedback()
+                                latestOnEnter()
+                            }
+                        }
+                    }
+                    .testTag("kb_key_enter")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
-                    contentDescription = "Enter",
+                    contentDescription = if (emojiOnEnterKey) "Enter (Hold for Emoji)" else "Enter",
                     tint = Color.White,
                     modifier = Modifier.size(21.dp)
                 )
+                if (emojiOnEnterKey) {
+                    Text(
+                        text = "☺",
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 4.dp)
+                    )
+                }
             }
         }
 
@@ -592,6 +696,7 @@ private fun QwertyRowsWithSwipeOverlay(
     shiftMode: ShiftMode,
     layoutMode: KeyboardLayoutMode,
     swipeEnabled: Boolean,
+    quickDeleteEnabled: Boolean,
     keyRowHeight: Dp,
     longPressDelayMs: Int,
     keyBg: Color,
@@ -740,6 +845,7 @@ private fun QwertyRowsWithSwipeOverlay(
                             bgColor = specialKeyBg,
                             iconTint = specialKeyText,
                             longPressDelayMs = longPressDelayMs,
+                            quickDeleteEnabled = quickDeleteEnabled,
                             onSingleDelete = onBackspaceTap,
                             onWordDeleteRepeat = onBackspaceWordRepeat,
                             modifier = Modifier
@@ -906,20 +1012,24 @@ private fun FastTapIconKey(
  * Backspace key supporting:
  * - Single tap -> deletes 1 character
  * - Long-press & hold -> smoothly deletes word-by-word repeatedly with haptic feedback
+ * - Quick delete slide left -> deletes words as you slide left from Delete key
  */
 @Composable
 fun RepeatableBackspaceKey(
     bgColor: Color,
     iconTint: Color,
     longPressDelayMs: Int = 300,
+    quickDeleteEnabled: Boolean = true,
     onSingleDelete: () -> Unit,
     onWordDeleteRepeat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isPressed by remember { mutableStateOf(false) }
+    var isQuickSliding by remember { mutableStateOf(false) }
     val latestSingleDelete by rememberUpdatedState(onSingleDelete)
     val latestWordDelete by rememberUpdatedState(onWordDeleteRepeat)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
+    val latestQuickDelete by rememberUpdatedState(quickDeleteEnabled)
     val scope = rememberCoroutineScope()
 
     Box(
@@ -930,18 +1040,30 @@ fun RepeatableBackspaceKey(
                 scaleY = if (isPressed) 0.93f else 1f
             }
             .clip(KEY_SHAPE)
-            .background(if (isPressed) bgColor.copy(alpha = 0.76f) else bgColor)
+            .background(
+                when {
+                    isQuickSliding -> Color(0xFFEF4444).copy(alpha = 0.28f)
+                    isPressed -> bgColor.copy(alpha = 0.76f)
+                    else -> bgColor
+                }
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
                     isPressed = true
                     var longPressTriggered = false
+                    var quickSlideUsed = false
+                    var slideWordSteps = 0
+
                     val repeatJob = scope.launch {
                         delay(latestDelay.toLong().coerceIn(220L, 550L))
-                        longPressTriggered = true
-                        while (true) {
-                            latestWordDelete()
-                            delay(125L)
+                        if (!quickSlideUsed) {
+                            longPressTriggered = true
+                            while (true) {
+                                latestWordDelete()
+                                delay(125L)
+                            }
                         }
                     }
                     try {
@@ -949,12 +1071,26 @@ fun RepeatableBackspaceKey(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null || !change.pressed) break
+                            if (latestQuickDelete && !longPressTriggered) {
+                                val dxLeft = startX - change.position.x
+                                if (dxLeft > 28f) {
+                                    quickSlideUsed = true
+                                    isQuickSliding = true
+                                    repeatJob.cancel()
+                                    val targetSteps = ((dxLeft - 20f) / 34f).toInt().coerceAtLeast(1)
+                                    while (slideWordSteps < targetSteps) {
+                                        latestWordDelete()
+                                        slideWordSteps++
+                                    }
+                                }
+                            }
                         }
                     } finally {
                         repeatJob.cancel()
                         isPressed = false
+                        isQuickSliding = false
                     }
-                    if (!longPressTriggered) {
+                    if (!longPressTriggered && !quickSlideUsed) {
                         latestSingleDelete()
                     }
                 }

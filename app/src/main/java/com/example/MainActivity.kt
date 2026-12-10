@@ -246,6 +246,11 @@ private fun EncodalSwiftKeyApp(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    var launchHomeInResizeMode by remember { mutableStateOf(false) }
+
+    val accountLabel = currentUser?.email?.takeIf { it.isNotBlank() }
+        ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: "Guest"
 
     val startRoute = if (initialRoute in SwiftKeyDest.entries.map { it.route }) {
         initialRoute!!
@@ -325,7 +330,12 @@ private fun EncodalSwiftKeyApp(
                         composable(SwiftKeyDest.HOME.route) {
                             HomeScreen(
                                 viewModel = viewModel,
+                                userAccountLabel = accountLabel,
+                                startInResizeMode = launchHomeInResizeMode,
+                                onConsumeStartResizeMode = { launchHomeInResizeMode = false },
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
+                                onNavigateToSettings = { navigateTo(SwiftKeyDest.SETTINGS.route) },
+                                onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
                                 onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
                             )
@@ -364,6 +374,10 @@ private fun EncodalSwiftKeyApp(
                                 onRequestSignIn = onRequestSignIn,
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
                                 onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
+                                onNavigateToPlayground = { startResize ->
+                                    if (startResize) launchHomeInResizeMode = true
+                                    navigateTo(SwiftKeyDest.HOME.route)
+                                },
                                 onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
                             )

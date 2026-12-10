@@ -859,5 +859,6 @@ fun toolbarToolMeta(id: String): Pair<ImageVector, String> = when (id) {
     "voice" -> Icons.Default.Mic to "Voice"
     "theme" -> Icons.Default.Palette to "Theme"
     "resize" -> Icons.Default.Height to "Size"
+    "translit" -> Icons.Default.Translate to "Translit (aあ)"
     else -> Icons.Default.AutoAwesome to id.replaceFirstChar { it.uppercase() }
 }
