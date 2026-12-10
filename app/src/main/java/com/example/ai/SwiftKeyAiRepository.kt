@@ -36,6 +36,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "SwiftKeyAiRepo"
@@ -64,6 +65,13 @@ enum class RewriteTone(val label: String, val instruction: String) {
     SOCIAL("Social Post", "Engaging, punchy, expressive with tasteful emojis"),
     WITTY("Witty", "Clever, playful, lighthearted humor"),
     CONCISE("Concise", "Direct, brief, punchy, removing filler words")
+}
+
+enum class TextEnhancement(val label: String, val instruction: String) {
+    FIX_GRAMMAR("Fix Grammar", "Fix grammar, spelling, and punctuation errors while keeping the original meaning and voice intact"),
+    ENHANCE("Enhance", "Improve clarity, flow, and word choice so the message sounds polished and natural"),
+    SHORTEN("Shorten", "Make the message notably shorter and more concise while keeping the core meaning"),
+    EXPAND("Expand", "Expand with helpful context and smooth phrasing while keeping it natural for messaging")
 }
 
 enum class ComposeFormat(val label: String) {
@@ -175,9 +183,49 @@ class SwiftKeyAiRepository {
 
     private val freeTranslateClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .build()
+    }
+
+    private val wordTranslationCache = ConcurrentHashMap<String, String>()
+
+    fun getCachedWordTranslation(word: String, targetLanguageName: String): String? {
+        val clean = word.trim().lowercase()
+        val tl = LanguageCatalog.resolveTranslateCode(targetLanguageName)
+        if (clean.isEmpty() || tl == "auto") return null
+        return wordTranslationCache["$clean|$tl"]
+    }
+
+    suspend fun translateSingleWordCached(
+        word: String,
+        targetLanguageName: String,
+        sourceLanguageName: String = "Auto-Detect"
+    ): String? {
+        val clean = word.trim()
+        if (clean.length < 2 || clean.length > 40) return null
+        val tl = LanguageCatalog.resolveTranslateCode(targetLanguageName)
+        if (tl == "auto") return null
+        val key = "${clean.lowercase()}|$tl"
+        wordTranslationCache[key]?.let { return it }
+
+        return runCatching {
+            withTimeout(2800L) {
+                val translated = translateViaFreeGoogle(clean, sourceLanguageName, targetLanguageName).trim()
+                if (translated.isNotBlank() &&
+                    translated.length <= 40 &&
+                    !translated.equals(clean, ignoreCase = true)
+                ) {
+                    if (wordTranslationCache.size > 500) {
+                        wordTranslationCache.clear()
+                    }
+                    wordTranslationCache[key] = translated
+                    translated
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -281,6 +329,23 @@ class SwiftKeyAiRepository {
         val prompt = """
             Rewrite the following text in $languageName using a ${tone.label} tone (${tone.instruction}).
             Return ONLY the rewritten text without quotes, labels, or explanation.
+            
+            Text:
+            $sourceText
+        """.trimIndent()
+
+        emitStreamedPrompt(prompt) { emit(it) }
+    }
+
+    fun streamTextEnhancement(
+        sourceText: String,
+        enhancement: TextEnhancement,
+        languageName: String = "English"
+    ): Flow<String> = flow {
+        val prompt = """
+            ${enhancement.instruction}.
+            Keep the output in $languageName (matching the input language if different).
+            Return ONLY the improved text without quotes, labels, or explanation.
             
             Text:
             $sourceText

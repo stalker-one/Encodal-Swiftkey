@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NewReleases
@@ -135,6 +138,7 @@ fun SettingsScreen(
         SettingsSection.TYPING -> {
             TypingSettingsSubScreen(
                 prefs = prefs,
+                learnedWords = learnedWords,
                 viewModel = viewModel,
                 onShowSnackbar = onShowSnackbar,
                 onBack = { currentSection = SettingsSection.HUB }
@@ -669,6 +673,15 @@ private fun AccountAndSyncSubScreen(
                         }
                         is CloudUiState.Success -> {
                             val snapshot = state.data
+                            var showCloudWords by remember { mutableStateOf(false) }
+                            var showCloudClips by remember { mutableStateOf(false) }
+                            val sortedCloudWords = remember(snapshot.cloudWords) {
+                                snapshot.cloudWords.sortedWith(
+                                    compareByDescending<com.example.data.remote.CloudLearnedWord> { it.frequency }
+                                        .thenBy { it.word.lowercase() }
+                                )
+                            }
+
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CloudDone, contentDescription = null, tint = AccentEmerald, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -705,19 +718,149 @@ private fun AccountAndSyncSubScreen(
                                     Text("Restore", fontSize = 12.sp, maxLines = 1)
                                 }
                             }
-                            snapshot.cloudWords.take(5).forEach { cw ->
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Text("${cw.word} (${cw.languageCode})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    IconButton(onClick = { cloudSyncViewModel.deleteCloudWord(cw.id) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete cloud word", modifier = Modifier.size(16.dp))
+
+                            HorizontalDivider()
+
+                            // Collapsible Synced Cloud Words (hidden by default until clicked)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showCloudWords = !showCloudWords }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
+                                    .testTag("cloud_words_toggle")
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Synced Cloud Words (${sortedCloudWords.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (showCloudWords) "Tap to hide" else "Hidden • Tap to show",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showCloudWords) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (showCloudWords) "Hide synced cloud words" else "Show synced cloud words",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showCloudWords) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        .testTag("cloud_words_list")
+                                ) {
+                                    if (sortedCloudWords.isEmpty()) {
+                                        Text(
+                                            text = "No cloud words synced yet. Type words and tap Sync to Cloud.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        sortedCloudWords.forEach { cw ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "${cw.word} (${cw.languageCode})",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "×${cw.frequency}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(end = 4.dp)
+                                                )
+                                                IconButton(
+                                                    onClick = { cloudSyncViewModel.deleteCloudWord(cw.id) },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete cloud word", modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            snapshot.cloudClips.take(5).forEach { cc ->
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Text(cc.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    IconButton(onClick = { cloudSyncViewModel.deleteCloudClip(cc.id) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete cloud clip", modifier = Modifier.size(16.dp))
+
+                            HorizontalDivider()
+
+                            // Collapsible Synced Cloud Clips (hidden by default until clicked)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showCloudClips = !showCloudClips }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
+                                    .testTag("cloud_clips_toggle")
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Synced Cloud Clips (${snapshot.cloudClips.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (showCloudClips) "Tap to hide" else "Hidden • Tap to show",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showCloudClips) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (showCloudClips) "Hide synced cloud clips" else "Show synced cloud clips",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showCloudClips) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        .testTag("cloud_clips_list")
+                                ) {
+                                    if (snapshot.cloudClips.isEmpty()) {
+                                        Text(
+                                            text = "No cloud clips synced yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        snapshot.cloudClips.forEach { cc ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = if (cc.pinned) "📌 ${cc.text}" else cc.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                IconButton(
+                                                    onClick = { cloudSyncViewModel.deleteCloudClip(cc.id) },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete cloud clip", modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

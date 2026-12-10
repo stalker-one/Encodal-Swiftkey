@@ -13,6 +13,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -157,6 +158,92 @@ class SwiftKeyCloudRepository(
                     )
                 ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncAllBatch(
+        prefs: KeyboardPreferences,
+        words: List<LearnedWordEntity>,
+        clips: List<ClipboardItemEntity>
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batch_sync"
+        return try {
+            val uid = requireUserId()
+            val userDoc = db.collection("users").document(uid)
+            docPath = userDoc.path
+            val batch = db.batch()
+
+            val safeTheme = if (prefs.activeThemeId == "custom_photo") "swiftkey_cobalt" else prefs.activeThemeId.take(100).ifBlank { "swiftkey_cobalt" }
+            val safeLangs = prefs.activeLanguageCodes.take(5).ifEmpty { listOf("en_us") }
+            val safeCurLang = prefs.currentLanguageCode.takeIf { it in safeLangs } ?: safeLangs.first()
+            val safeLayout = runCatching { KeyboardLayoutMode.valueOf(prefs.layoutMode.name).name }.getOrDefault("STANDARD")
+            val safeHeight = prefs.heightScale.toDouble().coerceIn(0.5, 2.0)
+
+            val profileRef = userDoc.collection("profile").document("settings")
+            batch.set(
+                profileRef,
+                mapOf(
+                    "userId" to uid,
+                    "activeThemeId" to safeTheme,
+                    "activeLanguageCodes" to safeLangs,
+                    "currentLanguageCode" to safeCurLang,
+                    "heightScale" to safeHeight,
+                    "layoutMode" to safeLayout,
+                    "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
+                    "autoCorrectEnabled" to prefs.autoCorrectEnabled,
+                    "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
+                    "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
+                    "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
+
+            words.take(100).forEach { entity ->
+                val cleanWord = entity.word.trim().take(80)
+                if (cleanWord.isNotEmpty()) {
+                    val docId = sanitizeDocId("${entity.languageCode}_${entity.wordLower}")
+                    val ref = userDoc.collection("learned_words").document(docId)
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to uid,
+                            "word" to cleanWord,
+                            "languageCode" to entity.languageCode.take(40),
+                            "frequency" to entity.frequency.coerceIn(1, 1_000_000).toLong(),
+                            "slangOrNickname" to entity.isSlangOrNickname,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+            }
+
+            clips.take(50).forEach { clip ->
+                val cleanText = clip.text.trim().take(2000)
+                if (cleanText.isNotEmpty()) {
+                    val docId = clipDocIdForText(cleanText)
+                    val ref = userDoc.collection("clipboard_clips").document(docId)
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to uid,
+                            "text" to cleanText,
+                            "pinned" to clip.isPinned,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+            }
+
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

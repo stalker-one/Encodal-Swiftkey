@@ -25,6 +25,7 @@ import com.example.ai.ComposeLength
 import com.example.ai.RewriteTone
 import com.example.ai.SmartFixResult
 import com.example.ai.SwiftKeyAiRepository
+import com.example.ai.TextEnhancement
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SavedAiCreationEntity
@@ -479,24 +480,60 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val lang = p.currentLanguageCode
         viewModelScope.launch {
             localRepo.recordTypedWord(word, prevWord, lang)
+            predictionEngine.invalidateLearnedCache()
             prefsRepo.incrementTypingStats(wordsDelta = 1)
         }
     }
 
     private fun refreshPredictions() {
+        val text = _sandboxText.value
+        val token = extractCurrentToken(text)
+        val prev = extractPreviousWord(text.dropLast(token.length))
+        val p = prefs.value
         predictionJob?.cancel()
         predictionJob = viewModelScope.launch {
-            val text = _sandboxText.value
-            val token = extractCurrentToken(text)
-            val prev = extractPreviousWord(text.dropLast(token.length))
-            val p = prefs.value
-            _predictions.value = predictionEngine.predict(
-                currentToken = token,
-                previousWord = prev,
-                activeLanguageCodes = p.activeLanguageCodes,
-                autoCorrectEnabled = p.autoCorrectEnabled,
-                transliterationEnabled = p.transliterationEnabled
-            )
+            val next = withContext(Dispatchers.Default) {
+                predictionEngine.predict(
+                    currentToken = token,
+                    previousWord = prev,
+                    activeLanguageCodes = p.activeLanguageCodes,
+                    autoCorrectEnabled = p.autoCorrectEnabled,
+                    transliterationEnabled = p.transliterationEnabled,
+                    currentLanguageCode = p.currentLanguageCode
+                )
+            }
+            _predictions.value = next
+
+            if (token.length >= 2 && p.activeLanguageCodes.size > 1) {
+                val primaryPrefix = p.currentLanguageCode.substringBefore("_").lowercase()
+                val secondaryCode = p.activeLanguageCodes.firstOrNull {
+                    it.substringBefore("_").lowercase() != primaryPrefix
+                } ?: return@launch
+                val secondaryPrefixes = p.activeLanguageCodes
+                    .map { it.substringBefore("_").lowercase() }
+                    .filter { it != primaryPrefix }
+                    .distinct()
+                if (!predictionEngine.hasBilingualMatchForToken(token, secondaryPrefixes, primaryPrefix)) {
+                    val sourceName = LanguageCatalog.getByCode(p.currentLanguageCode).displayName
+                    val targetName = LanguageCatalog.getByCode(secondaryCode).displayName
+                    val instantCached = aiRepo.getCachedWordTranslation(token, targetName)
+                    if (instantCached != null &&
+                        !instantCached.equals(next.center, ignoreCase = true) &&
+                        !instantCached.equals(next.left, ignoreCase = true)
+                    ) {
+                        _predictions.value = next.copy(right = instantCached)
+                    } else {
+                        kotlinx.coroutines.delay(220L)
+                        val translated = aiRepo.translateSingleWordCached(token, targetName, sourceName)
+                        if (!translated.isNullOrBlank() &&
+                            !translated.equals(next.center, ignoreCase = true) &&
+                            !translated.equals(next.left, ignoreCase = true)
+                        ) {
+                            _predictions.value = next.copy(right = translated)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -510,9 +547,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         launchInlineAi { aiRepo.streamToneRewrite(sourceText, tone, langName) }
     }
 
-    fun runInlineCompose(topic: String, tone: RewriteTone) {
+    fun runInlineEnhance(sourceText: String, enhancement: TextEnhancement) {
         val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
-        launchInlineAi { aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName) }
+        launchInlineAi { aiRepo.streamTextEnhancement(sourceText, enhancement, langName) }
+    }
+
+    fun runInlineCompose(topic: String, tone: RewriteTone, format: ComposeFormat = ComposeFormat.MESSAGE) {
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        launchInlineAi { aiRepo.streamComposeDraft(topic, tone, format, ComposeLength.SHORT, langName) }
     }
 
     fun runInlineTranslate(
@@ -948,16 +990,25 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (clean.length < 2) return
         viewModelScope.launch {
             localRepo.recordTypedWord(clean, null, prefs.value.currentLanguageCode, isSlangOrNickname = true)
+            predictionEngine.invalidateLearnedCache()
             refreshPredictions()
         }
     }
 
     fun deleteLearnedWord(id: Long) {
-        viewModelScope.launch { localRepo.deleteLearnedWord(id) }
+        viewModelScope.launch {
+            localRepo.deleteLearnedWord(id)
+            predictionEngine.invalidateLearnedCache()
+            refreshPredictions()
+        }
     }
 
     fun clearPersonalDictionary() {
-        viewModelScope.launch { localRepo.clearPersonalDictionary() }
+        viewModelScope.launch {
+            localRepo.clearPersonalDictionary()
+            predictionEngine.invalidateLearnedCache()
+            refreshPredictions()
+        }
     }
 
     fun toggleClipboardPin(clip: ClipboardItemEntity) {

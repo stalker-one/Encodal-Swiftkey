@@ -22,9 +22,9 @@ class SwiftKeyLocalRepository(
         previousWord: String?,
         languageCode: String,
         isSlangOrNickname: Boolean = false
-    ) {
+    ) = withContext(Dispatchers.IO) {
         val clean = word.trim()
-        if (clean.length < 2) return
+        if (clean.length < 2) return@withContext
         val lower = clean.lowercase()
         val existing = dao.getLearnedWord(lower, languageCode)
         if (existing != null) {
@@ -70,7 +70,7 @@ class SwiftKeyLocalRepository(
         }
     }
 
-    suspend fun recordEmojiUsed(emoji: String, precedingWord: String?) {
+    suspend fun recordEmojiUsed(emoji: String, precedingWord: String?) = withContext(Dispatchers.IO) {
         val trigger = precedingWord?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "_general_"
         val existing = dao.getEmojiAffinity(trigger, emoji)
         if (existing != null) {
@@ -80,28 +80,33 @@ class SwiftKeyLocalRepository(
         }
     }
 
-    suspend fun queryLearnedPrefix(prefix: String, limit: Int = 8): List<LearnedWordEntity> =
+    suspend fun queryLearnedPrefix(prefix: String, limit: Int = 8): List<LearnedWordEntity> = withContext(Dispatchers.IO) {
         dao.searchLearnedWords(prefix.lowercase(), limit)
+    }
 
-    suspend fun queryNextWords(prevWord: String, limit: Int = 5): List<BigramEntity> =
+    suspend fun queryNextWords(prevWord: String, limit: Int = 5): List<BigramEntity> = withContext(Dispatchers.IO) {
         dao.getNextWordPredictions(prevWord.lowercase(), limit)
+    }
 
-    suspend fun queryLearnedEmojisForWord(word: String): List<String> =
+    suspend fun queryLearnedEmojisForWord(word: String): List<String> = withContext(Dispatchers.IO) {
         dao.getEmojisForWord(word.lowercase()).map { it.emoji }
+    }
 
-    suspend fun deleteLearnedWord(id: Long) = dao.deleteLearnedWord(id)
+    suspend fun deleteLearnedWord(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteLearnedWord(id)
+    }
 
-    suspend fun clearPersonalDictionary() {
+    suspend fun clearPersonalDictionary() = withContext(Dispatchers.IO) {
         dao.clearLearnedWords()
         dao.clearBigrams()
     }
 
-    suspend fun saveClipboardText(text: String): ClipboardItemEntity? {
+    suspend fun saveClipboardText(text: String): ClipboardItemEntity? = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return@withContext null
         val existing = dao.getClipboardItemByText(trimmed)
         val now = System.currentTimeMillis()
-        return if (existing != null) {
+        if (existing != null) {
             dao.updateClipboardPinnedAndTime(existing.id, existing.isPinned, now)
             existing.copy(createdAt = now)
         } else {
@@ -111,9 +116,13 @@ class SwiftKeyLocalRepository(
         }
     }
 
-    suspend fun saveOrMergeCloudClip(text: String, isPinned: Boolean, createdAt: Long = System.currentTimeMillis()) {
+    suspend fun saveOrMergeCloudClip(
+        text: String,
+        isPinned: Boolean,
+        createdAt: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) return@withContext
         val existing = dao.getClipboardItemByText(trimmed)
         if (existing != null) {
             if (isPinned && !existing.isPinned) {
@@ -130,17 +139,66 @@ class SwiftKeyLocalRepository(
         }
     }
 
-    suspend fun getPinnedClipboardItems(): List<ClipboardItemEntity> = dao.getPinnedClipboardItems()
-
-    suspend fun toggleClipboardPin(id: Long, currentPinned: Boolean): ClipboardItemEntity? {
-        val nextPinned = !currentPinned
-        dao.setClipboardPinned(id, nextPinned)
-        return dao.getClipboardItemById(id)
+    suspend fun restoreCloudItemsBatch(
+        words: List<Triple<String, String, Boolean>>,
+        clips: List<Triple<String, Boolean, Long>>
+    ) = withContext(Dispatchers.IO) {
+        words.forEach { (word, lang, isSlang) ->
+            val clean = word.trim()
+            if (clean.length >= 2) {
+                val lower = clean.lowercase()
+                val existing = dao.getLearnedWord(lower, lang)
+                if (existing == null) {
+                    dao.upsertLearnedWord(
+                        LearnedWordEntity(
+                            word = clean,
+                            wordLower = lower,
+                            languageCode = lang,
+                            frequency = 1,
+                            isSlangOrNickname = isSlang
+                        )
+                    )
+                }
+            }
+        }
+        clips.forEach { (text, isPinned, createdAt) ->
+            val trimmed = text.trim()
+            if (trimmed.isNotEmpty()) {
+                val existing = dao.getClipboardItemByText(trimmed)
+                if (existing != null) {
+                    if (isPinned && !existing.isPinned) {
+                        dao.setClipboardPinned(existing.id, true)
+                    }
+                } else {
+                    dao.insertClipboardItem(
+                        ClipboardItemEntity(
+                            text = trimmed,
+                            isPinned = isPinned,
+                            createdAt = createdAt
+                        )
+                    )
+                }
+            }
+        }
     }
 
-    suspend fun deleteClipboardItem(id: Long) = dao.deleteClipboardItem(id)
+    suspend fun getPinnedClipboardItems(): List<ClipboardItemEntity> = withContext(Dispatchers.IO) {
+        dao.getPinnedClipboardItems()
+    }
 
-    suspend fun clearUnpinnedClipboard() = dao.clearUnpinnedClipboard()
+    suspend fun toggleClipboardPin(id: Long, currentPinned: Boolean): ClipboardItemEntity? = withContext(Dispatchers.IO) {
+        val nextPinned = !currentPinned
+        dao.setClipboardPinned(id, nextPinned)
+        dao.getClipboardItemById(id)
+    }
+
+    suspend fun deleteClipboardItem(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteClipboardItem(id)
+    }
+
+    suspend fun clearUnpinnedClipboard() = withContext(Dispatchers.IO) {
+        dao.clearUnpinnedClipboard()
+    }
 
     suspend fun saveAiBitmap(
         bitmap: Bitmap,

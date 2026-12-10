@@ -87,30 +87,13 @@ class CloudSyncViewModel(
             _syncMessage.value = null
             try {
                 val prefs = prefsRepo.preferences.first()
-                val profileRes = cloudRepo.syncProfile(prefs)
-                if (profileRes.isFailure) {
-                    _syncMessage.value = profileRes.exceptionOrNull()?.localizedMessage ?: "Profile sync failed"
+                val localWords = localRepo.learnedWords.first().take(100)
+                val localClips = localRepo.clipboardItems.first().take(50)
+                val res = cloudRepo.syncAllBatch(prefs, localWords, localClips)
+                if (res.isFailure) {
+                    _syncMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed"
                     return@launch
                 }
-
-                val localWords = localRepo.learnedWords.first().take(40)
-                for (w in localWords) {
-                    val res = cloudRepo.syncLearnedWord(w)
-                    if (res.isFailure) {
-                        _syncMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Dictionary sync failed"
-                        return@launch
-                    }
-                }
-
-                val localClips = localRepo.clipboardItems.first().take(25)
-                for (c in localClips) {
-                    val res = cloudRepo.syncClipboardClip(c)
-                    if (res.isFailure) {
-                        _syncMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Clipboard sync failed"
-                        return@launch
-                    }
-                }
-
                 _syncMessage.value = "Synced settings, ${localWords.size} words & ${localClips.size} clips to cloud."
             } catch (e: CancellationException) {
                 throw e
@@ -146,21 +129,12 @@ class CloudSyncViewModel(
                         prefsRepo.setCurrentLanguage(profile.currentLanguageCode)
                     }
                 }
-                current.cloudWords.forEach { cw ->
-                    localRepo.recordTypedWord(
-                        word = cw.word,
-                        previousWord = null,
-                        languageCode = cw.languageCode,
-                        isSlangOrNickname = cw.slangOrNickname
-                    )
-                }
-                current.cloudClips.forEach { cc ->
-                    localRepo.saveOrMergeCloudClip(
-                        text = cc.text,
-                        isPinned = cc.pinned,
-                        createdAt = cc.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                    )
-                }
+                localRepo.restoreCloudItemsBatch(
+                    words = current.cloudWords.map { Triple(it.word, it.languageCode, it.slangOrNickname) },
+                    clips = current.cloudClips.map {
+                        Triple(it.text, it.pinned, it.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                    }
+                )
                 _syncMessage.value = "Restored ${current.cloudWords.size} words & ${current.cloudClips.size} clips from cloud."
             } catch (e: CancellationException) {
                 throw e

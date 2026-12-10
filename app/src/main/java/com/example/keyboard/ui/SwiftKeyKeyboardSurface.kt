@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -68,14 +69,18 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,7 +105,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.ai.ComposeFormat
 import com.example.ai.RewriteTone
+import com.example.ai.TextEnhancement
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
@@ -115,6 +122,7 @@ import kotlin.math.roundToInt
 
 enum class ShiftMode { OFF, ONCE, CAPS_LOCK }
 
+@Immutable
 data class KeyboardCallbacks(
     val onKeyText: (String) -> Unit,
     val onBackspace: () -> Unit,
@@ -131,7 +139,12 @@ data class KeyboardCallbacks(
     val onOpenThemesHub: () -> Unit,
     val onAskCopilot: (String) -> Unit,
     val onRewriteTone: (String, RewriteTone) -> Unit,
+    val onEnhanceText: (String, TextEnhancement) -> Unit = { _, _ -> },
     val onComposeDraft: (String, RewriteTone) -> Unit,
+    val onComposeDraftWithFormat: (String, RewriteTone, ComposeFormat) -> Unit = { topic, tone, _ ->
+        onComposeDraft(topic, tone)
+    },
+    val onCopyText: (String) -> Unit = {},
     val onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
     val onReplaceEditorText: (String) -> Unit,
     val onSelectAll: () -> Unit,
@@ -204,19 +217,26 @@ fun SwiftKeyKeyboardSurface(
     var showToolbarStrip by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(KeyboardInlinePanel.NONE) }
     var copilotInitialTab by remember { mutableIntStateOf(0) }
+    var showCopilotPopup by remember { mutableStateOf(false) }
+    var copilotPopupTab by remember { mutableIntStateOf(0) }
     var editPanelInitialTab by remember { mutableIntStateOf(0) }
     var floatingOffset by remember { mutableStateOf(Offset.Zero) }
     var isInteractiveResizeActive by remember { mutableStateOf(false) }
 
     LaunchedEffect(externalResizeTrigger) {
         if (externalResizeTrigger > 0) {
+            showCopilotPopup = false
             activePanel = KeyboardInlinePanel.NONE
             isInteractiveResizeActive = true
         }
     }
 
     var translatorSourceLang by remember { mutableStateOf("Auto-Detect") }
-    var translatorTargetLang by remember { mutableStateOf("Spanish (ES)") }
+    val defaultSecondaryTarget = remember(prefs.currentLanguageCode, prefs.activeLanguageCodes) {
+        val secCode = prefs.activeLanguageCodes.firstOrNull { it != prefs.currentLanguageCode } ?: "ur_pk"
+        LanguageCatalog.getByCode(secCode).displayName
+    }
+    var translatorTargetLang by remember { mutableStateOf(defaultSecondaryTarget) }
     var translatorPreferFreeGoogle by remember { mutableStateOf(false) }
     var liveTranslateBarEnabled by remember { mutableStateOf(false) }
 
@@ -244,6 +264,7 @@ fun SwiftKeyKeyboardSurface(
 
     val view = LocalView.current
     val context = LocalContext.current
+    val feedbackScope = rememberCoroutineScope()
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -257,8 +278,12 @@ fun SwiftKeyKeyboardSurface(
             view.performHapticFeedback(constant)
         }
         if (prefs.soundOnKeypress) {
-            if (audioManager != null) {
-                audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, prefs.soundVolume)
+            val am = audioManager
+            if (am != null) {
+                val vol = prefs.soundVolume
+                feedbackScope.launch(Dispatchers.Default) {
+                    runCatching { am.playSoundEffect(AudioManager.FX_KEY_CLICK, vol) }
+                }
             } else {
                 view.playSoundEffect(SoundEffectConstants.CLICK)
             }
@@ -386,6 +411,39 @@ fun SwiftKeyKeyboardSurface(
                         }
                     }
 
+                    // Dedicated Copilot AI Rewrite, Tone Adjustment, Text Enhancement & Compose Popup Menu above suggestions bar
+                    AnimatedVisibility(
+                        visible = showCopilotPopup && activePanel == KeyboardInlinePanel.NONE && !isInteractiveResizeActive
+                    ) {
+                        CopilotPopupMenu(
+                            theme = theme,
+                            currentEditorText = currentEditorText,
+                            initialMode = copilotPopupTab,
+                            aiOutput = copilotOutput,
+                            isLoading = copilotLoading,
+                            errorMessage = copilotError,
+                            onRewriteTone = callbacks.onRewriteTone,
+                            onEnhanceText = callbacks.onEnhanceText,
+                            onComposeDraft = callbacks.onComposeDraftWithFormat,
+                            onAskCopilot = callbacks.onAskCopilot,
+                            onReplaceEditorText = { newText ->
+                                triggerFeedback()
+                                callbacks.onReplaceEditorText(newText)
+                                showCopilotPopup = false
+                            },
+                            onInsertOutput = { text ->
+                                triggerFeedback()
+                                callbacks.onPasteClipboard(text)
+                                showCopilotPopup = false
+                            },
+                            onCopyOutput = { text ->
+                                triggerFeedback()
+                                callbacks.onCopyText(text)
+                            },
+                            onClose = { showCopilotPopup = false }
+                        )
+                    }
+
                     // SwiftKey Toolbar, Live Translation Strip & Prediction Bar
                     SwiftKeyTopBar(
                         theme = theme,
@@ -393,6 +451,7 @@ fun SwiftKeyKeyboardSurface(
                         toolbarOrder = prefs.toolbarOrder,
                         transliterationEnabled = prefs.transliterationEnabled,
                         incognitoMode = prefs.incognitoMode,
+                        isCopilotPopupOpen = showCopilotPopup,
                         currentEditorText = currentEditorText,
                         predictions = if (prefs.emojiPredictionsEnabled) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
@@ -412,6 +471,7 @@ fun SwiftKeyKeyboardSurface(
                             callbacks.onAddCustomWord(word)
                         },
                         onOpenTranslateInEditMenu = {
+                            showCopilotPopup = false
                             editPanelInitialTab = 1
                             activePanel = KeyboardInlinePanel.TEXT_EDIT
                         },
@@ -428,38 +488,59 @@ fun SwiftKeyKeyboardSurface(
                             triggerFeedback()
                             when (actionId) {
                                 "copilot" -> {
-                                    copilotInitialTab = 0
-                                    activePanel = if (activePanel == KeyboardInlinePanel.COPILOT_INLINE) KeyboardInlinePanel.NONE else KeyboardInlinePanel.COPILOT_INLINE
+                                    activePanel = KeyboardInlinePanel.NONE
+                                    if (showCopilotPopup) {
+                                        showCopilotPopup = false
+                                    } else {
+                                        copilotPopupTab = if (currentEditorText.isNotBlank()) 0 else 1
+                                        showCopilotPopup = true
+                                    }
+                                }
+                                "tone" -> {
+                                    activePanel = KeyboardInlinePanel.NONE
+                                    if (showCopilotPopup && copilotPopupTab == 0) {
+                                        showCopilotPopup = false
+                                    } else {
+                                        copilotPopupTab = 0
+                                        showCopilotPopup = true
+                                    }
+                                }
+                                "compose" -> {
+                                    activePanel = KeyboardInlinePanel.NONE
+                                    if (showCopilotPopup && copilotPopupTab == 1) {
+                                        showCopilotPopup = false
+                                    } else {
+                                        copilotPopupTab = 1
+                                        showCopilotPopup = true
+                                    }
                                 }
                                 "translate" -> {
+                                    showCopilotPopup = false
                                     activePanel = if (activePanel == KeyboardInlinePanel.TRANSLATOR) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TRANSLATOR
                                 }
                                 "translit" -> callbacks.onToggleTransliteration()
                                 "edit" -> {
+                                    showCopilotPopup = false
                                     editPanelInitialTab = 0
                                     activePanel = if (activePanel == KeyboardInlinePanel.TEXT_EDIT) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TEXT_EDIT
                                 }
-                                "tone" -> {
-                                    copilotInitialTab = 1
-                                    activePanel = KeyboardInlinePanel.COPILOT_INLINE
-                                }
-                                "compose" -> {
-                                    copilotInitialTab = 2
-                                    activePanel = KeyboardInlinePanel.COPILOT_INLINE
-                                }
                                 "emoji", "gif" -> {
+                                    showCopilotPopup = false
                                     activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
                                 }
                                 "clipboard" -> {
+                                    showCopilotPopup = false
                                     activePanel = if (activePanel == KeyboardInlinePanel.CLIPBOARD) KeyboardInlinePanel.NONE else KeyboardInlinePanel.CLIPBOARD
                                 }
                                 "voice" -> callbacks.onVoiceClick()
                                 "theme" -> callbacks.onOpenThemesHub()
                                 "resize" -> {
+                                    showCopilotPopup = false
                                     activePanel = KeyboardInlinePanel.NONE
                                     isInteractiveResizeActive = !isInteractiveResizeActive
                                 }
                                 "more" -> {
+                                    showCopilotPopup = false
                                     activePanel = if (activePanel == KeyboardInlinePanel.MORE_TOOLS) KeyboardInlinePanel.NONE else KeyboardInlinePanel.MORE_TOOLS
                                 }
                             }
@@ -652,14 +733,23 @@ fun SwiftKeyKeyboardSurface(
                             onAction = { id ->
                                 activePanel = KeyboardInlinePanel.NONE
                                 when (id) {
-                                    "copilot" -> { copilotInitialTab = 0; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
+                                    "copilot" -> {
+                                        copilotPopupTab = if (currentEditorText.isNotBlank()) 0 else 2
+                                        showCopilotPopup = true
+                                    }
                                     "translate" -> activePanel = KeyboardInlinePanel.TRANSLATOR
                                     "edit" -> {
                                         editPanelInitialTab = 0
                                         activePanel = KeyboardInlinePanel.TEXT_EDIT
                                     }
-                                    "tone" -> { copilotInitialTab = 1; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
-                                    "compose" -> { copilotInitialTab = 2; activePanel = KeyboardInlinePanel.COPILOT_INLINE }
+                                    "tone" -> {
+                                        copilotPopupTab = 0
+                                        showCopilotPopup = true
+                                    }
+                                    "compose" -> {
+                                        copilotPopupTab = 1
+                                        showCopilotPopup = true
+                                    }
                                     "emoji", "gif" -> activePanel = KeyboardInlinePanel.EMOJI_GIF
                                     "clipboard" -> activePanel = KeyboardInlinePanel.CLIPBOARD
                                     "voice" -> callbacks.onVoiceClick()
@@ -919,6 +1009,7 @@ private fun SwiftKeyTopBar(
     toolbarOrder: List<String>,
     transliterationEnabled: Boolean,
     incognitoMode: Boolean,
+    isCopilotPopupOpen: Boolean = false,
     currentEditorText: String,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
@@ -1195,84 +1286,104 @@ private fun SwiftKeyTopBar(
             }
         }
 
-        // Row 2: Expandable SwiftKey Quick Toolbar
+        // Row 2: Auto-Adjusting SwiftKey Quick Toolbar (Pencil, Translate, Emoji, etc. evenly fit width)
         AnimatedVisibility(visible = showToolbar) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp)
+                    .height(40.dp)
+                    .padding(horizontal = 4.dp)
+                    .testTag("kb_auto_toolbar")
             ) {
-                toolbarOrder.forEach { id ->
-                    if (id == "translit") {
+                val maxIconSlots = ((maxWidth.value - 8f) / 42f).toInt().coerceIn(4, 13)
+                val showMoreOverflow = toolbarOrder.size >= maxIconSlots
+                val visibleTools = remember(toolbarOrder, maxIconSlots) {
+                    if (toolbarOrder.size < maxIconSlots) {
+                        toolbarOrder
+                    } else {
+                        toolbarOrder.take((maxIconSlots - 1).coerceAtLeast(3))
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    visibleTools.forEach { id ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 2.dp, vertical = 3.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (transliterationEnabled) theme.accent.copy(alpha = 0.18f)
-                                    else Color.Transparent
+                                    when {
+                                        id == "translit" && transliterationEnabled -> theme.accent.copy(alpha = 0.2f)
+                                        id == "copilot" && isCopilotPopupOpen -> theme.accent.copy(alpha = 0.34f)
+                                        id == "copilot" -> theme.accent.copy(alpha = 0.16f)
+                                        else -> Color.Transparent
+                                    }
                                 )
-                                .clickable { onToolbarAction("translit") }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                .testTag("kb_tool_translit")
-                        ) {
-                            Text(
-                                text = "aあ",
-                                color = if (transliterationEnabled) theme.accent else theme.specialKeyText,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    } else {
-                        val (icon, label) = when (id) {
-                            "copilot" -> Icons.Default.AutoAwesome to "Copilot"
-                            "translate" -> Icons.Default.Translate to "Translate"
-                            "edit" -> Icons.Default.Edit to "Edit"
-                            "tone" -> Icons.Default.Tune to "Tone"
-                            "compose" -> Icons.Default.EditNote to "Compose"
-                            "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
-                            "gif" -> Icons.Default.GifBox to "GIF"
-                            "clipboard" -> Icons.Default.ContentPaste to "Clip"
-                            "voice" -> Icons.Default.Mic to "Voice"
-                            "theme" -> Icons.Default.Palette to "Theme"
-                            "resize" -> Icons.Default.Height to "Size"
-                            else -> Icons.Default.Apps to "More"
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (id == "copilot") theme.accent.copy(alpha = 0.2f) else Color.Transparent)
                                 .clickable { onToolbarAction(id) }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
                                 .testTag("kb_tool_$id")
                         ) {
-                            Icon(
-                                icon,
-                                contentDescription = label,
-                                tint = when {
-                                    id == "copilot" -> theme.accent
-                                    id == "voice" && isVoiceListening -> Color(0xFFEF4444)
-                                    else -> theme.specialKeyText
-                                },
-                                modifier = Modifier.size(17.dp)
-                            )
-                            if (id == "copilot") {
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copilot", color = theme.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            if (id == "translit") {
+                                Text(
+                                    text = "aあ",
+                                    color = if (transliterationEnabled) theme.accent else theme.specialKeyText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            } else {
+                                val (icon, label) = when (id) {
+                                    "copilot" -> Icons.Default.AutoAwesome to "Copilot"
+                                    "translate" -> Icons.Default.Translate to "Translate"
+                                    "edit" -> Icons.Default.Edit to "Edit"
+                                    "tone" -> Icons.Default.Tune to "Tone"
+                                    "compose" -> Icons.Default.EditNote to "Compose"
+                                    "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
+                                    "gif" -> Icons.Default.GifBox to "GIF"
+                                    "clipboard" -> Icons.Default.ContentPaste to "Clip"
+                                    "voice" -> Icons.Default.Mic to "Voice"
+                                    "theme" -> Icons.Default.Palette to "Theme"
+                                    "resize" -> Icons.Default.Height to "Size"
+                                    else -> Icons.Default.Apps to "More"
+                                }
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = when {
+                                        id == "copilot" -> theme.accent
+                                        id == "voice" && isVoiceListening -> Color(0xFFEF4444)
+                                        else -> theme.specialKeyText
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
                     }
-                }
-                IconButton(
-                    onClick = { onToolbarAction("more") },
-                    modifier = Modifier.size(34.dp).testTag("kb_tool_more")
-                ) {
-                    Icon(Icons.Default.Apps, contentDescription = "More tools", tint = theme.specialKeyText, modifier = Modifier.size(18.dp))
+
+                    // Always include More (...) at the trailing slot so all remaining & Reorder tools are 1 tap away
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 2.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onToolbarAction("more") }
+                            .testTag("kb_tool_more")
+                    ) {
+                        Icon(
+                            imageVector = if (showMoreOverflow) Icons.Default.MoreHoriz else Icons.Default.Apps,
+                            contentDescription = "More tools",
+                            tint = theme.specialKeyText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
         }

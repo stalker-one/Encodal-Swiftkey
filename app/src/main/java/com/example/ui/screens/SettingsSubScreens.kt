@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,6 +127,7 @@ internal fun SettingSwitchDescriptionRow(
 @Composable
 internal fun TypingSettingsSubScreen(
     prefs: KeyboardPreferences,
+    learnedWords: List<LearnedWordEntity>,
     viewModel: SwiftKeyViewModel,
     onShowSnackbar: (String) -> Unit,
     onBack: () -> Unit
@@ -251,6 +255,20 @@ internal fun TypingSettingsSubScreen(
             checked = prefs.grammarCheckEnabled,
             testTagName = "typing_grammar_check"
         ) { viewModel.updateToggles(grammarCheckEnabled = it) }
+
+        Spacer(Modifier.height(6.dp))
+        LearnedVocabularyCard(
+            learnedWords = learnedWords,
+            onAddWord = { word ->
+                viewModel.addCustomLearnedSlang(word)
+                onShowSnackbar("Word learned!")
+            },
+            onDeleteWord = viewModel::deleteLearnedWord,
+            onResetAll = {
+                viewModel.clearPersonalDictionary()
+                onShowSnackbar("Cleared learned dictionary")
+            }
+        )
 
         Column(
             modifier = Modifier
@@ -434,7 +452,6 @@ internal fun RichInputSubScreen(
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
-    var newSlangInput by remember { mutableStateOf("") }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -447,53 +464,18 @@ internal fun RichInputSubScreen(
     ) {
         SubScreenHeader("Rich input & Dictionary", onBack)
 
-        ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Learned Vocabulary (${learnedWords.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (learnedWords.isNotEmpty()) {
-                        OutlinedButton(onClick = {
-                            viewModel.clearPersonalDictionary()
-                            onShowSnackbar("Cleared learned dictionary")
-                        }) { Text("Reset", fontSize = 12.sp) }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newSlangInput,
-                        onValueChange = { newSlangInput = it },
-                        placeholder = { Text("Add slang, nickname, or custom word") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("settings_slang_input")
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (newSlangInput.isNotBlank()) {
-                                viewModel.addCustomLearnedSlang(newSlangInput)
-                                newSlangInput = ""
-                                onShowSnackbar("Word learned!")
-                            }
-                        },
-                        modifier = Modifier.height(52.dp).testTag("settings_add_slang_btn")
-                    ) { Text("Add") }
-                }
-                Spacer(Modifier.height(8.dp))
-                learnedWords.take(20).forEach { entry ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                    ) {
-                        Text(entry.word, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Text("×${entry.frequency}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        IconButton(onClick = { viewModel.deleteLearnedWord(entry.id) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Delete, contentDescription = "Forget word", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
+        LearnedVocabularyCard(
+            learnedWords = learnedWords,
+            onAddWord = { word ->
+                viewModel.addCustomLearnedSlang(word)
+                onShowSnackbar("Word learned!")
+            },
+            onDeleteWord = viewModel::deleteLearnedWord,
+            onResetAll = {
+                viewModel.clearPersonalDictionary()
+                onShowSnackbar("Cleared learned dictionary")
             }
-        }
+        )
 
         ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -510,6 +492,120 @@ internal fun RichInputSubScreen(
                         IconButton(onClick = { viewModel.moveToolbarItem(idx, idx + 1) }, enabled = idx < prefs.toolbarOrder.lastIndex) {
                             Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LearnedVocabularyCard(
+    learnedWords: List<LearnedWordEntity>,
+    onAddWord: (String) -> Unit,
+    onDeleteWord: (Long) -> Unit,
+    onResetAll: () -> Unit
+) {
+    var showVocabulary by remember { mutableStateOf(false) }
+    var newSlangInput by remember { mutableStateOf("") }
+
+    ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showVocabulary = !showVocabulary }
+                    .padding(vertical = 4.dp)
+                    .testTag("learned_vocabulary_toggle")
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Learned Vocabulary (${learnedWords.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = if (showVocabulary) "Tap to hide" else "Hidden • Tap to show & manage",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (showVocabulary) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (showVocabulary) "Hide learned vocabulary" else "Show learned vocabulary",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = showVocabulary) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .testTag("learned_vocabulary_content")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newSlangInput,
+                            onValueChange = { newSlangInput = it },
+                            placeholder = { Text("Add slang, nickname, or custom word") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("settings_slang_input")
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val trimmed = newSlangInput.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onAddWord(trimmed)
+                                    newSlangInput = ""
+                                }
+                            },
+                            modifier = Modifier.height(52.dp).testTag("settings_add_slang_btn")
+                        ) { Text("Add") }
+                    }
+
+                    if (learnedWords.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Most frequent & recently typed words",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onResetAll,
+                                modifier = Modifier.testTag("learned_vocabulary_reset_btn")
+                            ) { Text("Reset", fontSize = 12.sp) }
+                        }
+
+                        learnedWords.take(100).forEach { entry ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                            ) {
+                                Text(entry.word, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "${entry.languageCode} • ×${entry.frequency}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                                IconButton(onClick = { onDeleteWord(entry.id) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Forget word", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "No learned words yet. Type words on the keyboard or add custom words above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

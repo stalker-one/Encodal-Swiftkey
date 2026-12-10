@@ -36,7 +36,7 @@ data class KeyboardPreferences(
     val customPhotoUri: String? = null,
     val customPhotoDim: Float = 0.45f,
     val customPhotoKeyOpacity: Float = 0.72f,
-    val activeLanguageCodes: List<String> = listOf("en_us", "es_es"),
+    val activeLanguageCodes: List<String> = listOf("en_us", "ur_pk"),
     val currentLanguageCode: String = "en_us",
     val heightScale: Float = 1.0f,
     val keyboardWidthScale: Float = 1.0f,
@@ -95,13 +95,13 @@ data class KeyboardPreferences(
             "copilot",
             "translate",
             "edit",
-            "translit",
-            "tone",
-            "compose",
             "emoji",
-            "gif",
+            "translit",
             "clipboard",
             "voice",
+            "tone",
+            "compose",
+            "gif",
             "theme",
             "resize"
         )
@@ -157,7 +157,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
-        val langsRaw = prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es"
+        val langsRaw = prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,ur_pk"
         val langs = langsRaw.split(",").filter { it.isNotBlank() }.take(KeyboardPreferences.MAX_ACTIVE_LANGUAGES)
             .ifEmpty { listOf("en_us") }
         val currentLang = prefs[Keys.CURRENT_LANGUAGE]?.takeIf { it in langs } ?: langs.first()
@@ -255,7 +255,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun toggleActiveLanguage(code: String): Boolean {
         var changed = false
         context.swiftKeyDataStore.edit { prefs ->
-            val current = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es")
+            val current = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,ur_pk")
                 .split(",").filter { it.isNotBlank() }.toMutableList()
             if (code in current) {
                 if (current.size > 1) {
@@ -282,7 +282,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
 
     suspend fun cycleNextLanguage() {
         context.swiftKeyDataStore.edit { prefs ->
-            val langs = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,es_es")
+            val langs = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,ur_pk")
                 .split(",").filter { it.isNotBlank() }
             if (langs.size > 1) {
                 val cur = prefs[Keys.CURRENT_LANGUAGE] ?: langs.first()

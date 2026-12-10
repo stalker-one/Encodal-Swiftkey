@@ -519,19 +519,8 @@ fun HomeScreen(
         }
 
         // Docked Live SwiftKey Keyboard Surface
-        SwiftKeyKeyboardSurface(
-            prefs = prefs,
-            predictions = predictions,
-            currentEditorText = sandboxText,
-            clipboardItems = clipboardItems,
-            topLearnedEmojis = topLearnedEmojis,
-            copilotOutput = inlineCopilotOutput,
-            copilotLoading = inlineCopilotLoading,
-            copilotError = inlineCopilotError,
-            isVoiceListening = isVoiceListening,
-            letterRows = letterRows,
-            externalResizeTrigger = resizeTrigger,
-            callbacks = KeyboardCallbacks(
+        val keyboardCallbacks = remember(prefs, userAccountLabel, context) {
+            KeyboardCallbacks(
                 onKeyText = viewModel::onSandboxKeyText,
                 onBackspace = viewModel::onSandboxBackspace,
                 onBackspaceWord = viewModel::onSandboxBackspaceWord,
@@ -554,13 +543,19 @@ fun HomeScreen(
                 onOpenThemesHub = onNavigateToThemes,
                 onAskCopilot = viewModel::runInlineCopilotAsk,
                 onRewriteTone = viewModel::runInlineToneRewrite,
+                onEnhanceText = viewModel::runInlineEnhance,
                 onComposeDraft = viewModel::runInlineCompose,
+                onComposeDraftWithFormat = viewModel::runInlineCompose,
+                onCopyText = { text ->
+                    viewModel.copyTextToClipboard(text)
+                    onShowSnackbar("Copied Copilot output")
+                },
                 onTranslateText = { text, src, tgt, preferFree ->
                     viewModel.runInlineTranslate(text, src, tgt, preferFree)
                 },
                 onReplaceEditorText = viewModel::replaceSandboxText,
                 onSelectAll = {
-                    if (sandboxText.isNotBlank()) {
+                    if (viewModel.sandboxText.value.isNotBlank()) {
                         viewModel.copySandboxToClipboard()
                         onShowSnackbar("Selected & copied playground text")
                     }
@@ -609,6 +604,20 @@ fun HomeScreen(
                 onOpenAccount = onNavigateToSettings,
                 userAccountLabel = userAccountLabel
             )
+        }
+        SwiftKeyKeyboardSurface(
+            prefs = prefs,
+            predictions = predictions,
+            currentEditorText = sandboxText,
+            clipboardItems = clipboardItems,
+            topLearnedEmojis = topLearnedEmojis,
+            copilotOutput = inlineCopilotOutput,
+            copilotLoading = inlineCopilotLoading,
+            copilotError = inlineCopilotError,
+            isVoiceListening = isVoiceListening,
+            letterRows = letterRows,
+            externalResizeTrigger = resizeTrigger,
+            callbacks = keyboardCallbacks
         )
     }
 }

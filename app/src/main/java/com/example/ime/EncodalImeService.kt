@@ -15,6 +15,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -31,8 +32,11 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.ai.ComposeFormat
+import com.example.ai.ComposeLength
 import com.example.ai.RewriteTone
 import com.example.ai.SwiftKeyAiRepository
+import com.example.ai.TextEnhancement
 import com.example.ai.configureAppCheck
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.SwiftKeyLocalRepository
@@ -52,8 +56,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class EncodalImeService :
     InputMethodService(),
@@ -88,8 +94,10 @@ class EncodalImeService :
     private var copilotError by mutableStateOf<String?>(null)
     private var isVoiceListening by mutableStateOf(false)
     private var predictionJob: Job? = null
+    private var previewSyncJob: Job? = null
     private var aiJob: Job? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var latestPrefs: KeyboardPreferences = KeyboardPreferences()
 
     override fun onCreate() {
         super.onCreate()
@@ -122,10 +130,14 @@ class EncodalImeService :
 
             setContent {
                 val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = KeyboardPreferences())
+                latestPrefs = prefs
                 val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
                 val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
-                val lang = LanguageCatalog.getByCode(prefs.currentLanguageCode)
-                val rows = predictionEngine.getLayoutRows(lang.script, prefs.keyRowPreset)
+                val rows = remember(prefs.currentLanguageCode, prefs.keyRowPreset) {
+                    val lang = LanguageCatalog.getByCode(prefs.currentLanguageCode)
+                    predictionEngine.getLayoutRows(lang.script, prefs.keyRowPreset)
+                }
+                val callbacks = remember(prefs) { createCallbacks(prefs) }
 
                 EncodalSwiftKeyTheme {
                     SwiftKeyKeyboardSurface(
@@ -139,7 +151,7 @@ class EncodalImeService :
                         copilotError = copilotError,
                         isVoiceListening = isVoiceListening,
                         letterRows = rows,
-                        callbacks = createCallbacks(prefs)
+                        callbacks = callbacks
                     )
                 }
             }
@@ -170,10 +182,13 @@ class EncodalImeService :
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
-            val isSinglePunct = ch.length == 1 && ch[0] in setOf(',', '.', '!', '?', ';', ':')
-            val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-            val textToCommit = if (prefs.autoSpaceAfterPunctuation && isSinglePunct && !before.endsWith(" ")) {
-                "$ch "
+            val isSinglePunct = ch.length == 1 && (
+                ch[0] == ',' || ch[0] == '.' || ch[0] == '!' ||
+                    ch[0] == '?' || ch[0] == ';' || ch[0] == ':'
+                )
+            val textToCommit = if (prefs.autoSpaceAfterPunctuation && isSinglePunct) {
+                val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+                if (!before.endsWith(" ")) "$ch " else ch
             } else ch
             ic.commitText(textToCommit, 1)
             if (ch.length == 1 && ch[0].isLetterOrDigit()) {
@@ -181,7 +196,7 @@ class EncodalImeService :
             } else {
                 commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
             }
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onBackspace = {
@@ -197,7 +212,7 @@ class EncodalImeService :
                     currentWordBuffer.append(orig)
                     lastAutocorrectOriginal = null
                     lastAutocorrectReplacement = null
-                    syncEditorPreview()
+                    scheduleEditorPreviewSync(immediate = false)
                     refreshPredictions(prefs)
                     return@KeyboardCallbacks
                 }
@@ -208,7 +223,7 @@ class EncodalImeService :
             if (currentWordBuffer.isNotEmpty()) {
                 currentWordBuffer.deleteCharAt(currentWordBuffer.lastIndex)
             }
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onBackspaceWord = {
@@ -237,7 +252,7 @@ class EncodalImeService :
                 ic.deleteSurroundingText(1, 0)
             }
             currentWordBuffer.clear()
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onEnter = {
@@ -247,18 +262,20 @@ class EncodalImeService :
             commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onSpace = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
-            val before2 = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            val before2 = if (prefs.doubleSpacePeriod) {
+                ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            } else ""
             if (prefs.doubleSpacePeriod && before2.endsWith(" ") && !before2.endsWith(". ") && before2.length >= 2) {
                 lastAutocorrectOriginal = null
                 lastAutocorrectReplacement = null
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
-                syncEditorPreview()
+                scheduleEditorPreviewSync(immediate = false)
                 refreshPredictions(prefs)
                 return@KeyboardCallbacks
             }
@@ -285,7 +302,7 @@ class EncodalImeService :
                 commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
                 ic.commitText(" ", 1)
             }
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onPredictionClick = { word ->
@@ -302,7 +319,7 @@ class EncodalImeService :
             if (!prefs.incognitoMode) {
                 serviceScope.launch { prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = (word.length - 1).coerceAtLeast(1)) }
             }
-            syncEditorPreview()
+            scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
         },
         onEmojiClick = { emoji ->
@@ -360,11 +377,41 @@ class EncodalImeService :
             }
             startActivity(intent)
         },
-        onAskCopilot = { prompt -> runAiFlow { aiRepo.streamCopilotChat(emptyList(), prompt) } },
-        onRewriteTone = { text, tone -> runAiFlow { aiRepo.streamToneRewrite(text, tone) } },
+        onAskCopilot = { prompt ->
+            configureAppCheck(applicationContext, null)
+            runAiFlow { aiRepo.streamCopilotChat(emptyList(), prompt) }
+        },
+        onRewriteTone = { text, tone ->
+            configureAppCheck(applicationContext, null)
+            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            runAiFlow { aiRepo.streamToneRewrite(text, tone, langName) }
+        },
+        onEnhanceText = { text, enhancement ->
+            configureAppCheck(applicationContext, null)
+            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            runAiFlow { aiRepo.streamTextEnhancement(text, enhancement, langName) }
+        },
         onComposeDraft = { topic, tone ->
+            configureAppCheck(applicationContext, null)
+            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
             runAiFlow {
-                aiRepo.streamComposeDraft(topic, tone, com.example.ai.ComposeFormat.MESSAGE, com.example.ai.ComposeLength.SHORT)
+                aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName)
+            }
+        },
+        onComposeDraftWithFormat = { topic, tone, format ->
+            configureAppCheck(applicationContext, null)
+            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            runAiFlow {
+                aiRepo.streamComposeDraft(topic, tone, format, ComposeLength.SHORT, langName)
+            }
+        },
+        onCopyText = { text ->
+            if (text.isNotBlank()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+                if (!prefs.incognitoMode) {
+                    serviceScope.launch { localRepo.saveClipboardText(text) }
+                }
             }
         },
         onTranslateText = { text, sourceLang, targetLang, preferFreeGoogle ->
@@ -487,6 +534,7 @@ class EncodalImeService :
             if (clean.length >= 2 && !prefs.incognitoMode) {
                 serviceScope.launch {
                     localRepo.recordTypedWord(clean, null, prefs.currentLanguageCode, isSlangOrNickname = true)
+                    predictionEngine.invalidateLearnedCache()
                     refreshPredictions(prefs)
                 }
             }
@@ -522,6 +570,7 @@ class EncodalImeService :
             if (!incognito) {
                 serviceScope.launch {
                     localRepo.recordTypedWord(word, prev, langCode)
+                    predictionEngine.invalidateLearnedCache()
                     prefsRepo.incrementTypingStats(wordsDelta = 1)
                 }
             }
@@ -530,24 +579,76 @@ class EncodalImeService :
     }
 
     private fun refreshPredictions(prefs: KeyboardPreferences? = null) {
+        val activePrefs = prefs ?: latestPrefs
+        val token = currentWordBuffer.toString()
+        val prev = previousCommittedWord
+        val activeLangs = activePrefs.activeLanguageCodes
+        val currentLangCode = activePrefs.currentLanguageCode
+        val autoCorrect = activePrefs.autoCorrectEnabled
+        val translit = activePrefs.transliterationEnabled
         predictionJob?.cancel()
         predictionJob = serviceScope.launch {
-            val activeLangs = prefs?.activeLanguageCodes ?: listOf("en_us")
-            val autoCorrect = prefs?.autoCorrectEnabled ?: true
-            val translit = prefs?.transliterationEnabled ?: true
-            predictionsState = predictionEngine.predict(
-                currentToken = currentWordBuffer.toString(),
-                previousWord = previousCommittedWord,
-                activeLanguageCodes = activeLangs,
-                autoCorrectEnabled = autoCorrect,
-                transliterationEnabled = translit
-            )
+            val next = withContext(Dispatchers.Default) {
+                predictionEngine.predict(
+                    currentToken = token,
+                    previousWord = prev,
+                    activeLanguageCodes = activeLangs,
+                    autoCorrectEnabled = autoCorrect,
+                    transliterationEnabled = translit,
+                    currentLanguageCode = currentLangCode
+                )
+            }
+            predictionsState = next
+
+            if (token.length >= 2 && activeLangs.size > 1) {
+                val primaryPrefix = currentLangCode.substringBefore("_").lowercase()
+                val secondaryCode = activeLangs.firstOrNull {
+                    it.substringBefore("_").lowercase() != primaryPrefix
+                } ?: return@launch
+                val secondaryPrefixes = activeLangs
+                    .map { it.substringBefore("_").lowercase() }
+                    .filter { it != primaryPrefix }
+                    .distinct()
+                if (!predictionEngine.hasBilingualMatchForToken(token, secondaryPrefixes, primaryPrefix)) {
+                    val sourceName = LanguageCatalog.getByCode(currentLangCode).displayName
+                    val targetName = LanguageCatalog.getByCode(secondaryCode).displayName
+                    val instantCached = aiRepo.getCachedWordTranslation(token, targetName)
+                    if (instantCached != null &&
+                        !instantCached.equals(next.center, ignoreCase = true) &&
+                        !instantCached.equals(next.left, ignoreCase = true)
+                    ) {
+                        predictionsState = next.copy(right = instantCached)
+                    } else {
+                        delay(220L)
+                        val translated = aiRepo.translateSingleWordCached(token, targetName, sourceName)
+                        if (!translated.isNullOrBlank() &&
+                            !translated.equals(next.center, ignoreCase = true) &&
+                            !translated.equals(next.left, ignoreCase = true)
+                        ) {
+                            predictionsState = next.copy(right = translated)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleEditorPreviewSync(immediate: Boolean = false) {
+        previewSyncJob?.cancel()
+        if (immediate) {
+            syncEditorPreview()
+            return
+        }
+        previewSyncJob = serviceScope.launch {
+            delay(150L)
+            syncEditorPreview()
         }
     }
 
     private fun syncEditorPreview() {
-        val before = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
-        val after = currentInputConnection?.getTextAfterCursor(200, 0)?.toString().orEmpty()
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(200, 0)?.toString().orEmpty()
         currentEditorPreview = before + after
     }
 

@@ -22,6 +22,11 @@ data class PredictionResult(
 class PredictionAndSwipeEngine(
     private val localRepo: SwiftKeyLocalRepository
 ) {
+    @Volatile
+    private var cachedLearnedWords: List<String> = emptyList()
+    @Volatile
+    private var lastCacheRefreshMs: Long = 0L
+
     private val emojiKeywordMap: Map<String, String> by lazy {
         buildMap {
             for (entry in EmojiAndGifCatalog.emojis) {
@@ -75,8 +80,210 @@ class PredictionAndSwipeEngine(
         "pl" to listOf(
             "cześć", "dziękuję", "proszę", "dobrze", "świetnie", "dzisiaj", "jutro", "kawa", "przyjaciel",
             "praca", "klawiatura", "szybko", "tak", "nie"
+        ),
+        "ur" to listOf(
+            "السلام", "سلام", "ہیلو", "شکریہ", "آپ", "میں", "کیا", "کیسے", "ہیں", "ہے", "ہوں",
+            "ٹھیک", "اچھا", "بہت", "خوب", "ہاں", "جی", "نہیں", "دوست", "بھائی", "گھر", "کام",
+            "وقت", "آج", "کل", "صبح", "رات", "محبت", "پیار", "خوش", "مدد", "پانی", "کھانا",
+            "نام", "کہاں", "کب", "کیوں", "کون", "پاکستان", "اردو", "خدا حافظ", "انشاءاللہ",
+            "ماشاءاللہ", "معاف کیجیے", "براہ کرم", "خوش آمدید", "زبردست"
         )
     )
+
+    private val bilingualWordMapByLang: Map<String, Map<String, String>> = mapOf(
+        "ur" to mapOf(
+            "hello" to "ہیلو",
+            "hi" to "سلام",
+            "hey" to "ہیلو",
+            "thanks" to "شکریہ",
+            "thank" to "شکریہ",
+            "sorry" to "معاف کیجیے",
+            "please" to "براہ کرم",
+            "yes" to "ہاں",
+            "no" to "نہیں",
+            "ok" to "ٹھیک ہے",
+            "okay" to "ٹھیک ہے",
+            "good" to "اچھا",
+            "great" to "زبردست",
+            "awesome" to "شاندار",
+            "amazing" to "لاجواب",
+            "bad" to "برا",
+            "morning" to "صبح",
+            "evening" to "شام",
+            "night" to "رات",
+            "today" to "آج",
+            "tomorrow" to "کل",
+            "yesterday" to "کل",
+            "now" to "اب",
+            "later" to "بعد میں",
+            "soon" to "جلد",
+            "time" to "وقت",
+            "day" to "دن",
+            "week" to "ہفتہ",
+            "month" to "مہینہ",
+            "year" to "سال",
+            "how" to "کیسے",
+            "what" to "کیا",
+            "where" to "کہاں",
+            "when" to "کب",
+            "why" to "کیوں",
+            "who" to "کون",
+            "i" to "میں",
+            "me" to "مجھے",
+            "my" to "میرا",
+            "you" to "آپ",
+            "your" to "آپ کا",
+            "we" to "ہم",
+            "they" to "وہ",
+            "love" to "محبت",
+            "like" to "پسند",
+            "friend" to "دوست",
+            "family" to "خاندان",
+            "brother" to "بھائی",
+            "sister" to "بہن",
+            "mother" to "ماں",
+            "father" to "والد",
+            "home" to "گھر",
+            "house" to "گھر",
+            "work" to "کام",
+            "office" to "دفتر",
+            "school" to "اسکول",
+            "water" to "پانی",
+            "food" to "کھانا",
+            "coffee" to "کافی",
+            "tea" to "چائے",
+            "lunch" to "دوپہر کا کھانا",
+            "dinner" to "رات کا کھانا",
+            "happy" to "خوش",
+            "sad" to "اداس",
+            "ready" to "تیار",
+            "help" to "مدد",
+            "come" to "آؤ",
+            "go" to "جاؤ",
+            "going" to "جا رہا",
+            "wait" to "رکو",
+            "look" to "دیکھو",
+            "think" to "سوچو",
+            "know" to "جانتا",
+            "want" to "چاہیے",
+            "give" to "دو",
+            "take" to "لو",
+            "make" to "بناؤ",
+            "new" to "نیا",
+            "old" to "پرانا",
+            "big" to "بڑا",
+            "small" to "چھوٹا",
+            "quick" to "تیز",
+            "fast" to "تیز",
+            "nice" to "اچھا",
+            "cool" to "زبردست",
+            "funny" to "مزاحیہ",
+            "beautiful" to "خوبصورت",
+            "peace" to "امن",
+            "welcome" to "خوش آمدید",
+            "bye" to "خدا حافظ",
+            "goodbye" to "خدا حافظ",
+            "name" to "نام",
+            "phone" to "فون",
+            "message" to "پیغام",
+            "email" to "ای میل",
+            "photo" to "تصویر",
+            "camera" to "کیمرہ",
+            "keyboard" to "کی بورڈ",
+            "language" to "زبان",
+            "urdu" to "اردو",
+            "english" to "انگریزی",
+            "pakistan" to "پاکستان",
+            "allah" to "اللہ",
+            "god" to "اللہ",
+            "meeting" to "ملاقات",
+            "project" to "منصوبہ",
+            "update" to "اپ ڈیٹ",
+            "design" to "ڈیزائن",
+            "weekend" to "ہفتے کا آخر",
+            "sure" to "ضرور",
+            "perfect" to "بہترین"
+        ),
+        "es" to mapOf(
+            "hello" to "hola", "hi" to "hola", "thanks" to "gracias", "thank" to "gracias",
+            "sorry" to "perdón", "please" to "por favor", "yes" to "sí", "no" to "no",
+            "good" to "bueno", "morning" to "mañana", "night" to "noche", "love" to "amor",
+            "friend" to "amigo", "family" to "familia", "home" to "casa", "work" to "trabajo",
+            "water" to "agua", "food" to "comida", "time" to "tiempo", "today" to "hoy",
+            "tomorrow" to "mañana", "happy" to "feliz", "welcome" to "bienvenido", "bye" to "adiós",
+            "help" to "ayuda", "name" to "nombre", "how" to "cómo", "what" to "qué"
+        ),
+        "ar" to mapOf(
+            "hello" to "مرحبا", "hi" to "أهلا", "thanks" to "شكرا", "thank" to "شكرا",
+            "sorry" to "آسف", "please" to "من فضلك", "yes" to "نعم", "no" to "لا",
+            "good" to "جيد", "morning" to "صباح", "night" to "ليلة", "love" to "حب",
+            "friend" to "صديق", "family" to "عائلة", "home" to "بيت", "work" to "عمل",
+            "water" to "ماء", "food" to "طعام", "time" to "وقت", "today" to "اليوم",
+            "tomorrow" to "غدا", "happy" to "سعيد", "welcome" to "أهلا وسهلا", "bye" to "مع السلامة",
+            "help" to "مساعدة", "name" to "اسم", "how" to "كيف", "what" to "ماذا"
+        ),
+        "hi" to mapOf(
+            "hello" to "नमस्ते", "hi" to "नमस्ते", "thanks" to "धन्यवाद", "thank" to "धन्यवाद",
+            "sorry" to "माफ़ करें", "please" to "कृपया", "yes" to "हाँ", "no" to "नहीं",
+            "good" to "अच्छा", "morning" to "सुबह", "night" to "रात", "love" to "प्यार",
+            "friend" to "दोस्त", "family" to "परिवार", "home" to "घर", "work" to "काम",
+            "water" to "पानी", "food" to "खाना", "time" to "समय", "today" to "आज",
+            "tomorrow" to "कल", "happy" to "खुश", "welcome" to "स्वागत", "bye" to "अलविदा",
+            "help" to "मदद", "name" to "नाम", "how" to "कैसे", "what" to "क्या"
+        ),
+        "fr" to mapOf(
+            "hello" to "bonjour", "hi" to "salut", "thanks" to "merci", "sorry" to "pardon",
+            "please" to "s'il vous plaît", "yes" to "oui", "no" to "non", "good" to "bon",
+            "morning" to "matin", "night" to "nuit", "love" to "amour", "friend" to "ami",
+            "water" to "eau", "food" to "nourriture", "today" to "aujourd'hui", "tomorrow" to "demain",
+            "happy" to "heureux", "welcome" to "bienvenue", "bye" to "au revoir", "help" to "aide"
+        ),
+        "de" to mapOf(
+            "hello" to "hallo", "hi" to "hallo", "thanks" to "danke", "sorry" to "entschuldigung",
+            "please" to "bitte", "yes" to "ja", "no" to "nein", "good" to "gut",
+            "morning" to "morgen", "night" to "nacht", "love" to "liebe", "friend" to "freund",
+            "water" to "wasser", "food" to "essen", "today" to "heute", "tomorrow" to "morgen",
+            "happy" to "glücklich", "welcome" to "willkommen", "bye" to "tschüss", "help" to "hilfe"
+        ),
+        "tr" to mapOf(
+            "hello" to "merhaba", "hi" to "selam", "thanks" to "teşekkürler", "sorry" to "özür",
+            "please" to "lütfen", "yes" to "evet", "no" to "hayır", "good" to "iyi",
+            "morning" to "sabah", "night" to "gece", "love" to "aşk", "friend" to "arkadaş",
+            "water" to "su", "food" to "yemek", "today" to "bugün", "tomorrow" to "yarın",
+            "happy" to "mutlu", "welcome" to "hoş geldiniz", "bye" to "hoşça kal", "help" to "yardım"
+        ),
+        "pt" to mapOf(
+            "hello" to "olá", "hi" to "oi", "thanks" to "obrigado", "sorry" to "desculpa",
+            "please" to "por favor", "yes" to "sim", "no" to "não", "good" to "bom",
+            "morning" to "manhã", "night" to "noite", "love" to "amor", "friend" to "amigo",
+            "water" to "água", "food" to "comida", "today" to "hoje", "tomorrow" to "amanhã",
+            "happy" to "feliz", "welcome" to "bem-vindo", "bye" to "tchau", "help" to "ajuda"
+        ),
+        "it" to mapOf(
+            "hello" to "ciao", "hi" to "ciao", "thanks" to "grazie", "sorry" to "scusa",
+            "please" to "per favore", "yes" to "sì", "no" to "no", "good" to "buono",
+            "morning" to "mattina", "night" to "notte", "love" to "amore", "friend" to "amico",
+            "water" to "acqua", "food" to "cibo", "today" to "oggi", "tomorrow" to "domani",
+            "happy" to "felice", "welcome" to "benvenuto", "bye" to "arrivederci", "help" to "aiuto"
+        ),
+        "ru" to mapOf(
+            "hello" to "привет", "hi" to "привет", "thanks" to "спасибо", "sorry" to "извини",
+            "please" to "пожалуйста", "yes" to "да", "no" to "нет", "good" to "хорошо",
+            "morning" to "утро", "night" to "ночь", "love" to "любовь", "friend" to "друг",
+            "water" to "вода", "food" to "еда", "today" to "сегодня", "tomorrow" to "завтра",
+            "happy" to "счастливый", "welcome" to "добро пожаловать", "bye" to "пока", "help" to "помощь"
+        )
+    )
+
+    private val reverseNativeToEnglishMap: Map<String, String> by lazy {
+        buildMap {
+            for ((_, langMap) in bilingualWordMapByLang) {
+                for ((eng, nativeWord) in langMap) {
+                    putIfAbsent(nativeWord.lowercase(), eng.replaceFirstChar { it.uppercase() })
+                }
+            }
+        }
+    }
 
     private val nextWordStarterMap: Map<String, List<String>> = mapOf(
         "how" to listOf("are", "is", "about"),
@@ -144,6 +351,11 @@ class PredictionAndSwipeEngine(
             "khush" to listOf("خوش"),
             "bohat" to listOf("بہت"),
             "bahut" to listOf("بہت"),
+            "hello" to listOf("ہیلو", "سلام"),
+            "thanks" to listOf("شکریہ"),
+            "sorry" to listOf("معاف کیجیے"),
+            "welcome" to listOf("خوش آمدید"),
+            "bye" to listOf("خدا حافظ"),
             "chalo" to listOf("چلو")
         ),
         "ar" to mapOf(
@@ -310,17 +522,32 @@ class PredictionAndSwipeEngine(
         }
     }
 
+    fun invalidateLearnedCache() {
+        lastCacheRefreshMs = 0L
+    }
+
     suspend fun predict(
         currentToken: String,
         previousWord: String?,
         activeLanguageCodes: List<String>,
         autoCorrectEnabled: Boolean,
-        transliterationEnabled: Boolean = false
+        transliterationEnabled: Boolean = false,
+        currentLanguageCode: String = activeLanguageCodes.firstOrNull() ?: "en_us"
     ): PredictionResult {
         val token = currentToken.trim()
-        val langPrefixes = activeLanguageCodes.map { it.substringBefore("_") }.distinct()
-        val lexicon = langPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
-            .ifEmpty { coreWordsByLang["en"].orEmpty() }
+        val langPrefixes = activeLanguageCodes.map { it.substringBefore("_").lowercase() }.distinct()
+        val primaryPrefix = currentLanguageCode.substringBefore("_").lowercase()
+        val secondaryPrefixes = langPrefixes.filter { it != primaryPrefix }
+
+        val primaryLexicon = coreWordsByLang[primaryPrefix] ?: coreWordsByLang["en"].orEmpty()
+        val secondaryLexicon = secondaryPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
+        val lexicon = (primaryLexicon + secondaryLexicon).distinct()
+
+        val now = System.currentTimeMillis()
+        if (now - lastCacheRefreshMs > 2500L) {
+            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 150).map { it.word }
+            lastCacheRefreshMs = now
+        }
 
         if (token.isEmpty()) {
             val prev = previousWord?.trim()?.lowercase().orEmpty()
@@ -328,60 +555,114 @@ class PredictionAndSwipeEngine(
                 localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }
             } else emptyList()
             val starterNext = nextWordStarterMap[prev].orEmpty()
-            val translitDefaults = if (transliterationEnabled) {
-                when {
-                    "ur" in langPrefixes || "ar" in langPrefixes -> listOf("السلام", "میں", "آپ")
-                    "hi" in langPrefixes -> listOf("नमस्ते", "मैं", "आप")
-                    else -> emptyList()
+            val secondaryStarter = secondaryPrefixes.mapNotNull { sec ->
+                when (sec) {
+                    "ur", "ar" -> "السلام"
+                    "hi" -> "नमस्ते"
+                    "es" -> "Hola"
+                    "fr" -> "Bonjour"
+                    "de" -> "Hallo"
+                    "tr" -> "Merhaba"
+                    "pt" -> "Olá"
+                    "it" -> "Ciao"
+                    "ru" -> "Привет"
+                    else -> coreWordsByLang[sec]?.firstOrNull()?.replaceFirstChar { it.uppercase() }
                 }
-            } else emptyList()
-            val defaults = translitDefaults + listOf("I", "The", "Hey")
-            val merged = (learnedNext + starterNext + defaults).distinct()
+            }.firstOrNull()
+            val primaryDefaults = when (primaryPrefix) {
+                "ur", "ar" -> listOf("السلام", "میں", "آپ")
+                "hi" -> listOf("नमस्ते", "मैं", "आप")
+                else -> listOf("I", "The", "Hey")
+            }
+            val merged = (learnedNext + starterNext + primaryDefaults).distinct()
             val emojiHint = suggestEmoji(prev)
+            val rightSlot = if (secondaryStarter != null &&
+                !secondaryStarter.equals(merged.getOrElse(0) { "" }, ignoreCase = true) &&
+                !secondaryStarter.equals(merged.getOrElse(1) { "" }, ignoreCase = true)
+            ) {
+                secondaryStarter
+            } else {
+                merged.getOrElse(2) { "Hey" }
+            }
             return PredictionResult(
                 left = merged.getOrElse(1) { "The" },
                 center = merged.getOrElse(0) { "I" },
-                right = merged.getOrElse(2) { "Hey" },
+                right = rightSlot,
                 emojiHint = emojiHint,
                 isAutocorrectCenter = false
             )
         }
 
         val lower = token.lowercase()
+        val learnedPrefixMatches = cachedLearnedWords
+            .filter { it.startsWith(lower, ignoreCase = true) }
+            .take(6)
+        val primaryPrefixMatches = primaryLexicon.filter { it.startsWith(lower) }
+        val secondaryPrefixMatches = secondaryLexicon.filter { it.startsWith(lower) }
+        val lexiconPrefixMatches = (primaryPrefixMatches + secondaryPrefixMatches).distinct()
+        val exactPrimaryMatch = (learnedPrefixMatches + primaryPrefixMatches)
+            .firstOrNull { it.equals(lower, ignoreCase = true) }
+        val exactMatch = exactPrimaryMatch
+            ?: lexiconPrefixMatches.firstOrNull { it.equals(lower, ignoreCase = true) }
+
         val translitCandidates = if (transliterationEnabled) {
             findTransliterations(lower, langPrefixes)
         } else emptyList()
 
-        val learnedPrefixMatches = localRepo.queryLearnedPrefix(lower, limit = 6).map { it.word }
-        val lexiconPrefixMatches = lexicon.filter { it.startsWith(lower) }
-        val exactMatch = (learnedPrefixMatches + lexicon).firstOrNull { it.equals(lower, ignoreCase = true) }
-
-        val fuzzyMatches = if (exactMatch == null && lower.length >= 2) {
+        val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && lexiconPrefixMatches.size < 3) {
             lexicon
+                .asSequence()
+                .filter { abs(it.length - lower.length) <= 2 }
                 .map { candidate -> candidate to editDistance(lower, candidate) }
-                .filter { (candidate, dist) ->
-                    dist <= 2 && abs(candidate.length - lower.length) <= 2
-                }
+                .filter { (_, dist) -> dist <= 2 }
                 .sortedBy { it.second }
+                .take(4)
                 .map { it.first }
+                .toList()
         } else emptyList()
 
-        val candidates = (translitCandidates + learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches).distinct()
+        val bestLookupKey = (exactPrimaryMatch ?: primaryPrefixMatches.firstOrNull() ?: lower).lowercase()
+        val bilingualMatches = findBilingualSuggestions(
+            typedLower = lower,
+            lookupWordLower = bestLookupKey,
+            primaryPrefix = primaryPrefix,
+            secondaryPrefixes = secondaryPrefixes
+        )
+
+        val candidates = (learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches).distinct()
+
+        // If user is typing a real English/primary word (e.g., "Hello"), keep center as the primary word
+        // and surface Urdu / second-language translation directly in the suggestion bar!
+        // If user typed Roman transliteration (e.g., "salam", "shukriya"), keep transliteration in center.
+        val preferTranslitCenter = translitCandidates.isNotEmpty() && exactPrimaryMatch == null
 
         val center = when {
-            translitCandidates.isNotEmpty() -> translitCandidates.first()
+            preferTranslitCenter -> translitCandidates.first()
             exactMatch != null -> preserveCase(token, exactMatch)
             autoCorrectEnabled && candidates.isNotEmpty() -> preserveCase(token, candidates.first())
             else -> token
         }
+
+        val secondarySuggestion = bilingualMatches.firstOrNull { !it.equals(center, ignoreCase = true) }
+            ?: translitCandidates.firstOrNull { !it.equals(center, ignoreCase = true) }
+
         val left = when {
-            translitCandidates.size >= 2 -> translitCandidates[1]
-            translitCandidates.isNotEmpty() -> token
-            exactMatch != null || candidates.isEmpty() -> token
-            else -> candidates.getOrElse(1) { token }
+            preferTranslitCenter -> translitCandidates.getOrNull(1)
+                ?.takeIf { !it.equals(center, ignoreCase = true) } ?: token
+            exactMatch != null -> candidates.firstOrNull {
+                !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
+            }?.let { preserveCase(token, it) } ?: token
+            candidates.isEmpty() -> token
+            else -> candidates.firstOrNull {
+                !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
+            } ?: token
         }
-        val right = candidates.firstOrNull { !it.equals(center, ignoreCase = true) && !it.equals(left, ignoreCase = true) }
-            ?: if (translitCandidates.isNotEmpty()) token else candidates.getOrElse(2) { token }
+
+        val right = secondarySuggestion
+            ?: candidates.firstOrNull {
+                !it.equals(center, ignoreCase = true) && !it.equals(left, ignoreCase = true)
+            }
+            ?: if (preferTranslitCenter) token else candidates.getOrElse(2) { token }
 
         val emojiHint = suggestEmoji(lower)
         return PredictionResult(
@@ -389,8 +670,37 @@ class PredictionAndSwipeEngine(
             center = center,
             right = right,
             emojiHint = emojiHint,
-            isAutocorrectCenter = (autoCorrectEnabled || translitCandidates.isNotEmpty()) && !center.equals(token, ignoreCase = true)
+            isAutocorrectCenter = (autoCorrectEnabled || preferTranslitCenter) && !center.equals(token, ignoreCase = true)
         )
+    }
+
+    fun hasBilingualMatchForToken(token: String, secondaryPrefixes: List<String>, primaryPrefix: String): Boolean {
+        val lower = token.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return findBilingualSuggestions(lower, lower, primaryPrefix, secondaryPrefixes).isNotEmpty()
+    }
+
+    private fun findBilingualSuggestions(
+        typedLower: String,
+        lookupWordLower: String,
+        primaryPrefix: String,
+        secondaryPrefixes: List<String>
+    ): List<String> {
+        if (secondaryPrefixes.isEmpty()) return emptyList()
+        val results = mutableListOf<String>()
+        for (sec in secondaryPrefixes) {
+            val map = bilingualWordMapByLang[sec]
+            if (map != null) {
+                map[typedLower]?.let { results.add(it) }
+                if (lookupWordLower != typedLower) {
+                    map[lookupWordLower]?.let { results.add(it) }
+                }
+            }
+            if (sec == "en" && primaryPrefix != "en") {
+                reverseNativeToEnglishMap[typedLower]?.let { results.add(it) }
+            }
+        }
+        return results.distinct()
     }
 
     private fun findTransliterations(lowerToken: String, langPrefixes: List<String>): List<String> {
@@ -492,18 +802,26 @@ class PredictionAndSwipeEngine(
     }
 
     private fun editDistance(a: String, b: String): Int {
-        val dp = Array(a.length + 1) { IntArray(b.length + 1) }
-        for (i in 0..a.length) dp[i][0] = i
-        for (j in 0..b.length) dp[0][j] = j
-        for (i in 1..a.length) {
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[i][j] = min(
-                    min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
-                    dp[i - 1][j - 1] + cost
-                )
+        val m = a.length
+        val n = b.length
+        if (m == 0) return n
+        if (n == 0) return m
+        var prev = IntArray(n + 1) { it }
+        var curr = IntArray(n + 1)
+        for (i in 1..m) {
+            curr[0] = i
+            val ca = a[i - 1]
+            for (j in 1..n) {
+                val cost = if (ca == b[j - 1]) 0 else 1
+                val del = prev[j] + 1
+                val ins = curr[j - 1] + 1
+                val sub = prev[j - 1] + cost
+                curr[j] = min(min(del, ins), sub)
             }
+            val tmp = prev
+            prev = curr
+            curr = tmp
         }
-        return dp[a.length][b.length]
+        return prev[n]
     }
 }

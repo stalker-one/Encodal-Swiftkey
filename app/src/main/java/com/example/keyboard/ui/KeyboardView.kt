@@ -1146,14 +1146,19 @@ private fun KeyboardKeyCap(
         modifier = modifier
             .onSizeChanged { keySize = it }
             .graphicsLayer {
-                scaleX = if (isPressed) 0.94f else 1f
-                scaleY = if (isPressed) 0.94f else 1f
+                val s = if (isPressed) 0.94f else 1f
+                scaleX = s
+                scaleY = s
             }
             .clip(KEY_SHAPE)
-            .background(if (isPressed) accentColor.copy(alpha = 0.24f) else bgColor)
+            .background(if (isPressed) accentColor.copy(alpha = 0.28f) else bgColor)
             .then(
                 if (showBorder) {
-                    Modifier.border(0.6.dp, textColor.copy(alpha = 0.14f), KEY_SHAPE)
+                    Modifier.border(
+                        width = if (isPressed) 1.dp else 0.6.dp,
+                        color = if (isPressed) accentColor.copy(alpha = 0.7f) else textColor.copy(alpha = 0.14f),
+                        shape = KEY_SHAPE
+                    )
                 } else Modifier
             )
             .pointerInput(Unit) {
@@ -1243,36 +1248,8 @@ private fun KeyboardKeyCap(
             modifier = Modifier.align(Alignment.Center)
         )
 
-        // Key-anchored quick press preview bubble directly above THIS key
-        if (showPressPreviewPopup && isPressed && !showVariantsPopup && label.length == 1) {
-            val yOffset = -(keySize.height + with(density) { 10.dp.roundToPx() })
-            Popup(
-                alignment = Alignment.TopCenter,
-                offset = IntOffset(0, yOffset),
-                properties = PopupProperties(focusable = false, clippingEnabled = false)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentColor,
-                    shadowElevation = 6.dp
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(44.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = Color.White,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
+        // Note: Single-tap feedback uses zero-latency in-key highlight (above) instead of creating
+        // a heavy Android PopupWindow per tap, preventing frame drops during fast typing.
         // Key-anchored long-press symbol variants popup right at THIS key ("same here not on top")
         if (showVariantsPopup && variants.isNotEmpty()) {
             val yOffset = -(keySize.height + with(density) { 14.dp.roundToPx() })
