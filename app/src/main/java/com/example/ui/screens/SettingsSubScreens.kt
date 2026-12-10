@@ -60,6 +60,7 @@ internal enum class SettingsSection {
     ACCOUNT,
     TYPING,
     EMOJI,
+    CLIPBOARD,
     RICH_INPUT,
     LAYOUT_KEYS,
     SOUND_VIBRATION,

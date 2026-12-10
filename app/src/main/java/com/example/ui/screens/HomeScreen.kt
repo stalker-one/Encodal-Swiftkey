@@ -100,6 +100,8 @@ fun HomeScreen(
     onConsumeStartResizeMode: () -> Unit = {},
     onNavigateToThemes: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
+    onNavigateToClipboardSettings: () -> Unit = onNavigateToSettings,
+    onNavigateToAiStudio: () -> Unit = {},
     onNavigateToLanguages: () -> Unit = {},
     onOpenUpdateModal: () -> Unit,
     onShowSnackbar: (String) -> Unit
@@ -111,6 +113,7 @@ fun HomeScreen(
     val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
     val predictions by viewModel.predictions.collectAsStateWithLifecycle()
     val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
+    val aiCreations by viewModel.aiCreations.collectAsStateWithLifecycle()
     val topLearnedEmojis by viewModel.topLearnedEmojis.collectAsStateWithLifecycle()
     val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
     val inlineCopilotOutput by viewModel.inlineCopilotOutput.collectAsStateWithLifecycle()
@@ -519,7 +522,7 @@ fun HomeScreen(
         }
 
         // Docked Live SwiftKey Keyboard Surface
-        val keyboardCallbacks = remember(prefs, userAccountLabel, context) {
+        val keyboardCallbacks = remember(userAccountLabel, context) {
             KeyboardCallbacks(
                 onKeyText = viewModel::onSandboxKeyText,
                 onBackspace = viewModel::onSandboxBackspace,
@@ -577,21 +580,40 @@ fun HomeScreen(
                 onToggleClipboardPin = viewModel::toggleClipboardPin,
                 onDeleteClipboard = viewModel::deleteClipboardItem,
                 onClearUnpinnedClipboard = viewModel::clearUnpinnedClipboard,
+                onAddClipboardClip = { clipText ->
+                    viewModel.saveCustomClipboardClip(clipText)
+                    onShowSnackbar("Clip saved")
+                },
+                onOpenClipboardSettings = onNavigateToClipboardSettings,
+                onOpenAiStudio = onNavigateToAiStudio,
+                onApplyAiCreationTheme = { entity ->
+                    viewModel.applySavedCreationAsTheme(entity)
+                    onShowSnackbar("Applied AI creation as keyboard theme")
+                },
+                onShareAiCreation = { entity ->
+                    viewModel.shareSavedCreation(context, entity.filePath)
+                },
                 onHeightChange = viewModel::setHeightScale,
                 onLayoutChange = viewModel::setLayoutMode,
                 onKeyRowPresetChange = viewModel::setKeyRowPreset,
-                onToggleNumberRow = { viewModel.updateToggles(showNumberRow = !prefs.showNumberRow) },
-                onToggleArrows = { viewModel.updateToggles(showArrowKeys = !prefs.showArrowKeys) },
-                onToggleQuickEmojiStrip = { viewModel.updateToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) },
+                onToggleNumberRow = {
+                    viewModel.updateToggles(showNumberRow = !viewModel.prefs.value.showNumberRow)
+                },
+                onToggleArrows = {
+                    viewModel.updateToggles(showArrowKeys = !viewModel.prefs.value.showArrowKeys)
+                },
+                onToggleQuickEmojiStrip = {
+                    viewModel.updateToggles(showQuickEmojiStrip = !viewModel.prefs.value.showQuickEmojiStrip)
+                },
                 onResizeDimensions = viewModel::setKeyboardSizeAndPosition,
                 onResetResizeDimensions = viewModel::resetKeyboardSizeAndPosition,
                 onToggleTransliteration = {
-                    val next = !prefs.transliterationEnabled
+                    val next = !viewModel.prefs.value.transliterationEnabled
                     viewModel.updateToggles(transliterationEnabled = next)
                     onShowSnackbar(if (next) "Transliteration (aあ) enabled" else "Transliteration disabled")
                 },
                 onToggleIncognito = {
-                    val next = !prefs.incognitoMode
+                    val next = !viewModel.prefs.value.incognitoMode
                     viewModel.updateToggles(incognitoMode = next)
                     onShowSnackbar(if (next) "Incognito mode enabled" else "Incognito mode off")
                 },
@@ -617,6 +639,7 @@ fun HomeScreen(
             isVoiceListening = isVoiceListening,
             letterRows = letterRows,
             externalResizeTrigger = resizeTrigger,
+            aiCreations = aiCreations,
             callbacks = keyboardCallbacks
         )
     }

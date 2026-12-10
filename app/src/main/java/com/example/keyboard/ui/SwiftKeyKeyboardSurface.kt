@@ -20,14 +20,23 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +63,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -109,6 +120,7 @@ import com.example.ai.ComposeFormat
 import com.example.ai.RewriteTone
 import com.example.ai.TextEnhancement
 import com.example.data.local.ClipboardItemEntity
+import com.example.data.local.SavedAiCreationEntity
 import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
@@ -159,6 +171,11 @@ data class KeyboardCallbacks(
     val onToggleClipboardPin: (ClipboardItemEntity) -> Unit,
     val onDeleteClipboard: (ClipboardItemEntity) -> Unit,
     val onClearUnpinnedClipboard: () -> Unit,
+    val onAddClipboardClip: (String) -> Unit = {},
+    val onOpenClipboardSettings: () -> Unit = {},
+    val onOpenAiStudio: () -> Unit = {},
+    val onApplyAiCreationTheme: (SavedAiCreationEntity) -> Unit = {},
+    val onShareAiCreation: (SavedAiCreationEntity) -> Unit = {},
     val onHeightChange: (Float) -> Unit,
     val onLayoutChange: (KeyboardLayoutMode) -> Unit,
     val onKeyRowPresetChange: (KeyRowPreset) -> Unit,
@@ -190,6 +207,9 @@ fun SwiftKeyKeyboardSurface(
     letterRows: List<List<String>>,
     callbacks: KeyboardCallbacks,
     externalResizeTrigger: Int = 0,
+    isSystemImeHost: Boolean = false,
+    aiCreations: List<SavedAiCreationEntity> = emptyList(),
+    onDismissKeyboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme: KeyboardThemeSpec = remember(prefs.activeThemeId) {
@@ -220,6 +240,7 @@ fun SwiftKeyKeyboardSurface(
     var showCopilotPopup by remember { mutableStateOf(false) }
     var copilotPopupTab by remember { mutableIntStateOf(0) }
     var editPanelInitialTab by remember { mutableIntStateOf(0) }
+    var emojiPanelInitialTab by remember { mutableIntStateOf(0) }
     var floatingOffset by remember { mutableStateOf(Offset.Zero) }
     var isInteractiveResizeActive by remember { mutableStateOf(false) }
 
@@ -239,22 +260,24 @@ fun SwiftKeyKeyboardSurface(
     var translatorTargetLang by remember { mutableStateOf(defaultSecondaryTarget) }
     var translatorPreferFreeGoogle by remember { mutableStateOf(false) }
     var liveTranslateBarEnabled by remember { mutableStateOf(false) }
+    var liveTranslateCustomInput by remember { mutableStateOf<String?>(null) }
+    val effectiveLiveTranslateText = liveTranslateCustomInput ?: currentEditorText
 
     val latestTranslateCallback by rememberUpdatedState(callbacks.onTranslateText)
     LaunchedEffect(
         liveTranslateBarEnabled,
         activePanel,
-        currentEditorText,
+        effectiveLiveTranslateText,
         translatorSourceLang,
         translatorTargetLang,
         translatorPreferFreeGoogle
     ) {
         val usingInlineTranslatorPanel = activePanel == KeyboardInlinePanel.TRANSLATOR ||
             (activePanel == KeyboardInlinePanel.TEXT_EDIT && editPanelInitialTab == 1)
-        if (liveTranslateBarEnabled && !usingInlineTranslatorPanel && currentEditorText.isNotBlank()) {
-            kotlinx.coroutines.delay(420)
+        if (liveTranslateBarEnabled && !usingInlineTranslatorPanel && effectiveLiveTranslateText.isNotBlank()) {
+            kotlinx.coroutines.delay(380)
             latestTranslateCallback(
-                currentEditorText,
+                effectiveLiveTranslateText,
                 translatorSourceLang,
                 translatorTargetLang,
                 translatorPreferFreeGoogle
@@ -332,8 +355,20 @@ fun SwiftKeyKeyboardSurface(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    if (isOneHanded) theme.bgStart.copy(alpha = 0.92f) else Color.Transparent
+                .then(
+                    if (isSystemImeHost && prefs.layoutMode != KeyboardLayoutMode.FLOATING) {
+                        Modifier
+                            .background(Brush.verticalGradient(listOf(theme.bgStart, theme.bgEnd)))
+                            .windowInsetsPadding(
+                                WindowInsets.navigationBars.union(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                                )
+                            )
+                    } else if (isOneHanded) {
+                        Modifier.background(theme.bgStart.copy(alpha = 0.92f))
+                    } else {
+                        Modifier
+                    }
                 )
         ) {
             // Side one-handed flip button
@@ -444,7 +479,7 @@ fun SwiftKeyKeyboardSurface(
                         )
                     }
 
-                    // SwiftKey Toolbar, Live Translation Strip & Prediction Bar
+                    // SwiftKey Toolbar, Floating Live Translation Strip & Prediction Bar
                     SwiftKeyTopBar(
                         theme = theme,
                         showToolbar = showToolbarStrip,
@@ -455,25 +490,45 @@ fun SwiftKeyKeyboardSurface(
                         currentEditorText = currentEditorText,
                         predictions = if (prefs.emojiPredictionsEnabled) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
+                        showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode,
+                        latestClipboardText = clipboardItems.firstOrNull()?.text,
                         liveTranslateEnabled = liveTranslateBarEnabled,
+                        translatorSourceLang = translatorSourceLang,
                         translatorTargetLang = translatorTargetLang,
+                        translatorPreferFreeGoogle = translatorPreferFreeGoogle,
+                        liveTranslateInputText = effectiveLiveTranslateText,
+                        hasCustomLiveTranslateDraft = liveTranslateCustomInput != null && liveTranslateCustomInput != currentEditorText,
                         liveTranslateOutput = copilotOutput,
                         liveTranslateLoading = copilotLoading,
                         liveTranslateError = copilotError,
-                        onApplyLiveTranslation = { translated ->
+                        onLiveTranslateInputChange = { liveTranslateCustomInput = it },
+                        onResetLiveTranslateDraft = { liveTranslateCustomInput = null },
+                        onSourceLangChange = { translatorSourceLang = it },
+                        onTargetLangChange = { translatorTargetLang = it },
+                        onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
+                        onTranslateNow = { text, src, tgt, preferFree ->
+                            callbacks.onTranslateText(text, src, tgt, preferFree)
+                        },
+                        onReplaceWithTranslation = { translated ->
                             triggerFeedback()
                             callbacks.onReplaceEditorText(translated)
                         },
-                        onDisableLiveTranslate = { liveTranslateBarEnabled = false },
+                        onInsertTranslation = { translated ->
+                            triggerFeedback()
+                            callbacks.onPasteClipboard(translated)
+                        },
+                        onDisableLiveTranslate = {
+                            liveTranslateBarEnabled = false
+                            liveTranslateCustomInput = null
+                        },
+                        onQuickPasteClipboard = { clipText ->
+                            triggerFeedback()
+                            callbacks.onPasteClipboard(clipText)
+                        },
                         onDisableIncognito = { callbacks.onToggleIncognito() },
                         onAddCustomWord = { word ->
                             triggerFeedback()
                             callbacks.onAddCustomWord(word)
-                        },
-                        onOpenTranslateInEditMenu = {
-                            showCopilotPopup = false
-                            editPanelInitialTab = 1
-                            activePanel = KeyboardInlinePanel.TEXT_EDIT
                         },
                         onToggleToolbar = { showToolbarStrip = !showToolbarStrip },
                         onPredictionClick = { word ->
@@ -516,7 +571,11 @@ fun SwiftKeyKeyboardSurface(
                                 }
                                 "translate" -> {
                                     showCopilotPopup = false
-                                    activePanel = if (activePanel == KeyboardInlinePanel.TRANSLATOR) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TRANSLATOR
+                                    activePanel = KeyboardInlinePanel.NONE
+                                    liveTranslateBarEnabled = !liveTranslateBarEnabled
+                                    if (!liveTranslateBarEnabled) {
+                                        liveTranslateCustomInput = null
+                                    }
                                 }
                                 "translit" -> callbacks.onToggleTransliteration()
                                 "edit" -> {
@@ -524,8 +583,14 @@ fun SwiftKeyKeyboardSurface(
                                     editPanelInitialTab = 0
                                     activePanel = if (activePanel == KeyboardInlinePanel.TEXT_EDIT) KeyboardInlinePanel.NONE else KeyboardInlinePanel.TEXT_EDIT
                                 }
-                                "emoji", "gif" -> {
+                                "emoji" -> {
                                     showCopilotPopup = false
+                                    emojiPanelInitialTab = 0
+                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
+                                }
+                                "gif" -> {
+                                    showCopilotPopup = false
+                                    emojiPanelInitialTab = 1
                                     activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
                                 }
                                 "clipboard" -> {
@@ -552,6 +617,10 @@ fun SwiftKeyKeyboardSurface(
                             theme = theme,
                             topLearnedEmojis = topLearnedEmojis,
                             longPressDelayMs = prefs.longPressDelayMs,
+                            initialTab = emojiPanelInitialTab,
+                            clipboardItems = clipboardItems,
+                            clipboardSingleColumn = prefs.clipboardSingleColumn,
+                            aiCreations = aiCreations,
                             onEmojiTap = {
                                 triggerFeedback()
                                 callbacks.onEmojiClick(it)
@@ -564,6 +633,17 @@ fun SwiftKeyKeyboardSurface(
                                 triggerFeedback()
                                 callbacks.onKeyText(it)
                             },
+                            onPasteClipboard = {
+                                triggerFeedback()
+                                callbacks.onPasteClipboard(it)
+                            },
+                            onToggleClipboardPin = callbacks.onToggleClipboardPin,
+                            onDeleteClipboard = callbacks.onDeleteClipboard,
+                            onAddCustomClip = callbacks.onAddClipboardClip,
+                            onOpenClipboardSettings = callbacks.onOpenClipboardSettings,
+                            onApplyAiCreationTheme = callbacks.onApplyAiCreationTheme,
+                            onShareAiCreation = callbacks.onShareAiCreation,
+                            onOpenAiStudio = callbacks.onOpenAiStudio,
                             onBackspace = {
                                 triggerFeedback()
                                 callbacks.onBackspace()
@@ -578,6 +658,7 @@ fun SwiftKeyKeyboardSurface(
                         KeyboardInlinePanel.CLIPBOARD -> ClipboardInlinePanel(
                             theme = theme,
                             items = clipboardItems,
+                            singleColumnView = prefs.clipboardSingleColumn,
                             onPasteItem = {
                                 triggerFeedback()
                                 callbacks.onPasteClipboard(it)
@@ -585,7 +666,9 @@ fun SwiftKeyKeyboardSurface(
                             },
                             onTogglePin = callbacks.onToggleClipboardPin,
                             onDeleteItem = callbacks.onDeleteClipboard,
+                            onAddClip = callbacks.onAddClipboardClip,
                             onClearUnpinned = callbacks.onClearUnpinnedClipboard,
+                            onOpenClipboardSettings = callbacks.onOpenClipboardSettings,
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
 
@@ -803,12 +886,39 @@ fun SwiftKeyKeyboardSurface(
                                 onBackspaceWord = callbacks.onBackspaceWord,
                                 onEnter = callbacks.onEnter,
                                 onSpace = callbacks.onSpace,
-                                onOpenEmojiPanel = { activePanel = KeyboardInlinePanel.EMOJI_GIF },
+                                onOpenEmojiPanel = {
+                                    emojiPanelInitialTab = 0
+                                    activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                },
                                 onCycleLanguage = callbacks.onCycleLanguage,
                                 onArrowKey = callbacks.onArrowKey,
                                 onSwipePathFinished = callbacks.onSwipePathFinished,
                                 onFeedback = ::triggerFeedback
                             )
+                        }
+                    }
+
+                    if (isSystemImeHost) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .background(theme.bgEnd)
+                                .padding(horizontal = 8.dp)
+                        ) {
+                            IconButton(
+                                onClick = onDismissKeyboard,
+                                modifier = Modifier.size(36.dp).testTag("kb_ime_dismiss")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Hide keyboard",
+                                    tint = theme.keyText.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -1013,16 +1123,29 @@ private fun SwiftKeyTopBar(
     currentEditorText: String,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
+    showLastClipOnPredictionBar: Boolean = false,
+    latestClipboardText: String? = null,
     liveTranslateEnabled: Boolean,
+    translatorSourceLang: String,
     translatorTargetLang: String,
+    translatorPreferFreeGoogle: Boolean,
+    liveTranslateInputText: String,
+    hasCustomLiveTranslateDraft: Boolean,
     liveTranslateOutput: String,
     liveTranslateLoading: Boolean,
     liveTranslateError: String?,
-    onApplyLiveTranslation: (String) -> Unit,
+    onLiveTranslateInputChange: (String) -> Unit,
+    onResetLiveTranslateDraft: () -> Unit,
+    onSourceLangChange: (String) -> Unit,
+    onTargetLangChange: (String) -> Unit,
+    onTogglePreferFreeGoogle: () -> Unit,
+    onTranslateNow: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit,
+    onReplaceWithTranslation: (String) -> Unit,
+    onInsertTranslation: (String) -> Unit,
     onDisableLiveTranslate: () -> Unit,
+    onQuickPasteClipboard: (String) -> Unit = {},
     onDisableIncognito: () -> Unit,
     onAddCustomWord: (String) -> Unit,
-    onOpenTranslateInEditMenu: () -> Unit,
     onToggleToolbar: () -> Unit,
     onPredictionClick: (String) -> Unit,
     onEmojiHintClick: (String) -> Unit,
@@ -1030,6 +1153,8 @@ private fun SwiftKeyTopBar(
 ) {
     var showQuickAddWordBar by remember { mutableStateOf(false) }
     var quickWordDraft by remember { mutableStateOf("") }
+    var pickingLangSlot by remember { mutableStateOf<String?>(null) } // "source" | "target" | null
+    var pickerSearchQuery by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -1121,97 +1246,358 @@ private fun SwiftKeyTopBar(
             }
         }
 
-        // Real-Time Top Bar Live Translation Strip (shown when pinned from Translate / Edit menu)
+        // Floating Real-Time Translator Strip directly above prediction bar (Screenshot 3:48)
         AnimatedVisibility(visible = liveTranslateEnabled) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(theme.specialKeyBg)
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .background(theme.barBg)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("kb_live_translate_strip")
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(theme.accent.copy(alpha = 0.22f))
-                        .clickable(onClick = onOpenTranslateInEditMenu)
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                // Row 1: Source Language  ⇄  Target Language  + Free/AI toggle + Replace/Insert
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = translatorTargetLang.substringBefore(" ("),
-                        color = theme.accent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        liveTranslateLoading && liveTranslateOutput.isBlank() -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = theme.accent)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Translating live...", color = theme.keyText.copy(alpha = 0.7f), fontSize = 11.5.sp)
-                            }
-                        }
-                        !liveTranslateError.isNullOrBlank() && liveTranslateOutput.isBlank() -> {
-                            Text(
-                                text = liveTranslateError,
-                                color = Color(0xFFFCA5A5),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        liveTranslateOutput.isNotBlank() -> {
-                            Text(
-                                text = liveTranslateOutput,
-                                color = theme.keyText,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = "Type on keyboard for real-time translation...",
-                                color = theme.keyText.copy(alpha = 0.55f),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (liveTranslateOutput.isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(theme.accent)
-                            .clickable { onApplyLiveTranslation(liveTranslateOutput) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .testTag("kb_live_translate_apply")
+                            .clickable {
+                                pickerSearchQuery = ""
+                                pickingLangSlot = if (pickingLangSlot == "source") null else "source"
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("kb_live_src_lang")
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("Apply", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = translatorSourceLang.substringBefore(" ("),
+                            color = if (pickingLangSlot == "source") theme.accent else theme.keyText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    IconButton(
+                        onClick = {
+                            val newSrc = if (translatorSourceLang != "Auto-Detect") translatorTargetLang else "English (US)"
+                            val newTgt = if (translatorSourceLang != "Auto-Detect") translatorSourceLang else translatorTargetLang
+                            onSourceLangChange(newSrc)
+                            onTargetLangChange(newTgt)
+                            if (liveTranslateInputText.isNotBlank()) {
+                                onTranslateNow(liveTranslateInputText, newSrc, newTgt, translatorPreferFreeGoogle)
+                            }
+                        },
+                        modifier = Modifier.size(30.dp).testTag("kb_live_swap_langs")
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages", tint = theme.keyText, modifier = Modifier.size(18.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.specialKeyBg)
+                            .clickable(onClick = onTogglePreferFreeGoogle)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .testTag("kb_live_engine_toggle")
+                    ) {
+                        Text(
+                            text = if (translatorPreferFreeGoogle) "Free" else "AI",
+                            color = theme.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                pickerSearchQuery = ""
+                                pickingLangSlot = if (pickingLangSlot == "target") null else "target"
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("kb_live_tgt_lang")
+                    ) {
+                        Text(
+                            text = translatorTargetLang.substringBefore(" ("),
+                            color = if (pickingLangSlot == "target") theme.accent else theme.keyText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close live translation bar",
-                    tint = theme.keyText.copy(alpha = 0.65f),
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable(onClick = onDisableLiveTranslate)
-                        .testTag("kb_live_translate_close")
-                )
+
+                // Expandable Inline 700+ Language Picker
+                AnimatedVisibility(visible = pickingLangSlot != null) {
+                    val pickerLangs = remember(pickerSearchQuery) {
+                        val base = LanguageCatalog.allLanguages
+                        val q = pickerSearchQuery.trim()
+                        if (q.isEmpty()) base.take(100)
+                        else base.filter {
+                            it.displayName.contains(q, ignoreCase = true) ||
+                                it.nativeName.contains(q, ignoreCase = true) ||
+                                it.code.contains(q, ignoreCase = true)
+                        }.take(100)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(152.dp)
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(theme.specialKeyBg)
+                            .padding(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.keyBg)
+                                .padding(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = theme.specialKeyText, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (pickerSearchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search ${LanguageCatalog.allLanguages.size}+ languages...",
+                                        color = theme.keyText.copy(alpha = 0.5f),
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                BasicTextField(
+                                    value = pickerSearchQuery,
+                                    onValueChange = { pickerSearchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = theme.keyText, fontSize = 11.5.sp),
+                                    cursorBrush = SolidColor(theme.accent),
+                                    modifier = Modifier.fillMaxWidth().testTag("kb_live_lang_search")
+                                )
+                            }
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close language picker",
+                                tint = theme.keyText.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp).clickable { pickingLangSlot = null }
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            if (pickingLangSlot == "source" && pickerSearchQuery.isBlank()) {
+                                item(key = "__live_auto__") {
+                                    Text(
+                                        text = "Auto-Detect Language",
+                                        color = theme.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(theme.keyBg)
+                                            .clickable {
+                                                onSourceLangChange("Auto-Detect")
+                                                pickingLangSlot = null
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            items(pickerLangs, key = { it.code }) { lang ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(theme.keyBg)
+                                        .clickable {
+                                            val nextSrc = if (pickingLangSlot == "source") lang.displayName else translatorSourceLang
+                                            val nextTgt = if (pickingLangSlot == "target") lang.displayName else translatorTargetLang
+                                            if (pickingLangSlot == "source") onSourceLangChange(lang.displayName)
+                                            else onTargetLangChange(lang.displayName)
+                                            pickingLangSlot = null
+                                            if (liveTranslateInputText.isNotBlank()) {
+                                                onTranslateNow(liveTranslateInputText, nextSrc, nextTgt, translatorPreferFreeGoogle)
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(lang.displayName, color = theme.keyText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    Text(lang.nativeName, color = theme.keyText.copy(alpha = 0.55f), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                // Row 2: <  |  [Pencil  Type to translate] rounded pill
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconButton(
+                        onClick = {
+                            pickingLangSlot = null
+                            onDisableLiveTranslate()
+                        },
+                        modifier = Modifier.size(34.dp).testTag("kb_live_translate_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Close live translator",
+                            tint = theme.keyText,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(theme.keyBg)
+                            .border(0.8.dp, theme.keyText.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = theme.specialKeyText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (liveTranslateInputText.isEmpty()) {
+                                Text(
+                                    text = "Type to translate",
+                                    color = theme.keyText.copy(alpha = 0.52f),
+                                    fontSize = 13.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = liveTranslateInputText,
+                                onValueChange = onLiveTranslateInputChange,
+                                singleLine = true,
+                                textStyle = TextStyle(color = theme.keyText, fontSize = 13.sp),
+                                cursorBrush = SolidColor(theme.accent),
+                                modifier = Modifier.fillMaxWidth().testTag("kb_live_translate_input")
+                            )
+                        }
+                        if (hasCustomLiveTranslateDraft) {
+                            Icon(
+                                Icons.Default.Sync,
+                                contentDescription = "Sync from editor",
+                                tint = theme.accent,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(15.dp)
+                                    .clickable(onClick = onResetLiveTranslateDraft)
+                            )
+                        }
+                        if (liveTranslateInputText.isNotEmpty()) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear translation input",
+                                tint = theme.keyText.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable { onLiveTranslateInputChange("") }
+                            )
+                        }
+                    }
+                }
+
+                // Compact Live Result Output Strip with Replace / Insert
+                if (liveTranslateLoading || !liveTranslateError.isNullOrBlank() || liveTranslateOutput.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.specialKeyBg)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            when {
+                                liveTranslateLoading && liveTranslateOutput.isBlank() -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = theme.accent)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Translating...", color = theme.keyText.copy(alpha = 0.7f), fontSize = 11.5.sp)
+                                    }
+                                }
+                                !liveTranslateError.isNullOrBlank() && liveTranslateOutput.isBlank() -> {
+                                    Text(
+                                        text = liveTranslateError,
+                                        color = Color(0xFFFCA5A5),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = liveTranslateOutput,
+                                        color = theme.keyText,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (liveTranslateOutput.isNotBlank()) {
+                            Text(
+                                text = "Replace",
+                                color = theme.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(theme.keyBg)
+                                    .clickable { onReplaceWithTranslation(liveTranslateOutput) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("kb_live_translate_apply")
+                            )
+                            Text(
+                                text = "Insert",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(theme.accent)
+                                    .clickable { onInsertTranslation(liveTranslateOutput) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("kb_live_translate_insert")
+                            )
+                        }
+                    }
+                }
             }
         }
-        // Row 1: Predictions Strip matching Screenshot 6 (Chevron | Left | Center | Right | Emoji/Mic | [+])
+        // Row 1: Predictions Strip matching Screenshot (Chevron | Left | Center | Right | QuickPaste | EmojiHint | [+])
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1253,6 +1639,29 @@ private fun SwiftKeyTopBar(
                 modifier = Modifier.weight(1f).testTag("kb_pred_right"),
                 onClick = { onPredictionClick(predictions.right) }
             )
+
+            if (showLastClipOnPredictionBar && !latestClipboardText.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.specialKeyBg)
+                        .clickable { onQuickPasteClipboard(latestClipboardText) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("kb_pred_quick_paste")
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = "Quick paste last clip", tint = theme.accent, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = latestClipboardText.replace('\n', ' ').take(12),
+                        color = theme.keyText,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             if (!predictions.emojiHint.isNullOrBlank()) {
                 Box(
@@ -1321,6 +1730,7 @@ private fun SwiftKeyTopBar(
                                 .background(
                                     when {
                                         id == "translit" && transliterationEnabled -> theme.accent.copy(alpha = 0.2f)
+                                        id == "translate" && liveTranslateEnabled -> theme.accent.copy(alpha = 0.22f)
                                         id == "copilot" && isCopilotPopupOpen -> theme.accent.copy(alpha = 0.34f)
                                         id == "copilot" -> theme.accent.copy(alpha = 0.16f)
                                         else -> Color.Transparent
@@ -1357,6 +1767,7 @@ private fun SwiftKeyTopBar(
                                     contentDescription = label,
                                     tint = when {
                                         id == "copilot" -> theme.accent
+                                        id == "translate" && liveTranslateEnabled -> theme.accent
                                         id == "voice" && isVoiceListening -> Color(0xFFEF4444)
                                         else -> theme.specialKeyText
                                     },

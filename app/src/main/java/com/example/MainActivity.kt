@@ -100,17 +100,18 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         val initialTab = intent?.getStringExtra("open_tab")
+        val initialSection = intent?.getStringExtra("open_section")
 
         setContent {
             EncodalSwiftKeyTheme {
-                AppContent(initialRoute = initialTab)
+                AppContent(initialRoute = initialTab, initialSection = initialSection)
             }
         }
     }
 }
 
 @Composable
-private fun AppContent(initialRoute: String?) {
+private fun AppContent(initialRoute: String?, initialSection: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsRepo = remember(context) {
@@ -130,6 +131,7 @@ private fun AppContent(initialRoute: String?) {
         val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
         EncodalSwiftKeyApp(
             initialRoute = initialRoute,
+            initialSection = initialSection,
             currentUser = null,
             isFirebaseAvailable = false,
             viewModel = swiftKeyViewModel,
@@ -191,6 +193,7 @@ private fun AppContent(initialRoute: String?) {
         val swiftKeyViewModel: SwiftKeyViewModel = viewModel()
         EncodalSwiftKeyApp(
             initialRoute = initialRoute,
+            initialSection = initialSection,
             currentUser = null,
             isFirebaseAvailable = true,
             viewModel = swiftKeyViewModel,
@@ -209,6 +212,7 @@ private fun AppContent(initialRoute: String?) {
             )
             EncodalSwiftKeyApp(
                 initialRoute = initialRoute,
+                initialSection = initialSection,
                 currentUser = signedInUser,
                 isFirebaseAvailable = true,
                 viewModel = swiftKeyViewModel,
@@ -232,6 +236,7 @@ private fun AppContent(initialRoute: String?) {
 @Composable
 private fun EncodalSwiftKeyApp(
     initialRoute: String?,
+    initialSection: String?,
     currentUser: FirebaseUser?,
     isFirebaseAvailable: Boolean,
     viewModel: SwiftKeyViewModel,
@@ -248,6 +253,7 @@ private fun EncodalSwiftKeyApp(
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
     var launchHomeInResizeMode by remember { mutableStateOf(false) }
+    var pendingSettingsSection by remember { mutableStateOf(initialSection) }
 
     val accountLabel = currentUser?.email?.takeIf { it.isNotBlank() }
         ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
@@ -336,6 +342,11 @@ private fun EncodalSwiftKeyApp(
                                 onConsumeStartResizeMode = { launchHomeInResizeMode = false },
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
                                 onNavigateToSettings = { navigateTo(SwiftKeyDest.SETTINGS.route) },
+                                onNavigateToClipboardSettings = {
+                                    pendingSettingsSection = "clipboard"
+                                    navigateTo(SwiftKeyDest.SETTINGS.route)
+                                },
+                                onNavigateToAiStudio = { navigateTo(SwiftKeyDest.AI.route) },
                                 onNavigateToLanguages = { navigateTo(SwiftKeyDest.LANGUAGES.route) },
                                 onOpenUpdateModal = viewModel::openUpdateModal,
                                 onShowSnackbar = ::showMessage
@@ -380,7 +391,9 @@ private fun EncodalSwiftKeyApp(
                                     navigateTo(SwiftKeyDest.HOME.route)
                                 },
                                 onOpenUpdateModal = viewModel::openUpdateModal,
-                                onShowSnackbar = ::showMessage
+                                onShowSnackbar = ::showMessage,
+                                initialSection = pendingSettingsSection,
+                                onConsumeInitialSection = { pendingSettingsSection = null }
                             )
                         }
                     }

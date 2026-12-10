@@ -26,6 +26,7 @@ class PredictionAndSwipeEngine(
     private var cachedLearnedWords: List<String> = emptyList()
     @Volatile
     private var lastCacheRefreshMs: Long = 0L
+    private val bigramCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     private val emojiKeywordMap: Map<String, String> by lazy {
         buildMap {
@@ -524,6 +525,30 @@ class PredictionAndSwipeEngine(
 
     fun invalidateLearnedCache() {
         lastCacheRefreshMs = 0L
+        bigramCache.clear()
+    }
+
+    fun noteLearnedWord(word: String, previousWord: String? = null) {
+        val clean = word.trim()
+        if (clean.length < 2) return
+        val existing = cachedLearnedWords
+        if (existing.isEmpty() || !existing.first().equals(clean, ignoreCase = false)) {
+            val next = ArrayList<String>(minOf(existing.size + 1, 200))
+            next.add(clean)
+            for (item in existing) {
+                if (!item.equals(clean, ignoreCase = true)) {
+                    next.add(item)
+                    if (next.size >= 200) break
+                }
+            }
+            cachedLearnedWords = next
+        }
+        val prev = previousWord?.trim()?.lowercase()
+        if (!prev.isNullOrBlank() && prev.length >= 2) {
+            val prevNext = bigramCache[prev].orEmpty()
+            val updated = (listOf(clean) + prevNext.filterNot { it.equals(clean, ignoreCase = true) }).take(4)
+            bigramCache[prev] = updated
+        }
     }
 
     suspend fun predict(
@@ -540,19 +565,23 @@ class PredictionAndSwipeEngine(
         val secondaryPrefixes = langPrefixes.filter { it != primaryPrefix }
 
         val primaryLexicon = coreWordsByLang[primaryPrefix] ?: coreWordsByLang["en"].orEmpty()
-        val secondaryLexicon = secondaryPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
-        val lexicon = (primaryLexicon + secondaryLexicon).distinct()
+        val secondaryLexicon = if (secondaryPrefixes.isEmpty()) emptyList() else {
+            secondaryPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
+        }
 
         val now = System.currentTimeMillis()
-        if (now - lastCacheRefreshMs > 2500L) {
-            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 150).map { it.word }
+        if (now - lastCacheRefreshMs > 15000L) {
+            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180).map { it.word }
             lastCacheRefreshMs = now
         }
 
         if (token.isEmpty()) {
             val prev = previousWord?.trim()?.lowercase().orEmpty()
-            val learnedNext = if (prev.isNotEmpty()) {
-                localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }
+            val learnedNext = if (prev.length >= 2) {
+                bigramCache[prev] ?: localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }.also {
+                    if (bigramCache.size > 120) bigramCache.clear()
+                    bigramCache[prev] = it
+                }
             } else emptyList()
             val starterNext = nextWordStarterMap[prev].orEmpty()
             val secondaryStarter = secondaryPrefixes.mapNotNull { sec ->
@@ -610,6 +639,7 @@ class PredictionAndSwipeEngine(
         } else emptyList()
 
         val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && lexiconPrefixMatches.size < 3) {
+            val lexicon = (primaryLexicon + secondaryLexicon).distinct()
             lexicon
                 .asSequence()
                 .filter { abs(it.length - lower.length) <= 2 }
@@ -766,10 +796,10 @@ class PredictionAndSwipeEngine(
     }
 
     private suspend fun suggestEmoji(wordLower: String): String? {
-        if (wordLower.isBlank()) return null
+        if (wordLower.length < 2) return null
+        val quickBuiltIn = emojiKeywordMap[wordLower]
         val learned = localRepo.queryLearnedEmojisForWord(wordLower).firstOrNull()
-        if (learned != null) return learned
-        return emojiKeywordMap[wordLower]
+        return learned ?: quickBuiltIn
     }
 
     private fun nearestKeyChar(point: Offset): Char {

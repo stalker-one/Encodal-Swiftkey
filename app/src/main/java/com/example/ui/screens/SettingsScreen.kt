@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
@@ -106,13 +107,21 @@ fun SettingsScreen(
     onNavigateToLanguages: () -> Unit,
     onNavigateToPlayground: (launchResize: Boolean) -> Unit = {},
     onOpenUpdateModal: () -> Unit,
-    onShowSnackbar: (String) -> Unit
+    onShowSnackbar: (String) -> Unit,
+    initialSection: String? = null,
+    onConsumeInitialSection: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
 
     var currentSection by remember { mutableStateOf(SettingsSection.HUB) }
+    LaunchedEffect(initialSection) {
+        if (initialSection == "clipboard") {
+            currentSection = SettingsSection.CLIPBOARD
+            onConsumeInitialSection()
+        }
+    }
     var showStatsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
@@ -150,6 +159,17 @@ fun SettingsScreen(
             EmojiSettingsSubScreen(
                 prefs = prefs,
                 viewModel = viewModel,
+                onShowSnackbar = onShowSnackbar,
+                onBack = { currentSection = SettingsSection.HUB }
+            )
+            return
+        }
+
+        SettingsSection.CLIPBOARD -> {
+            ClipboardSettingsSubScreen(
+                prefs = prefs,
+                viewModel = viewModel,
+                onNavigateToPlayground = { onNavigateToPlayground(false) },
                 onShowSnackbar = onShowSnackbar,
                 onBack = { currentSection = SettingsSection.HUB }
             )
@@ -390,6 +410,9 @@ fun SettingsScreen(
             }
             SettingsHubRow(Icons.Default.EmojiEmotions, "Emoji", "settings_hub_emoji") {
                 currentSection = SettingsSection.EMOJI
+            }
+            SettingsHubRow(Icons.Default.ContentPaste, "Clipboard", "settings_hub_clipboard") {
+                currentSection = SettingsSection.CLIPBOARD
             }
             SettingsHubRow(Icons.Default.EditNote, "Rich input", "settings_hub_rich_input") {
                 currentSection = SettingsSection.RICH_INPUT

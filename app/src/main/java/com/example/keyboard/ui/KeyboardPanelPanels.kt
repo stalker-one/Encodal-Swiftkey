@@ -34,7 +34,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -42,24 +45,37 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SentimentSatisfied
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
+import coil.compose.AsyncImage
+import com.example.data.local.SavedAiCreationEntity
+import androidx.compose.ui.layout.ContentScale
+import java.io.File
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -116,199 +132,342 @@ fun EmojiGifStickerPanel(
     theme: KeyboardThemeSpec,
     topLearnedEmojis: List<String>,
     longPressDelayMs: Int = 300,
+    initialTab: Int = 0, // 0=Emoji, 1=GIF, 2=Stickers, 3=Kaomoji, 4=Clipboard, 5=AI creations
+    clipboardItems: List<ClipboardItemEntity> = emptyList(),
+    clipboardSingleColumn: Boolean = false,
+    aiCreations: List<SavedAiCreationEntity> = emptyList(),
     onEmojiTap: (String) -> Unit,
     onStickerTap: (ReactionGifSticker) -> Unit,
     onKaomojiTap: (String) -> Unit,
+    onPasteClipboard: (String) -> Unit = { onKaomojiTap(it) },
+    onToggleClipboardPin: (ClipboardItemEntity) -> Unit = {},
+    onDeleteClipboard: (ClipboardItemEntity) -> Unit = {},
+    onAddCustomClip: (String) -> Unit = {},
+    onOpenClipboardSettings: () -> Unit = {},
+    onApplyAiCreationTheme: (SavedAiCreationEntity) -> Unit = {},
+    onShareAiCreation: (SavedAiCreationEntity) -> Unit = {},
+    onOpenAiStudio: () -> Unit = {},
     onBackspace: () -> Unit,
     onBackspaceWord: () -> Unit = onBackspace,
     onClose: () -> Unit
 ) {
-    var tab by remember { mutableStateOf(0) } // 0 = Emoji, 1 = GIFs/Stickers, 2 = Kaomoji
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<EmojiCategory?>(null) }
+    // -1 = Recent/All, 0..8 = EmojiCategory.entries
+    var selectedCategoryIdx by remember { mutableStateOf(0) } // Default Smileys matching screenshot
+    var showAddClipRow by remember { mutableStateOf(false) }
+    var newClipText by remember { mutableStateOf("") }
 
-    val filteredEmojis = remember(query, selectedCategory) {
+    val selectedCategory: EmojiCategory? = if (selectedCategoryIdx in EmojiCategory.entries.indices) {
+        EmojiCategory.entries[selectedCategoryIdx]
+    } else null
+
+    val filteredEmojis = remember(query, selectedCategoryIdx) {
         val searched = EmojiAndGifCatalog.searchEmojis(query)
-        if (selectedCategory != null && query.isBlank()) {
+        if (query.isBlank() && selectedCategory != null) {
             searched.filter { it.category == selectedCategory }
-        } else searched
+        } else {
+            searched
+        }
     }
     val filteredStickers = remember(query) { EmojiAndGifCatalog.searchStickers(query) }
+    val filteredClips = remember(clipboardItems, query) {
+        val q = query.trim()
+        if (q.isEmpty()) clipboardItems
+        else clipboardItems.filter { it.text.contains(q, ignoreCase = true) }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(252.dp)
-            .background(theme.bgStart.copy(alpha = 0.96f))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .height(292.dp)
+            .background(theme.bgStart.copy(alpha = 0.98f))
+            .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag("kb_emoji_drawer")
     ) {
-        // Header: Back, Search, Mode Switch
+        // Row 1: Top Header Matching Screenshot (< | Emoji | GIF | Stickers | Kaomoji | Clipboard | [AI creations])
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
         ) {
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(40.dp).testTag("kb_emoji_close")
+                modifier = Modifier.size(36.dp).testTag("kb_emoji_close")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to keys", tint = theme.keyText)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to keys", tint = theme.keyText, modifier = Modifier.size(20.dp))
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(theme.keyBg)
-                    .padding(horizontal = 12.dp)
+                    .horizontalScroll(rememberScrollState())
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = theme.specialKeyText, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = if (tab == 1) "Search GIFs & stickers..." else "Search emojis...",
-                            color = theme.keyText.copy(alpha = 0.5f),
-                            fontSize = 13.sp
+                val topTabs = listOf(
+                    Triple(0, "Emoji", Icons.Default.EmojiEmotions),
+                    Triple(1, "GIF", Icons.Default.GifBox),
+                    Triple(2, "Stickers", Icons.Default.StickyNote2),
+                    Triple(3, "Kaomoji", Icons.Default.SentimentSatisfied),
+                    Triple(4, "Clipboard", Icons.Default.ContentPaste)
+                )
+                topTabs.forEach { (idx, label, icon) ->
+                    val active = tab == idx
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { tab = idx }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("kb_rich_tab_$idx")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (active) theme.accent else theme.keyText.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            if (active || idx == 0) {
+                                Text(
+                                    text = label,
+                                    color = if (active) theme.accent else theme.keyText.copy(alpha = 0.78f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(if (active) 36.dp else 0.dp)
+                                .height(2.dp)
+                                .background(if (active) theme.accent else Color.Transparent)
                         )
                     }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = theme.keyText, fontSize = 13.sp),
-                        cursorBrush = SolidColor(theme.accent),
-                        modifier = Modifier.fillMaxWidth().testTag("kb_emoji_search_input")
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = theme.keyText.copy(alpha = 0.6f),
-                        modifier = Modifier.size(16.dp).clickable { query = "" }
-                    )
                 }
             }
 
-            Spacer(Modifier.width(6.dp))
-            RepeatableBackspaceKey(
-                bgColor = theme.specialKeyBg,
-                iconTint = theme.specialKeyText,
-                longPressDelayMs = longPressDelayMs,
-                onSingleDelete = onBackspace,
-                onWordDeleteRepeat = onBackspaceWord,
-                modifier = Modifier.size(40.dp).testTag("kb_emoji_backspace")
-            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (tab == 5) theme.accent else Color.Transparent)
+                    .border(
+                        width = 1.dp,
+                        color = if (tab == 5) theme.accent else theme.keyText.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .clickable { tab = 5 }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("kb_rich_tab_ai_creations")
+            ) {
+                Text(
+                    text = "AI creations",
+                    color = if (tab == 5) Color.White else theme.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
         }
 
-        // Tabs: Emoji | GIFs & Stickers | Kaomoji
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-        ) {
-            listOf("Emoji", "GIFs & Stickers", "Kaomoji").forEachIndexed { idx, label ->
-                val active = tab == idx
+        // Row 2: Search pill + circular right arrow button matching Screenshot
+        if (tab != 5) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp, horizontal = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(theme.keyBg)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = theme.specialKeyText, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = when (tab) {
+                                    1, 2 -> "Search GIFs & stickers"
+                                    3 -> "Search kaomoji"
+                                    4 -> "Search clips"
+                                    else -> "Search emojis"
+                                },
+                                color = theme.keyText.copy(alpha = 0.55f),
+                                fontSize = 13.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = theme.keyText, fontSize = 13.sp),
+                            cursorBrush = SolidColor(theme.accent),
+                            modifier = Modifier.fillMaxWidth().testTag("kb_emoji_search_input")
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = theme.keyText.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp).clickable { query = "" }
+                        )
+                    }
+                }
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (active) theme.accent else theme.specialKeyBg)
-                        .clickable { tab = idx }
-                        .testTag("kb_rich_tab_$idx")
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (query.isNotBlank()) theme.accent else theme.keyText.copy(alpha = 0.35f))
+                        .clickable {
+                            if (tab == 0 && filteredEmojis.isNotEmpty()) {
+                                onEmojiTap(filteredEmojis.first().emoji)
+                            } else if (tab == 4 && filteredClips.isNotEmpty()) {
+                                onPasteClipboard(filteredClips.first().text)
+                            }
+                        }
+                        .testTag("kb_emoji_search_go")
                 ) {
-                    Text(
-                        text = label,
-                        color = if (active) Color.White else theme.keyText,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Insert top match",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
         }
 
+        // Main Body
         when (tab) {
             0 -> {
-                if (topLearnedEmojis.isNotEmpty() && query.isBlank()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-                    ) {
-                        item {
-                            Text(
-                                "Adaptive:",
-                                color = theme.accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 6.dp, end = 4.dp)
-                            )
-                        }
-                        items(topLearnedEmojis.take(10)) { emoji ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.keyBg)
-                                    .clickable { onEmojiTap(emoji) }
-                            ) {
-                                Text(emoji, fontSize = 18.sp)
-                            }
-                        }
-                    }
-                }
-                // Category strip
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selectedCategory == null) theme.accent.copy(alpha = 0.25f) else Color.Transparent)
-                            .clickable { selectedCategory = null }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text("All", fontSize = 11.sp, color = theme.keyText, fontWeight = FontWeight.Medium)
-                    }
-                    EmojiCategory.entries.forEach { cat ->
-                        val selected = selectedCategory == cat
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) theme.accent.copy(alpha = 0.28f) else Color.Transparent)
-                                .clickable { selectedCategory = cat }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text("${cat.iconEmoji} ${cat.label}", fontSize = 11.sp, color = theme.keyText)
-                        }
+                val emojiDisplayList = remember(selectedCategoryIdx, query, topLearnedEmojis, filteredEmojis) {
+                    if (selectedCategoryIdx == -1 && query.isBlank()) {
+                        val recentSet = (topLearnedEmojis + listOf("😂", "❤️", "👍", "🔥", "😍", "🙏", "🎉", "✨", "😎", "😊", "🥳", "🤣", "🫶", "💯", "😭", "🫡"))
+                            .distinct()
+                        recentSet.mapNotNull { em ->
+                            EmojiAndGifCatalog.emojis.firstOrNull { it.emoji == em }
+                        }.ifEmpty { filteredEmojis }
+                    } else {
+                        filteredEmojis
                     }
                 }
 
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 42.dp),
+                    columns = GridCells.Fixed(8),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(2.dp)
+                    contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    items(filteredEmojis, key = { it.emoji }) { entry ->
+                    items(emojiDisplayList, key = { it.emoji }) { entry ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { onEmojiTap(entry.emoji) }
                         ) {
-                            Text(entry.emoji, fontSize = 23.sp)
+                            Text(entry.emoji, fontSize = 24.sp)
                         }
                     }
                 }
+
+                // Bottom Category Bar Matching Screenshot (abc | Search | Recent | Smileys | Animals | Food | Travel | Activities | Objects | Symbols | Backspace)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .background(theme.barBg)
+                        .padding(horizontal = 2.dp)
+                        .testTag("kb_emoji_bottom_bar")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .testTag("kb_emoji_abc_btn")
+                    ) {
+                        Text("abc", color = theme.keyText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+
+                    val catSlots = listOf(
+                        Triple(-2, Icons.Default.Search, "All Emojis"),
+                        Triple(-1, Icons.Default.AccessTime, "Recent"),
+                        Triple(0, Icons.Default.SentimentSatisfied, "Smileys"),
+                        Triple(3, Icons.Default.Pets, "Animals"),
+                        Triple(4, Icons.Default.LocalCafe, "Food"),
+                        Triple(5, Icons.Default.DirectionsCar, "Travel"),
+                        Triple(6, Icons.Default.EmojiEvents, "Activities"),
+                        Triple(7, Icons.Default.Lightbulb, "Objects"),
+                        Triple(2, Icons.Default.Favorite, "Hearts"),
+                        Triple(8, Icons.Default.Flag, "Flags")
+                    )
+
+                    catSlots.forEach { (catIdx, icon, desc) ->
+                        val active = selectedCategoryIdx == catIdx
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    if (catIdx == -2) {
+                                        selectedCategoryIdx = -2
+                                    } else {
+                                        query = ""
+                                        selectedCategoryIdx = catIdx
+                                    }
+                                }
+                                .padding(vertical = 3.dp)
+                                .testTag("kb_emoji_cat_$catIdx")
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = desc,
+                                tint = if (active) theme.accent else theme.keyText.copy(alpha = 0.72f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(2.dp)
+                                    .background(if (active) theme.accent else Color.Transparent)
+                            )
+                        }
+                    }
+
+                    RepeatableBackspaceKey(
+                        bgColor = Color.Transparent,
+                        iconTint = theme.keyText,
+                        longPressDelayMs = longPressDelayMs,
+                        onSingleDelete = onBackspace,
+                        onWordDeleteRepeat = onBackspaceWord,
+                        modifier = Modifier.size(34.dp).testTag("kb_emoji_backspace")
+                    )
+                }
             }
 
-            1 -> {
+            1, 2 -> {
                 val pulseTransition = rememberInfiniteTransition(label = "gifPulse")
                 val pulseScale by pulseTransition.animateFloat(
                     initialValue = 0.96f,
@@ -316,16 +475,19 @@ fun EmojiGifStickerPanel(
                     animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
                     label = "gifScale"
                 )
+                val itemsToShow = remember(filteredStickers, tab) {
+                    if (tab == 1) filteredStickers else filteredStickers.reversed()
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    items(filteredStickers, key = { it.id }) { sticker ->
+                    items(itemsToShow, key = { it.id }) { sticker ->
                         Box(
                             modifier = Modifier
-                                .height(80.dp)
+                                .height(78.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Brush.linearGradient(listOf(sticker.startColor, sticker.endColor)))
                                 .clickable { onStickerTap(sticker) }
@@ -337,7 +499,7 @@ fun EmojiGifStickerPanel(
                             ) {
                                 Text(
                                     text = sticker.emojiHero,
-                                    fontSize = 30.sp,
+                                    fontSize = 28.sp,
                                     modifier = Modifier.scale(pulseScale)
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -351,7 +513,7 @@ fun EmojiGifStickerPanel(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${sticker.secondaryEmojis} • GIF",
+                                        text = "${sticker.secondaryEmojis} • ${if (tab == 1) "GIF" else "STICKER"}",
                                         color = Color.White.copy(alpha = 0.85f),
                                         fontSize = 10.sp
                                     )
@@ -362,7 +524,7 @@ fun EmojiGifStickerPanel(
                 }
             }
 
-            2 -> {
+            3 -> {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -374,7 +536,7 @@ fun EmojiGifStickerPanel(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier
-                                .height(58.dp)
+                                .height(56.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(theme.keyBg)
                                 .clickable { onKaomojiTap(kaomoji) }
@@ -386,6 +548,228 @@ fun EmojiGifStickerPanel(
                     }
                 }
             }
+
+            4 -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showAddClipRow = !showAddClipRow }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = theme.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add clip", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onOpenClipboardSettings, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Settings, contentDescription = "Clipboard settings", tint = theme.specialKeyText, modifier = Modifier.size(16.dp))
+                    }
+                }
+                if (showAddClipRow) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.keyBg)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            if (newClipText.isEmpty()) {
+                                Text("Enter new clip...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.sp)
+                            }
+                            BasicTextField(
+                                value = newClipText,
+                                onValueChange = { newClipText = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
+                                cursorBrush = SolidColor(theme.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.accent)
+                                .clickable {
+                                    if (newClipText.isNotBlank()) {
+                                        onAddCustomClip(newClipText.trim())
+                                        newClipText = ""
+                                        showAddClipRow = false
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Save", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (filteredClips.isEmpty()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "No saved clips yet. Copied items appear here automatically.",
+                            color = theme.keyText.copy(alpha = 0.6f),
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (clipboardSingleColumn) 1 else 2),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) {
+                        items(filteredClips, key = { it.id }) { clip ->
+                            ClipboardGridCard(
+                                clip = clip,
+                                theme = theme,
+                                onPaste = { onPasteClipboard(clip.text) },
+                                onTogglePin = { onToggleClipboardPin(clip) },
+                                onDelete = { onDeleteClipboard(clip) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                // Tab 5: AI creations gallery
+                if (aiCreations.isEmpty()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = theme.accent, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Create custom AI artwork, stickers & memes in Copilot Studio.",
+                            color = theme.keyText.copy(alpha = 0.78f),
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = onOpenAiStudio,
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent)
+                        ) {
+                            Text("Open AI Studio", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        items(aiCreations, key = { it.id }) { item ->
+                            Box(
+                                modifier = Modifier
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(theme.keyBg)
+                                    .clickable { onApplyAiCreationTheme(item) }
+                            ) {
+                                AsyncImage(
+                                    model = File(item.filePath),
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.56f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = item.title,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Share AI creation",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { onShareAiCreation(item) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardGridCard(
+    clip: ClipboardItemEntity,
+    theme: KeyboardThemeSpec,
+    onPaste: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(theme.keyBg)
+            .border(0.6.dp, theme.keyText.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onPaste)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = clip.text,
+            color = theme.keyText,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PushPin,
+                contentDescription = if (clip.isPinned) "Unpin" else "Pin",
+                tint = if (clip.isPinned) theme.accent else theme.keyText.copy(alpha = 0.42f),
+                modifier = Modifier
+                    .size(17.dp)
+                    .clickable(onClick = onTogglePin)
+            )
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = "Delete clip",
+                tint = theme.keyText.copy(alpha = 0.42f),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable(onClick = onDelete)
+            )
         }
     }
 }
@@ -394,36 +778,134 @@ fun EmojiGifStickerPanel(
 fun ClipboardInlinePanel(
     theme: KeyboardThemeSpec,
     items: List<ClipboardItemEntity>,
+    singleColumnView: Boolean = false,
     onPasteItem: (String) -> Unit,
     onTogglePin: (ClipboardItemEntity) -> Unit,
     onDeleteItem: (ClipboardItemEntity) -> Unit,
+    onAddClip: (String) -> Unit = {},
     onClearUnpinned: () -> Unit,
+    onOpenClipboardSettings: () -> Unit = {},
     onClose: () -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    var showAddInput by remember { mutableStateOf(false) }
+    var newClipDraft by remember { mutableStateOf("") }
+
+    val visibleItems = remember(items, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) items else items.filter { it.text.contains(q, ignoreCase = true) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(248.dp)
-            .background(theme.bgStart.copy(alpha = 0.96f))
+            .height(276.dp)
+            .background(theme.bgStart.copy(alpha = 0.97f))
             .padding(8.dp)
+            .testTag("kb_clipboard_panel")
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.keyText)
             }
             Icon(Icons.Default.ContentPaste, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Clipboard", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClearUnpinned, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { showAddInput = !showAddInput }, modifier = Modifier.size(34.dp).testTag("kb_clip_add_toggle")) {
+                Icon(Icons.Default.Add, contentDescription = "Add clip", tint = theme.accent)
+            }
+            IconButton(onClick = onClearUnpinned, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Default.DeleteSweep, contentDescription = "Clear unpinned", tint = theme.specialKeyText)
+            }
+            IconButton(onClick = onOpenClipboardSettings, modifier = Modifier.size(34.dp).testTag("kb_clip_settings_btn")) {
+                Icon(Icons.Default.Settings, contentDescription = "Clipboard settings", tint = theme.specialKeyText)
             }
         }
 
-        if (items.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (showAddInput) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.keyBg)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    if (newClipDraft.isEmpty()) {
+                        Text("Add a new clip...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.sp)
+                    }
+                    BasicTextField(
+                        value = newClipDraft,
+                        onValueChange = { newClipDraft = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
+                        cursorBrush = SolidColor(theme.accent),
+                        modifier = Modifier.fillMaxWidth().testTag("kb_clip_add_input")
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.accent)
+                        .clickable {
+                            if (newClipDraft.isNotBlank()) {
+                                onAddClip(newClipDraft.trim())
+                                newClipDraft = ""
+                                showAddInput = false
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Save", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(theme.keyBg)
+                .padding(horizontal = 10.dp)
+        ) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = theme.specialKeyText, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text("Search clips", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.sp)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
+                    cursorBrush = SolidColor(theme.accent),
+                    modifier = Modifier.fillMaxWidth().testTag("kb_clip_search")
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Clear search",
+                    tint = theme.keyText.copy(alpha = 0.6f),
+                    modifier = Modifier.size(15.dp).clickable { searchQuery = "" }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (visibleItems.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
                     "Your copied snippets and pinned clips appear here.",
                     color = theme.keyText.copy(alpha = 0.6f),
@@ -432,49 +914,20 @@ fun ClipboardInlinePanel(
                 )
             }
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (singleColumnView) 1 else 2),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) {
-                items(items, key = { it.id }) { clip ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(theme.keyBg)
-                            .clickable { onPasteItem(clip.text) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = clip.text,
-                                color = theme.keyText,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (clip.isPinned) {
-                                Text("PINNED • CLOUD SAVED", color = theme.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        IconButton(onClick = { onTogglePin(clip) }, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                Icons.Default.PushPin,
-                                contentDescription = "Pin",
-                                tint = if (clip.isPinned) theme.accent else theme.keyText.copy(alpha = 0.45f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(onClick = { onDeleteItem(clip) }, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Delete",
-                                tint = theme.keyText.copy(alpha = 0.5f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+                items(visibleItems, key = { it.id }) { clip ->
+                    ClipboardGridCard(
+                        clip = clip,
+                        theme = theme,
+                        onPaste = { onPasteItem(clip.text) },
+                        onTogglePin = { onTogglePin(clip) },
+                        onDelete = { onDeleteItem(clip) }
+                    )
                 }
             }
         }

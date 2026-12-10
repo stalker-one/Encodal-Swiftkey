@@ -197,3 +197,75 @@ test("Authenticated user can manage own learned_words & clipboard_clips, and can
     })
   );
 });
+
+test("Batch sync mirrors SwiftKeyCloudRepository create and subsequent re-sync update", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+  const profileRef = alice.collection("users").doc(ALICE_UID).collection("profile").doc("settings");
+  const wordRef = alice.collection("users").doc(ALICE_UID).collection("learned_words").doc("w_ur_pk_abc123");
+  const clipRef = alice.collection("users").doc(ALICE_UID).collection("clipboard_clips").doc("clip_deadbeef1234");
+
+  const batch1 = alice.batch();
+  batch1.set(profileRef, {
+    userId: ALICE_UID,
+    activeThemeId: "swiftkey_cobalt",
+    activeLanguageCodes: ["en_us", "ur_pk"],
+    currentLanguageCode: "en_us",
+    heightScale: 1.0,
+    layoutMode: "STANDARD",
+    swipeToTypeEnabled: true,
+    autoCorrectEnabled: true,
+    totalWordsTyped: 10,
+    totalSwipesCompleted: 2,
+    totalKeystrokesSaved: 30,
+    createdAt: past,
+    updatedAt: past,
+  });
+  batch1.set(wordRef, {
+    userId: ALICE_UID,
+    word: "سلام",
+    languageCode: "ur_pk",
+    frequency: 3,
+    slangOrNickname: false,
+    createdAt: past,
+    updatedAt: past,
+  });
+  batch1.set(clipRef, {
+    userId: ALICE_UID,
+    text: "Assalam o Alaikum",
+    pinned: true,
+    createdAt: past,
+    updatedAt: past,
+  });
+  await assertSucceeds(batch1.commit());
+
+  // Re-sync updates existing docs without modifying createdAt or userId
+  const now = new Date(Date.now() - 1000);
+  const batch2 = alice.batch();
+  batch2.update(profileRef, {
+    activeThemeId: "swiftkey_cobalt",
+    activeLanguageCodes: ["en_us", "ur_pk"],
+    currentLanguageCode: "ur_pk",
+    heightScale: 1.05,
+    layoutMode: "STANDARD",
+    swipeToTypeEnabled: true,
+    autoCorrectEnabled: true,
+    totalWordsTyped: 20,
+    totalSwipesCompleted: 5,
+    totalKeystrokesSaved: 55,
+    updatedAt: now,
+  });
+  batch2.update(wordRef, {
+    word: "سلام",
+    languageCode: "ur_pk",
+    frequency: 4,
+    slangOrNickname: false,
+    updatedAt: now,
+  });
+  batch2.update(clipRef, {
+    text: "Assalam o Alaikum",
+    pinned: false,
+    updatedAt: now,
+  });
+  await assertSucceeds(batch2.commit());
+});

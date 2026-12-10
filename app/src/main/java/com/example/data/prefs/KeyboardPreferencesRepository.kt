@@ -74,7 +74,12 @@ data class KeyboardPreferences(
     val totalSwipesCompleted: Int = 0,
     val totalKeystrokesSaved: Int = 0,
     val githubRepoSlug: String = "",
-    val guestModeEnabled: Boolean = false
+    val guestModeEnabled: Boolean = false,
+    val rememberCopiedItems: Boolean = true,
+    val rememberScreenshots: Boolean = false,
+    val clipboardSingleColumn: Boolean = false,
+    val syncClipboardHistory: Boolean = true,
+    val showLastClipOnPredictionBar: Boolean = false
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -154,6 +159,11 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val SHOW_PREDICTIONS_AFTER_FLOW = booleanPreferencesKey("show_predictions_after_flow")
         val GRAMMAR_CHECK_ENABLED = booleanPreferencesKey("grammar_check_enabled")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
+        val REMEMBER_COPIED_ITEMS = booleanPreferencesKey("remember_copied_items")
+        val REMEMBER_SCREENSHOTS = booleanPreferencesKey("remember_screenshots")
+        val CLIPBOARD_SINGLE_COLUMN = booleanPreferencesKey("clipboard_single_column")
+        val SYNC_CLIPBOARD_HISTORY = booleanPreferencesKey("sync_clipboard_history")
+        val SHOW_LAST_CLIP_ON_PREDICTION_BAR = booleanPreferencesKey("show_last_clip_on_prediction_bar")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -228,7 +238,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
             totalSwipesCompleted = prefs[Keys.TOTAL_SWIPES] ?: 0,
             totalKeystrokesSaved = prefs[Keys.TOTAL_SAVED_KEYS] ?: 0,
             githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG] ?: "",
-            guestModeEnabled = prefs[Keys.GUEST_MODE_ENABLED] ?: false
+            guestModeEnabled = prefs[Keys.GUEST_MODE_ENABLED] ?: false,
+            rememberCopiedItems = prefs[Keys.REMEMBER_COPIED_ITEMS] ?: true,
+            rememberScreenshots = prefs[Keys.REMEMBER_SCREENSHOTS] ?: false,
+            clipboardSingleColumn = prefs[Keys.CLIPBOARD_SINGLE_COLUMN] ?: false,
+            syncClipboardHistory = prefs[Keys.SYNC_CLIPBOARD_HISTORY] ?: true,
+            showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: false
         )
     }
 
@@ -441,6 +456,22 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun setGuestMode(enabled: Boolean) {
         context.swiftKeyDataStore.edit { prefs ->
             prefs[Keys.GUEST_MODE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateClipboardSettings(
+        rememberCopiedItems: Boolean? = null,
+        rememberScreenshots: Boolean? = null,
+        clipboardSingleColumn: Boolean? = null,
+        syncClipboardHistory: Boolean? = null,
+        showLastClipOnPredictionBar: Boolean? = null
+    ) {
+        context.swiftKeyDataStore.edit { prefs ->
+            rememberCopiedItems?.let { prefs[Keys.REMEMBER_COPIED_ITEMS] = it }
+            rememberScreenshots?.let { prefs[Keys.REMEMBER_SCREENSHOTS] = it }
+            clipboardSingleColumn?.let { prefs[Keys.CLIPBOARD_SINGLE_COLUMN] = it }
+            syncClipboardHistory?.let { prefs[Keys.SYNC_CLIPBOARD_HISTORY] = it }
+            showLastClipOnPredictionBar?.let { prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] = it }
         }
     }
 }

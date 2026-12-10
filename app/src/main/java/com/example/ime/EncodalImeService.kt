@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -19,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -60,6 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class EncodalImeService :
     InputMethodService(),
@@ -96,8 +100,14 @@ class EncodalImeService :
     private var predictionJob: Job? = null
     private var previewSyncJob: Job? = null
     private var aiJob: Job? = null
+    private var statsFlushJob: Job? = null
+    private var pendingWordsDelta = 0
+    private var pendingSwipesDelta = 0
+    private var pendingSavedKeysDelta = 0
     private var speechRecognizer: SpeechRecognizer? = null
     private var latestPrefs: KeyboardPreferences = KeyboardPreferences()
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -116,10 +126,11 @@ class EncodalImeService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
-        window?.window?.decorView?.let { decor ->
-            decor.setViewTreeLifecycleOwner(this)
-            decor.setViewTreeViewModelStoreOwner(this)
-            decor.setViewTreeSavedStateRegistryOwner(this)
+        window?.window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            win.decorView.setViewTreeLifecycleOwner(this)
+            win.decorView.setViewTreeViewModelStoreOwner(this)
+            win.decorView.setViewTreeSavedStateRegistryOwner(this)
         }
 
         val composeView = ComposeView(this).apply {
@@ -133,11 +144,12 @@ class EncodalImeService :
                 latestPrefs = prefs
                 val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
                 val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
+                val aiCreations by localRepo.aiCreations.collectAsStateWithLifecycle(initialValue = emptyList())
                 val rows = remember(prefs.currentLanguageCode, prefs.keyRowPreset) {
                     val lang = LanguageCatalog.getByCode(prefs.currentLanguageCode)
                     predictionEngine.getLayoutRows(lang.script, prefs.keyRowPreset)
                 }
-                val callbacks = remember(prefs) { createCallbacks(prefs) }
+                val callbacks = remember { createCallbacks() }
 
                 EncodalSwiftKeyTheme {
                     SwiftKeyKeyboardSurface(
@@ -151,7 +163,10 @@ class EncodalImeService :
                         copilotError = copilotError,
                         isVoiceListening = isVoiceListening,
                         letterRows = rows,
-                        callbacks = callbacks
+                        callbacks = callbacks,
+                        isSystemImeHost = true,
+                        aiCreations = aiCreations,
+                        onDismissKeyboard = { requestHideSelf(0) }
                     )
                 }
             }
@@ -163,11 +178,20 @@ class EncodalImeService :
         super.onStartInputView(editorInfo, restarting)
         currentWordBuffer.clear()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
+        if (latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
+            captureLatestSystemClipIfPresent()
+        }
         syncEditorPreview()
         refreshPredictions()
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        flushTypingStatsAsync()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onDestroy() {
+        flushTypingStatsBlockingSafe()
         speechRecognizer?.destroy()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -177,11 +201,75 @@ class EncodalImeService :
         super.onDestroy()
     }
 
-    private fun createCallbacks(prefs: KeyboardPreferences): KeyboardCallbacks = KeyboardCallbacks(
+    private fun captureLatestSystemClipIfPresent() {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            if (!clipText.isNullOrBlank() && clipText.length <= 4000) {
+                serviceScope.launch {
+                    localRepo.saveClipboardText(clipText)
+                }
+            }
+        }
+    }
+
+    private fun queueTypingStats(wordsDelta: Int = 0, swipesDelta: Int = 0, savedKeysDelta: Int = 0) {
+        pendingWordsDelta += wordsDelta
+        pendingSwipesDelta += swipesDelta
+        pendingSavedKeysDelta += savedKeysDelta
+        statsFlushJob?.cancel()
+        statsFlushJob = serviceScope.launch {
+            delay(2500L)
+            flushTypingStatsNow()
+        }
+    }
+
+    private suspend fun flushTypingStatsNow() {
+        val w = pendingWordsDelta
+        val s = pendingSwipesDelta
+        val k = pendingSavedKeysDelta
+        if (w == 0 && s == 0 && k == 0) return
+        pendingWordsDelta = 0
+        pendingSwipesDelta = 0
+        pendingSavedKeysDelta = 0
+        runCatching {
+            prefsRepo.incrementTypingStats(wordsDelta = w, swipesDelta = s, savedKeysDelta = k)
+        }
+    }
+
+    private fun flushTypingStatsAsync() {
+        val w = pendingWordsDelta
+        val s = pendingSwipesDelta
+        val k = pendingSavedKeysDelta
+        if (w == 0 && s == 0 && k == 0) return
+        pendingWordsDelta = 0
+        pendingSwipesDelta = 0
+        pendingSavedKeysDelta = 0
+        statsFlushJob?.cancel()
+        serviceScope.launch {
+            runCatching { prefsRepo.incrementTypingStats(wordsDelta = w, swipesDelta = s, savedKeysDelta = k) }
+        }
+    }
+
+    private fun flushTypingStatsBlockingSafe() {
+        val w = pendingWordsDelta
+        val s = pendingSwipesDelta
+        val k = pendingSavedKeysDelta
+        if (w == 0 && s == 0 && k == 0) return
+        pendingWordsDelta = 0
+        pendingSwipesDelta = 0
+        pendingSavedKeysDelta = 0
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { prefsRepo.incrementTypingStats(wordsDelta = w, swipesDelta = s, savedKeysDelta = k) }
+        }
+    }
+
+    private fun createCallbacks(): KeyboardCallbacks = KeyboardCallbacks(
         onKeyText = { ch ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
+            val prefs = latestPrefs
             val isSinglePunct = ch.length == 1 && (
                 ch[0] == ',' || ch[0] == '.' || ch[0] == '!' ||
                     ch[0] == '?' || ch[0] == ';' || ch[0] == ':'
@@ -201,6 +289,7 @@ class EncodalImeService :
         },
         onBackspace = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val prefs = latestPrefs
             val orig = lastAutocorrectOriginal
             val repl = lastAutocorrectReplacement
             if (prefs.undoAutocorrectOnBackspace && orig != null && repl != null) {
@@ -253,10 +342,11 @@ class EncodalImeService :
             }
             currentWordBuffer.clear()
             scheduleEditorPreviewSync(immediate = false)
-            refreshPredictions(prefs)
+            refreshPredictions(latestPrefs)
         },
         onEnter = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val prefs = latestPrefs
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
             commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
@@ -267,6 +357,7 @@ class EncodalImeService :
         },
         onSpace = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val prefs = latestPrefs
             val before2 = if (prefs.doubleSpacePeriod) {
                 ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
             } else ""
@@ -307,6 +398,7 @@ class EncodalImeService :
         },
         onPredictionClick = { word ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
+            val prefs = latestPrefs
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
             if (currentWordBuffer.isNotEmpty()) {
@@ -317,7 +409,7 @@ class EncodalImeService :
             currentWordBuffer.append(word)
             commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
             if (!prefs.incognitoMode) {
-                serviceScope.launch { prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = (word.length - 1).coerceAtLeast(1)) }
+                queueTypingStats(savedKeysDelta = (word.length - 1).coerceAtLeast(1))
             }
             scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
@@ -326,7 +418,7 @@ class EncodalImeService :
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             ic.commitText(emoji, 1)
             val prev = previousCommittedWord
-            if (!prefs.incognitoMode) {
+            if (!latestPrefs.incognitoMode) {
                 serviceScope.launch { localRepo.recordEmojiUsed(emoji, prev) }
             }
         },
@@ -335,15 +427,18 @@ class EncodalImeService :
             ic.commitText("${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis}", 1)
         },
         onSwipePathFinished = { points ->
+            val prefs = latestPrefs
             serviceScope.launch {
                 val matches = predictionEngine.matchSwipePath(points, prefs.activeLanguageCodes)
                 val best = matches.firstOrNull() ?: return@launch
                 currentInputConnection?.commitText("$best ", 1)
                 currentWordBuffer.clear()
+                val prev = previousCommittedWord
                 previousCommittedWord = best
                 if (!prefs.incognitoMode) {
-                    localRepo.recordTypedWord(best, previousCommittedWord, prefs.currentLanguageCode)
-                    prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+                    predictionEngine.noteLearnedWord(best, prev)
+                    queueTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+                    localRepo.recordTypedWord(best, prev, prefs.currentLanguageCode)
                 }
                 if (prefs.showPredictionsAfterFlow) {
                     predictionsState = PredictionResult(
@@ -383,24 +478,24 @@ class EncodalImeService :
         },
         onRewriteTone = { text, tone ->
             configureAppCheck(applicationContext, null)
-            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow { aiRepo.streamToneRewrite(text, tone, langName) }
         },
         onEnhanceText = { text, enhancement ->
             configureAppCheck(applicationContext, null)
-            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow { aiRepo.streamTextEnhancement(text, enhancement, langName) }
         },
         onComposeDraft = { topic, tone ->
             configureAppCheck(applicationContext, null)
-            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow {
                 aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName)
             }
         },
         onComposeDraftWithFormat = { topic, tone, format ->
             configureAppCheck(applicationContext, null)
-            val langName = LanguageCatalog.getByCode(prefs.currentLanguageCode).displayName
+            val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow {
                 aiRepo.streamComposeDraft(topic, tone, format, ComposeLength.SHORT, langName)
             }
@@ -409,7 +504,8 @@ class EncodalImeService :
             if (text.isNotBlank()) {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-                if (!prefs.incognitoMode) {
+                val p = latestPrefs
+                if (!p.incognitoMode && p.rememberCopiedItems) {
                     serviceScope.launch { localRepo.saveClipboardText(text) }
                 }
             }
@@ -442,7 +538,8 @@ class EncodalImeService :
             val selected = ic.getSelectedText(0)?.toString()
             val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
             ic.performContextMenuAction(android.R.id.copy)
-            if (text.isNotBlank()) {
+            val p = latestPrefs
+            if (text.isNotBlank() && !p.incognitoMode && p.rememberCopiedItems) {
                 serviceScope.launch { localRepo.saveClipboardText(text) }
             }
         },
@@ -459,7 +556,10 @@ class EncodalImeService :
             if (text.isNotBlank()) {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-                serviceScope.launch { localRepo.saveClipboardText(text) }
+                val p = latestPrefs
+                if (!p.incognitoMode && p.rememberCopiedItems) {
+                    serviceScope.launch { localRepo.saveClipboardText(text) }
+                }
             }
             syncEditorPreview()
         },
@@ -481,7 +581,7 @@ class EncodalImeService :
         onToggleClipboardPin = { clip ->
             serviceScope.launch {
                 val updated = localRepo.toggleClipboardPin(clip.id, clip.isPinned)
-                if (updated != null) {
+                if (updated != null && latestPrefs.syncClipboardHistory) {
                     pinnedClipboardSyncManager.pushClipboardPinChange(updated)
                 }
             }
@@ -494,6 +594,48 @@ class EncodalImeService :
         },
         onClearUnpinnedClipboard = {
             serviceScope.launch { localRepo.clearUnpinnedClipboard() }
+        },
+        onAddClipboardClip = { text ->
+            val clean = text.trim()
+            if (clean.isNotEmpty()) {
+                serviceScope.launch { localRepo.saveClipboardText(clean) }
+            }
+        },
+        onOpenClipboardSettings = {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("open_tab", "settings")
+                putExtra("open_section", "clipboard")
+            }
+            startActivity(intent)
+        },
+        onOpenAiStudio = {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("open_tab", "ai")
+            }
+            startActivity(intent)
+        },
+        onApplyAiCreationTheme = { entity ->
+            val uri = Uri.fromFile(File(entity.filePath)).toString()
+            serviceScope.launch { prefsRepo.setCustomPhotoTheme(uri) }
+        },
+        onShareAiCreation = { entity ->
+            runCatching {
+                val file = File(entity.filePath)
+                if (file.exists()) {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Share AI Creation").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(chooser)
+                }
+            }
         },
         onHeightChange = { h ->
             serviceScope.launch { prefsRepo.setHeightScale(h) }
@@ -511,30 +653,31 @@ class EncodalImeService :
             serviceScope.launch { prefsRepo.setKeyRowPreset(preset) }
         },
         onToggleNumberRow = {
-            serviceScope.launch { prefsRepo.updateTypingToggles(showNumberRow = !prefs.showNumberRow) }
+            serviceScope.launch { prefsRepo.updateTypingToggles(showNumberRow = !latestPrefs.showNumberRow) }
         },
         onToggleArrows = {
-            serviceScope.launch { prefsRepo.updateTypingToggles(showArrowKeys = !prefs.showArrowKeys) }
+            serviceScope.launch { prefsRepo.updateTypingToggles(showArrowKeys = !latestPrefs.showArrowKeys) }
         },
         onToggleQuickEmojiStrip = {
-            serviceScope.launch { prefsRepo.updateTypingToggles(showQuickEmojiStrip = !prefs.showQuickEmojiStrip) }
+            serviceScope.launch { prefsRepo.updateTypingToggles(showQuickEmojiStrip = !latestPrefs.showQuickEmojiStrip) }
         },
         onToggleTransliteration = {
             serviceScope.launch {
-                prefsRepo.updateTypingToggles(transliterationEnabled = !prefs.transliterationEnabled)
+                prefsRepo.updateTypingToggles(transliterationEnabled = !latestPrefs.transliterationEnabled)
             }
         },
         onToggleIncognito = {
             serviceScope.launch {
-                prefsRepo.updateTypingToggles(incognitoMode = !prefs.incognitoMode)
+                prefsRepo.updateTypingToggles(incognitoMode = !latestPrefs.incognitoMode)
             }
         },
         onAddCustomWord = { word ->
             val clean = word.trim()
+            val prefs = latestPrefs
             if (clean.length >= 2 && !prefs.incognitoMode) {
+                predictionEngine.noteLearnedWord(clean, null)
                 serviceScope.launch {
                     localRepo.recordTypedWord(clean, null, prefs.currentLanguageCode, isSlangOrNickname = true)
-                    predictionEngine.invalidateLearnedCache()
                     refreshPredictions(prefs)
                 }
             }
@@ -568,10 +711,10 @@ class EncodalImeService :
             val prev = previousCommittedWord
             previousCommittedWord = word
             if (!incognito) {
+                predictionEngine.noteLearnedWord(word, prev)
+                queueTypingStats(wordsDelta = 1)
                 serviceScope.launch {
                     localRepo.recordTypedWord(word, prev, langCode)
-                    predictionEngine.invalidateLearnedCache()
-                    prefsRepo.incrementTypingStats(wordsDelta = 1)
                 }
             }
         }

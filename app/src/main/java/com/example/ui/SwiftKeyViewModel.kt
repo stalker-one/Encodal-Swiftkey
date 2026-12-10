@@ -188,6 +188,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private var rewriteJob: Job? = null
     private var composeJob: Job? = null
     private var translateJob: Job? = null
+    private var statsFlushJob: Job? = null
+    private var pendingWordsDelta = 0
+    private var pendingSwipesDelta = 0
+    private var pendingSavedKeysDelta = 0
 
     init {
         refreshImeStatus()
@@ -327,9 +331,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _sandboxText.value = "$base$replacement"
             learnWord(pred.center, extractPreviousWord(base))
             if (!p.incognitoMode) {
-                viewModelScope.launch {
-                    prefsRepo.incrementTypingStats(wordsDelta = 1, savedKeysDelta = 1)
-                }
+                queueTypingStats(wordsDelta = 1, savedKeysDelta = 1)
             }
         } else {
             lastAutocorrectOriginal = null
@@ -361,12 +363,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         _sandboxText.value = "$base$separator$word "
         learnWord(word, extractPreviousWord(base))
         if (!prefs.value.incognitoMode) {
-            viewModelScope.launch {
-                prefsRepo.incrementTypingStats(
-                    wordsDelta = 1,
-                    savedKeysDelta = (word.length - activeToken.length).coerceAtLeast(1)
-                )
-            }
+            queueTypingStats(
+                wordsDelta = 1,
+                savedKeysDelta = (word.length - activeToken.length).coerceAtLeast(1)
+            )
         }
         refreshPredictions()
     }
@@ -396,7 +396,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _sandboxText.value = "$current$spacer$best "
             learnWord(best, extractPreviousWord(current))
             if (!p.incognitoMode) {
-                prefsRepo.incrementTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
+                queueTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
             }
             if (p.showPredictionsAfterFlow) {
                 _predictions.value = PredictionResult(
@@ -417,7 +417,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (text.isBlank()) return
         val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-        if (!prefs.value.incognitoMode) {
+        val p = prefs.value
+        if (!p.incognitoMode && p.rememberCopiedItems) {
             viewModelScope.launch { localRepo.saveClipboardText(text) }
         }
     }
@@ -426,7 +427,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (text.isBlank()) return
         val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
-        if (!prefs.value.incognitoMode) {
+        val p = prefs.value
+        if (!p.incognitoMode && p.rememberCopiedItems) {
             viewModelScope.launch { localRepo.saveClipboardText(text) }
         }
     }
@@ -478,11 +480,33 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val p = prefs.value
         if (p.incognitoMode) return
         val lang = p.currentLanguageCode
+        predictionEngine.noteLearnedWord(word, prevWord)
+        queueTypingStats(wordsDelta = 1)
         viewModelScope.launch {
             localRepo.recordTypedWord(word, prevWord, lang)
-            predictionEngine.invalidateLearnedCache()
-            prefsRepo.incrementTypingStats(wordsDelta = 1)
         }
+    }
+
+    private fun queueTypingStats(wordsDelta: Int = 0, swipesDelta: Int = 0, savedKeysDelta: Int = 0) {
+        pendingWordsDelta += wordsDelta
+        pendingSwipesDelta += swipesDelta
+        pendingSavedKeysDelta += savedKeysDelta
+        statsFlushJob?.cancel()
+        statsFlushJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(2500L)
+            flushTypingStats()
+        }
+    }
+
+    private suspend fun flushTypingStats() {
+        val w = pendingWordsDelta
+        val s = pendingSwipesDelta
+        val k = pendingSavedKeysDelta
+        if (w == 0 && s == 0 && k == 0) return
+        pendingWordsDelta = 0
+        pendingSwipesDelta = 0
+        pendingSavedKeysDelta = 0
+        prefsRepo.incrementTypingStats(wordsDelta = w, swipesDelta = s, savedKeysDelta = k)
     }
 
     private fun refreshPredictions() {
@@ -1014,7 +1038,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun toggleClipboardPin(clip: ClipboardItemEntity) {
         viewModelScope.launch {
             val updated = localRepo.toggleClipboardPin(clip.id, clip.isPinned)
-            if (updated != null) {
+            if (updated != null && prefs.value.syncClipboardHistory) {
                 pinnedClipboardSyncManager.pushClipboardPinChange(updated)
             }
         }
@@ -1029,6 +1053,38 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun clearUnpinnedClipboard() {
         viewModelScope.launch { localRepo.clearUnpinnedClipboard() }
+    }
+
+    fun saveCustomClipboardClip(text: String, pinImmediately: Boolean = false) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val saved = localRepo.saveClipboardText(clean)
+            if (saved != null && pinImmediately && !saved.isPinned) {
+                val pinned = localRepo.toggleClipboardPin(saved.id, false)
+                if (pinned != null && prefs.value.syncClipboardHistory) {
+                    pinnedClipboardSyncManager.pushClipboardPinChange(pinned)
+                }
+            }
+        }
+    }
+
+    fun updateClipboardSettings(
+        rememberCopiedItems: Boolean? = null,
+        rememberScreenshots: Boolean? = null,
+        clipboardSingleColumn: Boolean? = null,
+        syncClipboardHistory: Boolean? = null,
+        showLastClipOnPredictionBar: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateClipboardSettings(
+                rememberCopiedItems = rememberCopiedItems,
+                rememberScreenshots = rememberScreenshots,
+                clipboardSingleColumn = clipboardSingleColumn,
+                syncClipboardHistory = syncClipboardHistory,
+                showLastClipOnPredictionBar = showLastClipOnPredictionBar
+            )
+        }
     }
 
     fun openUpdateModal() {
@@ -1058,6 +1114,17 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         speechRecognizer?.destroy()
+        val w = pendingWordsDelta
+        val s = pendingSwipesDelta
+        val k = pendingSavedKeysDelta
+        if (w > 0 || s > 0 || k > 0) {
+            pendingWordsDelta = 0
+            pendingSwipesDelta = 0
+            pendingSavedKeysDelta = 0
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                runCatching { prefsRepo.incrementTypingStats(w, s, k) }
+            }
+        }
         super.onCleared()
     }
 }
