@@ -8,8 +8,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.prefs.KeyboardPreferences
 import com.example.ime.RichContentCommitHelper
 import com.example.keyboard.engine.PredictionAndSwipeEngine
+import com.example.keyboard.model.KeyboardLayoutScript
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.ui.SwiftKeyViewModel
 import kotlinx.coroutines.test.runTest
@@ -168,5 +170,72 @@ class KeyboardFeaturesRobolectricTest {
     @Test
     fun themeCatalog_providesOver100Themes() {
         assertTrue(KeyboardThemeCatalog.allThemes.size >= 100)
+    }
+
+    @Test
+    fun urduLayout_containsDedicatedUrduScriptCharacters() {
+        val rows = engine.getLayoutRows(KeyboardLayoutScript.URDU)
+        val flat = rows.flatten().toSet()
+        assertTrue(flat.contains("پ"))
+        assertTrue(flat.contains("چ"))
+        assertTrue(flat.contains("گ"))
+        assertTrue(flat.contains("ں"))
+        assertTrue(flat.contains("ے"))
+    }
+
+    @Test
+    fun predict_tracksActivelyTypingDailyWordsAndBlockedWords() = runTest {
+        val idle = engine.predict(
+            currentToken = "",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertFalse(idle.isActivelyTyping)
+
+        val typingYou = engine.predict(
+            currentToken = "yo",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertTrue(typingYou.isActivelyTyping)
+        val combinedBeforeBlock = listOf(typingYou.left, typingYou.center, typingYou.right)
+            .map { it.lowercase() }
+        assertTrue(combinedBeforeBlock.any { it.startsWith("yo") })
+
+        val fullYou = engine.predict(
+            currentToken = "you",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        val fullCombined = listOf(fullYou.left, fullYou.center, fullYou.right)
+        assertTrue("youtube" in fullCombined.map { it.lowercase() } || "آپ" in fullCombined)
+
+        engine.blockWord("youtube")
+        val afterBlock = engine.predict(
+            currentToken = "yout",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        val afterList = listOf(afterBlock.left, afterBlock.center, afterBlock.right).map { it.lowercase() }
+        assertFalse("youtube" in afterList)
+    }
+
+    @Test
+    fun keyboardPreferences_defaultsToUrduTargetAndCenterClipboardSuggestion() {
+        val defaults = KeyboardPreferences()
+        assertEquals("Urdu", defaults.translateTargetLanguage)
+        assertTrue(defaults.showLastClipOnPredictionBar)
     }
 }

@@ -26,6 +26,7 @@ import com.example.ai.RewriteTone
 import com.example.ai.SmartFixResult
 import com.example.ai.SwiftKeyAiRepository
 import com.example.ai.TextEnhancement
+import com.example.ai.ensureAppCheckConfigured
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SavedAiCreationEntity
@@ -149,6 +150,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val inlineCopilotLoading: StateFlow<Boolean> = _inlineCopilotLoading.asStateFlow()
     private val _inlineCopilotError = MutableStateFlow<String?>(null)
     val inlineCopilotError: StateFlow<String?> = _inlineCopilotError.asStateFlow()
+    private val _inlineMultiToneOutput = MutableStateFlow<Map<RewriteTone, String>>(emptyMap())
+    val inlineMultiToneOutput: StateFlow<Map<RewriteTone, String>> = _inlineMultiToneOutput.asStateFlow()
+    private val _inlineMultiToneLoading = MutableStateFlow(false)
+    val inlineMultiToneLoading: StateFlow<Boolean> = _inlineMultiToneLoading.asStateFlow()
 
     // Full Copilot Chat state
     private val _chatMessages = MutableStateFlow<List<CopilotChatMessage>>(emptyList())
@@ -159,6 +164,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     // Rewrite, Compose & Translate state
     private val _rewriteState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val rewriteState: StateFlow<AiStreamState> = _rewriteState.asStateFlow()
+    private val _multiToneResult = MutableStateFlow<Map<RewriteTone, String>>(emptyMap())
+    val multiToneResult: StateFlow<Map<RewriteTone, String>> = _multiToneResult.asStateFlow()
+    private val _multiToneLoading = MutableStateFlow(false)
+    val multiToneLoading: StateFlow<Boolean> = _multiToneLoading.asStateFlow()
+    private val _multiToneError = MutableStateFlow<String?>(null)
+    val multiToneError: StateFlow<String?> = _multiToneError.asStateFlow()
     private val _composeState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val composeState: StateFlow<AiStreamState> = _composeState.asStateFlow()
     private val _translateState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
@@ -206,6 +217,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private var pendingSavedKeysDelta = 0
 
     init {
+        viewModelScope.launch {
+            prefsRepo.preferences.collect {
+                predictionEngine.setBlockedWords(it.blockedPredictionWords)
+            }
+        }
         refreshImeStatus()
         refreshPredictions()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(viewModelScope)
@@ -441,6 +457,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         _sandboxText.value = nextBefore + after
         _sandboxCursor.value = nextBefore.length
         if (!prefs.value.incognitoMode) {
+            predictionEngine.noteEmojiUsed(emoji, prevWord)
             viewModelScope.launch {
                 localRepo.recordEmojiUsed(emoji, prevWord)
             }
@@ -731,12 +748,35 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun runInlineRewriteAllTones(sourceText: String) {
+        val clean = sourceText.trim()
+        if (clean.isEmpty()) return
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        inlineAiJob?.cancel()
+        inlineAiJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
+            _inlineMultiToneLoading.value = true
+            _inlineCopilotError.value = null
+            try {
+                _inlineMultiToneOutput.value = aiRepo.rewriteAllTones(clean, langName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Inline multi-tone rewrite failed", e)
+                _inlineCopilotError.value = e.localizedMessage ?: "Multi-tone comparison failed."
+            } finally {
+                _inlineMultiToneLoading.value = false
+            }
+        }
+    }
+
     private fun launchInlineAi(
         preservePreviousOutput: Boolean = false,
         streamBlock: () -> kotlinx.coroutines.flow.Flow<String>
     ) {
         inlineAiJob?.cancel()
         inlineAiJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _inlineCopilotLoading.value = true
             _inlineCopilotError.value = null
             if (!preservePreviousOutput) {
@@ -764,6 +804,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
         chatJob?.cancel()
         chatJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _chatState.value = AiStreamState.Loading
             try {
                 var finalReply = ""
@@ -797,6 +838,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
         rewriteJob?.cancel()
         rewriteJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _rewriteState.value = AiStreamState.Loading
             try {
                 var finalOut = ""
@@ -818,12 +860,35 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun rewriteAllTonesInStudio(sourceText: String) {
+        val clean = sourceText.trim()
+        if (clean.isEmpty()) return
+        val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        rewriteJob?.cancel()
+        rewriteJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
+            _multiToneLoading.value = true
+            _multiToneError.value = null
+            try {
+                _multiToneResult.value = aiRepo.rewriteAllTones(clean, langName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Multi-tone rewrite failed", e)
+                _multiToneError.value = e.localizedMessage ?: "Multi-tone comparison failed."
+            } finally {
+                _multiToneLoading.value = false
+            }
+        }
+    }
+
     // Studio Compose
     fun composeDraft(topic: String, tone: RewriteTone, format: ComposeFormat, length: ComposeLength) {
         if (topic.isBlank()) return
         val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
         composeJob?.cancel()
         composeJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _composeState.value = AiStreamState.Loading
             try {
                 var finalOut = ""
@@ -859,6 +924,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
         translateJob?.cancel()
         translateJob = viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _translateState.value = AiStreamState.Loading
             try {
                 var finalOut = ""
@@ -886,6 +952,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (text.isEmpty()) return
         val langName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
         viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _smartFixLoading.value = true
             _smartFixError.value = null
             try {
@@ -915,6 +982,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     ) {
         if (prompt.isBlank()) return
         viewModelScope.launch {
+            ensureAppCheckConfigured(appContext)
             _imageGenState.value = ImageGenState.Loading
             try {
                 val bitmap = aiRepo.generateImageOrMeme(prompt, style, topCaption, bottomCaption)
@@ -1171,9 +1239,27 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun removePredictionWord(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        predictionEngine.blockWord(clean)
+        viewModelScope.launch {
+            localRepo.deleteWordByText(clean)
+            prefsRepo.addBlockedPredictionWord(clean)
+            refreshPredictions()
+        }
+    }
+
+    fun setTranslatorLanguages(sourceLang: String? = null, targetLang: String? = null) {
+        viewModelScope.launch {
+            prefsRepo.setTranslatorLanguages(sourceLang = sourceLang, targetLang = targetLang)
+        }
+    }
+
     fun clearPersonalDictionary() {
         viewModelScope.launch {
             localRepo.clearPersonalDictionary()
+            prefsRepo.clearBlockedPredictionWords()
             predictionEngine.invalidateLearnedCache()
             refreshPredictions()
         }

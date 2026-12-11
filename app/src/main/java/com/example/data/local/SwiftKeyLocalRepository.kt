@@ -93,8 +93,20 @@ class SwiftKeyLocalRepository(
         dao.getEmojisForWord(word.lowercase()).map { it.emoji }
     }
 
+    suspend fun getAllEmojiAffinities(): List<EmojiAffinityEntity> = withContext(Dispatchers.IO) {
+        dao.getAllEmojiAffinities()
+    }
+
     suspend fun deleteLearnedWord(id: Long) = withContext(Dispatchers.IO) {
         dao.deleteLearnedWord(id)
+    }
+
+    suspend fun deleteWordByText(word: String) = withContext(Dispatchers.IO) {
+        val clean = word.trim()
+        if (clean.isNotEmpty()) {
+            dao.deleteLearnedWordsByLower(clean.lowercase())
+            dao.deleteBigramsForNextWord(clean)
+        }
     }
 
     suspend fun clearPersonalDictionary() = withContext(Dispatchers.IO) {

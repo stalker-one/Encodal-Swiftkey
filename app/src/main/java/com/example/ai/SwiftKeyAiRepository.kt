@@ -172,6 +172,38 @@ class SwiftKeyAiRepository {
         )
     }
 
+    private val multiToneSchema = Schema.obj(
+        properties = mapOf(
+            "professional" to Schema.string(description = "Professional, polished business rewrite"),
+            "casual" to Schema.string(description = "Friendly, relaxed conversational rewrite"),
+            "polite" to Schema.string(description = "Warm, courteous, tactful rewrite"),
+            "witty" to Schema.string(description = "Clever, playful, lighthearted rewrite")
+        )
+    )
+
+    private fun multiToneConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = multiToneSchema
+        maxOutputTokens = 2048
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryMultiToneModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = multiToneConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackMultiToneModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = multiToneConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private val imageModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
@@ -243,6 +275,17 @@ class SwiftKeyAiRepository {
         return false
     }
 
+    private fun formatAiException(e: Exception): Exception {
+        val msg = e.message.orEmpty()
+        if ("app check" in msg.lowercase() || "appcheck" in msg.lowercase()) {
+            return IllegalStateException(
+                "Copilot AI attestation is unavailable for this build. Ensure Firebase App Check debug/release setup is active or try Free Google Translate.",
+                e
+            )
+        }
+        return e
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel = primaryCopilotModel,
         fallback: GenerativeModel = fallbackCopilotModel,
@@ -257,11 +300,17 @@ class SwiftKeyAiRepository {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
-                throw e
+                throw formatAiException(e)
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return try {
+            withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw formatAiException(e)
+        }
     }
 
     fun streamCopilotChat(
@@ -304,19 +353,25 @@ class SwiftKeyAiRepository {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e) || (emittedFromPrimary && accumulated.isNotBlank())) {
-                throw e
+                throw formatAiException(e)
             }
             Log.w(TAG, "Copilot primary failed transiently; falling back", e)
             val fallbackAccumulated = StringBuilder()
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                val chat = fallbackCopilotModel.startChat(history = sdkHistory)
-                chat.sendMessageStream(userMessage).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        fallbackAccumulated.append(delta)
-                        emit(fallbackAccumulated.toString())
+            try {
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val chat = fallbackCopilotModel.startChat(history = sdkHistory)
+                    chat.sendMessageStream(userMessage).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            fallbackAccumulated.append(delta)
+                            emit(fallbackAccumulated.toString())
+                        }
                     }
                 }
+            } catch (fallbackErr: CancellationException) {
+                throw fallbackErr
+            } catch (fallbackErr: Exception) {
+                throw formatAiException(fallbackErr)
             }
         }
     }
@@ -335,6 +390,42 @@ class SwiftKeyAiRepository {
         """.trimIndent()
 
         emitStreamedPrompt(prompt) { emit(it) }
+    }
+
+    suspend fun rewriteAllTones(
+        sourceText: String,
+        languageName: String = "English"
+    ): Map<RewriteTone, String> {
+        val prompt = """
+            Rewrite the text below in $languageName into 4 distinct tones:
+            - professional: polished, clear, business-appropriate
+            - casual: friendly, relaxed everyday speech
+            - polite: warm, courteous, empathetic
+            - witty: clever, playful, lighthearted
+            Keep meaning intact and return only the rewritten versions.
+
+            Text:
+            $sourceText
+        """.trimIndent()
+
+        val jsonString = runWithFallback(
+            primary = primaryMultiToneModel,
+            fallback = fallbackMultiToneModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        val json = JSONObject(jsonString)
+        return linkedMapOf(
+            RewriteTone.PROFESSIONAL to json.optString("professional").trim(),
+            RewriteTone.CASUAL to json.optString("casual").trim(),
+            RewriteTone.POLITE to json.optString("polite").trim(),
+            RewriteTone.WITTY to json.optString("witty").trim()
+        ).filterValues { it.isNotEmpty() }
     }
 
     fun streamTextEnhancement(
@@ -532,17 +623,23 @@ class SwiftKeyAiRepository {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e) || (emittedPrimary && accumulated.isNotBlank())) {
-                throw e
+                throw formatAiException(e)
             }
             val fallbackAccumulated = StringBuilder()
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        fallbackAccumulated.append(delta)
-                        onAccumulated(fallbackAccumulated.toString())
+            try {
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            fallbackAccumulated.append(delta)
+                            onAccumulated(fallbackAccumulated.toString())
+                        }
                     }
                 }
+            } catch (fallbackErr: CancellationException) {
+                throw fallbackErr
+            } catch (fallbackErr: Exception) {
+                throw formatAiException(fallbackErr)
             }
         }
     }

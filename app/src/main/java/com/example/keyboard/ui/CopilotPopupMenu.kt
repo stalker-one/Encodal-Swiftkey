@@ -50,9 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.ComposeFormat
@@ -76,6 +80,9 @@ fun CopilotPopupMenu(
     onInsertOutput: (String) -> Unit,
     onCopyOutput: (String) -> Unit,
     onClose: () -> Unit,
+    multiToneOutputs: Map<RewriteTone, String> = emptyMap(),
+    multiToneLoading: Boolean = false,
+    onRewriteAllTones: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var mode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
@@ -85,6 +92,7 @@ fun CopilotPopupMenu(
     var selectedTone by remember { mutableStateOf(RewriteTone.PROFESSIONAL) }
     var selectedEnhancement by remember { mutableStateOf<TextEnhancement?>(null) }
     var selectedFormat by remember { mutableStateOf(ComposeFormat.MESSAGE) }
+    var showMultiToneCompare by remember { mutableStateOf(false) }
     var promptInput by remember { mutableStateOf("") }
     var lastAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var localHint by remember { mutableStateOf<String?>(null) }
@@ -155,6 +163,7 @@ fun CopilotPopupMenu(
                                 .clickable {
                                     mode = idx
                                     localHint = null
+                                    showMultiToneCompare = false
                                 }
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
                                 .testTag("kb_copilot_popup_tab_$idx")
@@ -269,6 +278,7 @@ fun CopilotPopupMenu(
                                             localHint = "Enter or type some text first."
                                         } else {
                                             localHint = null
+                                            showMultiToneCompare = false
                                             selectedEnhancement = enhancement
                                             val run = { onEnhanceText(src, enhancement) }
                                             lastAction = run
@@ -291,7 +301,7 @@ fun CopilotPopupMenu(
 
                     Spacer(Modifier.height(5.dp))
 
-                    // Row B: Tone Adjustment pills
+                    // Row B: Tone Adjustment pills + Compare All Tones
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -306,7 +316,7 @@ fun CopilotPopupMenu(
                             fontWeight = FontWeight.SemiBold
                         )
                         RewriteTone.entries.forEach { tone ->
-                            val selected = selectedEnhancement == null && selectedTone == tone
+                            val selected = !showMultiToneCompare && selectedEnhancement == null && selectedTone == tone
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
@@ -317,6 +327,7 @@ fun CopilotPopupMenu(
                                             localHint = "Enter or type some text first."
                                         } else {
                                             localHint = null
+                                            showMultiToneCompare = false
                                             selectedEnhancement = null
                                             selectedTone = tone
                                             val run = { onRewriteTone(src, tone) }
@@ -335,6 +346,35 @@ fun CopilotPopupMenu(
                                     maxLines = 1
                                 )
                             }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (showMultiToneCompare) theme.accent else theme.specialKeyBg)
+                                .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val src = effectiveSourceText.trim()
+                                    if (src.isEmpty()) {
+                                        localHint = "Enter or type some text first."
+                                    } else {
+                                        localHint = null
+                                        selectedEnhancement = null
+                                        showMultiToneCompare = true
+                                        val run = { onRewriteAllTones(src) }
+                                        lastAction = run
+                                        run()
+                                    }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .testTag("kb_copilot_compare_tones")
+                        ) {
+                            Text(
+                                text = "Compare Tones",
+                                color = if (showMultiToneCompare) Color.White else theme.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -521,8 +561,101 @@ fun CopilotPopupMenu(
                 )
             }
 
-            // Streaming Preview / Error / Result Actions
-            if (isLoading || !errorMessage.isNullOrBlank() || aiOutput.isNotBlank()) {
+            // Multi-Tone Side-by-Side Comparison Cards OR Single Streaming Preview
+            if (showMultiToneCompare && mode == 0 && (multiToneLoading || multiToneOutputs.isNotEmpty() || !errorMessage.isNullOrBlank())) {
+                Spacer(Modifier.height(6.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 172.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(theme.specialKeyBg)
+                        .padding(8.dp)
+                        .testTag("kb_copilot_compare_tones_list")
+                ) {
+                    if (multiToneLoading && multiToneOutputs.isEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = theme.accent
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Comparing all 4 tones...",
+                                color = theme.keyText,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    } else if (!errorMessage.isNullOrBlank() && multiToneOutputs.isEmpty()) {
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        RewriteTone.entries.forEach { tone ->
+                            val rewritten = multiToneOutputs[tone]
+                            if (!rewritten.isNullOrBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(theme.keyBg)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = tone.label,
+                                            color = theme.accent,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "Copy",
+                                            color = theme.keyText.copy(alpha = 0.78f),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onCopyOutput(rewritten) }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "Replace",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(theme.accent)
+                                                .clickable { onReplaceEditorText(rewritten) }
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                .testTag("kb_copilot_compare_replace_${tone.name}")
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = rewritten,
+                                        color = theme.keyText,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isLoading || !errorMessage.isNullOrBlank() || aiOutput.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Column(
                     modifier = Modifier
@@ -585,16 +718,34 @@ fun CopilotPopupMenu(
                                 verticalAlignment = Alignment.Top,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = aiOutput,
-                                    color = theme.keyText,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 24.dp, max = 84.dp)
-                                        .verticalScroll(rememberScrollState())
-                                        .testTag("kb_copilot_popup_output")
-                                )
+                                val showProofreadDiff = mode == 0 &&
+                                    selectedEnhancement == TextEnhancement.FIX_GRAMMAR &&
+                                    effectiveSourceText.isNotBlank()
+                                if (showProofreadDiff) {
+                                    Text(
+                                        text = remember(effectiveSourceText, aiOutput) {
+                                            buildProofreadDiffAnnotatedString(effectiveSourceText, aiOutput)
+                                        },
+                                        color = theme.keyText,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 24.dp, max = 84.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .testTag("kb_copilot_popup_output")
+                                    )
+                                } else {
+                                    Text(
+                                        text = aiOutput,
+                                        color = theme.keyText,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 24.dp, max = 84.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .testTag("kb_copilot_popup_output")
+                                    )
+                                }
                                 if (isLoading) {
                                     Spacer(Modifier.width(6.dp))
                                     CircularProgressIndicator(
@@ -659,6 +810,61 @@ fun CopilotPopupMenu(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun buildProofreadDiffAnnotatedString(original: String, corrected: String): AnnotatedString {
+    val origTokens = original.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val corrParts = corrected.split(Regex("(?<=\\s)|(?=\\s)"))
+    val corrWordTokens = corrParts.filter { it.isNotBlank() }
+    val n = origTokens.size
+    val m = corrWordTokens.size
+    val dp = Array(n + 1) { IntArray(m + 1) }
+    for (i in n - 1 downTo 0) {
+        for (j in m - 1 downTo 0) {
+            dp[i][j] = if (origTokens[i] == corrWordTokens[j]) {
+                1 + dp[i + 1][j + 1]
+            } else {
+                maxOf(dp[i + 1][j], dp[i][j + 1])
+            }
+        }
+    }
+    val matchedCorrIndices = HashSet<Int>()
+    var i = 0
+    var j = 0
+    while (i < n && j < m) {
+        when {
+            origTokens[i] == corrWordTokens[j] -> {
+                matchedCorrIndices.add(j)
+                i++
+                j++
+            }
+            dp[i + 1][j] >= dp[i][j + 1] -> i++
+            else -> j++
+        }
+    }
+    var tokenIdx = 0
+    return buildAnnotatedString {
+        for (part in corrParts) {
+            if (part.isBlank()) {
+                append(part)
+            } else {
+                if (tokenIdx !in matchedCorrIndices) {
+                    withStyle(
+                        SpanStyle(
+                            color = Color(0xFF34D399),
+                            fontWeight = FontWeight.Bold,
+                            background = Color(0xFF34D399).copy(alpha = 0.14f)
+                        )
+                    ) {
+                        append(part)
+                    }
+                } else {
+                    append(part)
+                }
+                tokenIdx++
             }
         }
     }

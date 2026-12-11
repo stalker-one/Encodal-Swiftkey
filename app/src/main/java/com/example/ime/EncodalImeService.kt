@@ -16,6 +16,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,7 @@ import com.example.ai.ComposeLength
 import com.example.ai.RewriteTone
 import com.example.ai.SwiftKeyAiRepository
 import com.example.ai.TextEnhancement
-import com.example.ai.configureAppCheck
+import com.example.ai.ensureAppCheckConfigured
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardLayoutMode
@@ -104,6 +105,8 @@ class EncodalImeService :
     private var copilotOutput by mutableStateOf("")
     private var copilotLoading by mutableStateOf(false)
     private var copilotError by mutableStateOf<String?>(null)
+    private var multiToneOutput by mutableStateOf<Map<RewriteTone, String>>(emptyMap())
+    private var multiToneLoading by mutableStateOf(false)
     private var isVoiceListening by mutableStateOf(false)
     private var predictionJob: Job? = null
     private var previewSyncJob: Job? = null
@@ -121,7 +124,7 @@ class EncodalImeService :
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        configureAppCheck(applicationContext, null)
+        ensureAppCheckConfigured(applicationContext)
 
         prefsRepo = KeyboardPreferencesRepository(applicationContext)
         localRepo = SwiftKeyLocalRepository(applicationContext)
@@ -150,6 +153,9 @@ class EncodalImeService :
             setContent {
                 val prefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = KeyboardPreferences())
                 latestPrefs = prefs
+                LaunchedEffect(prefs.blockedPredictionWords) {
+                    predictionEngine.setBlockedWords(prefs.blockedPredictionWords)
+                }
                 val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
                 val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
                 val aiCreations by localRepo.aiCreations.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -169,6 +175,8 @@ class EncodalImeService :
                         copilotOutput = copilotOutput,
                         copilotLoading = copilotLoading,
                         copilotError = copilotError,
+                        multiToneOutputs = multiToneOutput,
+                        multiToneLoading = multiToneLoading,
                         isVoiceListening = isVoiceListening,
                         letterRows = rows,
                         callbacks = callbacks,
@@ -467,6 +475,7 @@ class EncodalImeService :
             ic.commitText(emoji, 1)
             val prev = previousCommittedWord
             if (!latestPrefs.incognitoMode && !isSensitiveField && !isNoLearningField) {
+                predictionEngine.noteEmojiUsed(emoji, prev)
                 serviceScope.launch { localRepo.recordEmojiUsed(emoji, prev) }
             }
         },
@@ -535,28 +544,33 @@ class EncodalImeService :
             startActivity(intent)
         },
         onAskCopilot = { prompt ->
-            configureAppCheck(applicationContext, null)
+            ensureAppCheckConfigured(applicationContext)
             runAiFlow { aiRepo.streamCopilotChat(emptyList(), prompt) }
         },
         onRewriteTone = { text, tone ->
-            configureAppCheck(applicationContext, null)
+            ensureAppCheckConfigured(applicationContext)
             val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow { aiRepo.streamToneRewrite(text, tone, langName) }
         },
+        onRewriteAllTones = { text ->
+            ensureAppCheckConfigured(applicationContext)
+            val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
+            rewriteAllTones(text, langName)
+        },
         onEnhanceText = { text, enhancement ->
-            configureAppCheck(applicationContext, null)
+            ensureAppCheckConfigured(applicationContext)
             val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow { aiRepo.streamTextEnhancement(text, enhancement, langName) }
         },
         onComposeDraft = { topic, tone ->
-            configureAppCheck(applicationContext, null)
+            ensureAppCheckConfigured(applicationContext)
             val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow {
                 aiRepo.streamComposeDraft(topic, tone, ComposeFormat.MESSAGE, ComposeLength.SHORT, langName)
             }
         },
         onComposeDraftWithFormat = { topic, tone, format ->
-            configureAppCheck(applicationContext, null)
+            ensureAppCheckConfigured(applicationContext)
             val langName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
             runAiFlow {
                 aiRepo.streamComposeDraft(topic, tone, format, ComposeLength.SHORT, langName)
@@ -768,6 +782,19 @@ class EncodalImeService :
                 }
             }
         },
+        onRemovePrediction = { word ->
+            predictionEngine.blockWord(word)
+            serviceScope.launch {
+                localRepo.deleteWordByText(word)
+                prefsRepo.addBlockedPredictionWord(word)
+                refreshPredictions(latestPrefs)
+            }
+        },
+        onTranslatorLanguagesChange = { src, tgt ->
+            serviceScope.launch {
+                prefsRepo.setTranslatorLanguages(sourceLang = src, targetLang = tgt)
+            }
+        },
         onOpenSettings = {
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -916,6 +943,24 @@ class EncodalImeService :
                 copilotError = e.localizedMessage ?: "AI request failed."
             } finally {
                 copilotLoading = false
+            }
+        }
+    }
+
+    private fun rewriteAllTones(text: String, languageName: String) {
+        aiJob?.cancel()
+        aiJob = serviceScope.launch {
+            multiToneLoading = true
+            copilotError = null
+            try {
+                multiToneOutput = aiRepo.rewriteAllTones(text, languageName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("EncodalImeService", "IME multi-tone rewrite failed", e)
+                copilotError = e.localizedMessage ?: "Multi-tone comparison failed."
+            } finally {
+                multiToneLoading = false
             }
         }
     }

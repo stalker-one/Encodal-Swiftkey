@@ -7,9 +7,11 @@ import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -193,6 +195,9 @@ data class KeyboardCallbacks(
     val onToggleAutoCorrect: () -> Unit = {},
     val onToggleIncognito: () -> Unit = {},
     val onAddCustomWord: (String) -> Unit = {},
+    val onRemovePrediction: (String) -> Unit = {},
+    val onTranslatorLanguagesChange: (sourceLang: String?, targetLang: String?) -> Unit = { _, _ -> },
+    val onRewriteAllTones: (String) -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onOpenLanguages: () -> Unit = {},
     val onOpenAccount: () -> Unit = onOpenSettings,
@@ -217,6 +222,8 @@ fun SwiftKeyKeyboardSurface(
     isSensitiveField: Boolean = false,
     aiCreations: List<SavedAiCreationEntity> = emptyList(),
     onDismissKeyboard: () -> Unit = {},
+    multiToneOutputs: Map<RewriteTone, String> = emptyMap(),
+    multiToneLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val theme: KeyboardThemeSpec = remember(prefs.activeThemeId) {
@@ -276,12 +283,8 @@ fun SwiftKeyKeyboardSurface(
         }
     }
 
-    var translatorSourceLang by remember { mutableStateOf("Auto-Detect") }
-    val defaultSecondaryTarget = remember(prefs.currentLanguageCode, prefs.activeLanguageCodes) {
-        val secCode = prefs.activeLanguageCodes.firstOrNull { it != prefs.currentLanguageCode } ?: "ur_pk"
-        LanguageCatalog.getByCode(secCode).displayName
-    }
-    var translatorTargetLang by remember { mutableStateOf(defaultSecondaryTarget) }
+    val translatorSourceLang = prefs.translateSourceLanguage
+    val translatorTargetLang = prefs.translateTargetLanguage
     var translatorPreferFreeGoogle by remember { mutableStateOf(false) }
     var liveTranslateBarEnabled by remember { mutableStateOf(false) }
     var liveTranslateCustomInput by remember { mutableStateOf<String?>(null) }
@@ -489,7 +492,10 @@ fun SwiftKeyKeyboardSurface(
                             aiOutput = copilotOutput,
                             isLoading = copilotLoading,
                             errorMessage = copilotError,
+                            multiToneOutputs = multiToneOutputs,
+                            multiToneLoading = multiToneLoading,
                             onRewriteTone = callbacks.onRewriteTone,
+                            onRewriteAllTones = callbacks.onRewriteAllTones,
                             onEnhanceText = callbacks.onEnhanceText,
                             onComposeDraft = callbacks.onComposeDraftWithFormat,
                             onAskCopilot = callbacks.onAskCopilot,
@@ -538,8 +544,8 @@ fun SwiftKeyKeyboardSurface(
                         liveTranslateError = copilotError,
                         onLiveTranslateInputChange = { liveTranslateCustomInput = it },
                         onResetLiveTranslateDraft = { liveTranslateCustomInput = null },
-                        onSourceLangChange = { translatorSourceLang = it },
-                        onTargetLangChange = { translatorTargetLang = it },
+                        onSourceLangChange = { callbacks.onTranslatorLanguagesChange(it, null) },
+                        onTargetLangChange = { callbacks.onTranslatorLanguagesChange(null, it) },
                         onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
                         onTranslateNow = { text, src, tgt, preferFree ->
                             callbacks.onTranslateText(text, src, tgt, preferFree)
@@ -564,6 +570,10 @@ fun SwiftKeyKeyboardSurface(
                         onAddCustomWord = { word ->
                             triggerFeedback()
                             callbacks.onAddCustomWord(word)
+                        },
+                        onRemovePrediction = { word ->
+                            triggerFeedback()
+                            callbacks.onRemovePrediction(word)
                         },
                         onToggleToolbar = { showToolbarStrip = !showToolbarStrip },
                         onPredictionClick = { word ->
@@ -770,8 +780,8 @@ fun SwiftKeyKeyboardSurface(
                             aiOutput = copilotOutput,
                             isLoading = copilotLoading,
                             errorMessage = copilotError,
-                            onSourceLangChange = { translatorSourceLang = it },
-                            onTargetLangChange = { translatorTargetLang = it },
+                            onSourceLangChange = { callbacks.onTranslatorLanguagesChange(it, null) },
+                            onTargetLangChange = { callbacks.onTranslatorLanguagesChange(null, it) },
                             onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
                             onToggleLiveBar = { liveTranslateBarEnabled = !liveTranslateBarEnabled },
                             onTranslate = callbacks.onTranslateText,
@@ -798,8 +808,8 @@ fun SwiftKeyKeyboardSurface(
                             aiOutput = copilotOutput,
                             isLoading = copilotLoading,
                             errorMessage = copilotError,
-                            onSourceLangChange = { translatorSourceLang = it },
-                            onTargetLangChange = { translatorTargetLang = it },
+                            onSourceLangChange = { callbacks.onTranslatorLanguagesChange(it, null) },
+                            onTargetLangChange = { callbacks.onTranslatorLanguagesChange(null, it) },
                             onTogglePreferFreeGoogle = { translatorPreferFreeGoogle = !translatorPreferFreeGoogle },
                             onToggleLiveBar = { liveTranslateBarEnabled = !liveTranslateBarEnabled },
                             onTranslate = callbacks.onTranslateText,
@@ -1236,6 +1246,7 @@ private fun SwiftKeyTopBar(
     onQuickPasteClipboard: (String) -> Unit = {},
     onDisableIncognito: () -> Unit,
     onAddCustomWord: (String) -> Unit,
+    onRemovePrediction: (String) -> Unit = {},
     onToggleToolbar: () -> Unit,
     onPredictionClick: (String) -> Unit,
     onEmojiHintClick: (String) -> Unit,
@@ -1243,6 +1254,7 @@ private fun SwiftKeyTopBar(
 ) {
     var showQuickAddWordBar by remember { mutableStateOf(false) }
     var quickWordDraft by remember { mutableStateOf("") }
+    var pendingRemoveWord by remember { mutableStateOf<String?>(null) }
     var pickingLangSlot by remember { mutableStateOf<String?>(null) } // "source" | "target" | null
     var pickerSearchQuery by remember { mutableStateOf("") }
 
@@ -1656,6 +1668,14 @@ private fun SwiftKeyTopBar(
                                 modifier = Modifier.fillMaxWidth().testTag("kb_live_translate_input")
                             )
                         }
+                        if (liveTranslateInputText.isNotEmpty()) {
+                            Text(
+                                text = "${liveTranslateInputText.length}/3000",
+                                color = theme.keyText.copy(alpha = 0.45f),
+                                fontSize = 9.5.sp,
+                                modifier = Modifier.padding(end = 6.dp).testTag("kb_live_translate_char_count")
+                            )
+                        }
                         if (hasCustomLiveTranslateDraft) {
                             Icon(
                                 Icons.Default.Sync,
@@ -1751,7 +1771,57 @@ private fun SwiftKeyTopBar(
                 }
             }
         }
-        // Row 1: Predictions Strip matching Screenshot (Chevron | Left | Center | Right | QuickPaste | EmojiHint | [+])
+        // Inline Long-Press Remove Prediction Word Confirmation Banner
+        AnimatedVisibility(visible = !pendingRemoveWord.isNullOrBlank()) {
+            val wordToRemove = pendingRemoveWord.orEmpty()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.specialKeyBg)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("kb_pred_remove_banner")
+            ) {
+                Text(
+                    text = "Remove \"$wordToRemove\" from predictions?",
+                    color = theme.keyText,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Remove",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFEF4444))
+                        .clickable {
+                            onRemovePrediction(wordToRemove)
+                            pendingRemoveWord = null
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .testTag("kb_pred_remove_confirm")
+                )
+                Text(
+                    text = "Cancel",
+                    color = theme.keyText.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.keyBg)
+                        .clickable { pendingRemoveWord = null }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("kb_pred_remove_cancel")
+                )
+            }
+        }
+
+        // Row 1: Predictions Strip (Chevron | Left | Center/QuickPaste | Right | EmojiHint | [+])
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1822,52 +1892,68 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
+                val showCenterPaste = showLastClipOnPredictionBar &&
+                    !latestClipboardText.isNullOrBlank() &&
+                    !predictions.isActivelyTyping
+
                 PredictionSlot(
                     text = predictions.left,
                     isCenter = false,
                     theme = theme,
                     modifier = Modifier.weight(1f).testTag("kb_pred_left"),
-                    onClick = { onPredictionClick(predictions.left) }
+                    onClick = { onPredictionClick(predictions.left) },
+                    onLongClick = { if (predictions.left.isNotBlank()) pendingRemoveWord = predictions.left }
                 )
                 Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-                PredictionSlot(
-                    text = predictions.center,
-                    isCenter = true,
-                    theme = theme,
-                    modifier = Modifier.weight(1.15f).testTag("kb_pred_center"),
-                    onClick = { onPredictionClick(predictions.center) }
-                )
+                if (showCenterPaste) {
+                    val clipText = latestClipboardText.orEmpty()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .padding(horizontal = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.specialKeyBg)
+                            .clickable { onQuickPasteClipboard(clipText) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("kb_pred_quick_paste")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentPaste,
+                            contentDescription = "Paste copied text",
+                            tint = theme.accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = clipText.replace('\n', ' ').take(16),
+                            color = theme.keyText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    PredictionSlot(
+                        text = predictions.center,
+                        isCenter = true,
+                        theme = theme,
+                        modifier = Modifier.weight(1.15f).testTag("kb_pred_center"),
+                        onClick = { onPredictionClick(predictions.center) },
+                        onLongClick = { if (predictions.center.isNotBlank()) pendingRemoveWord = predictions.center }
+                    )
+                }
                 Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
                 PredictionSlot(
                     text = predictions.right,
                     isCenter = false,
                     theme = theme,
                     modifier = Modifier.weight(1f).testTag("kb_pred_right"),
-                    onClick = { onPredictionClick(predictions.right) }
+                    onClick = { onPredictionClick(predictions.right) },
+                    onLongClick = { if (predictions.right.isNotBlank()) pendingRemoveWord = predictions.right }
                 )
-
-                if (showLastClipOnPredictionBar && !latestClipboardText.isNullOrBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .padding(horizontal = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(theme.specialKeyBg)
-                            .clickable { onQuickPasteClipboard(latestClipboardText) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                            .testTag("kb_pred_quick_paste")
-                    ) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = "Quick paste last clip", tint = theme.accent, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = latestClipboardText.replace('\n', ' ').take(12),
-                            color = theme.keyText,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
 
                 if (!predictions.emojiHint.isNullOrBlank()) {
                     Box(
@@ -2013,19 +2099,24 @@ private fun SwiftKeyTopBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PredictionSlot(
     text: String,
     isCenter: Boolean,
     theme: KeyboardThemeSpec,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxHeight()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 4.dp)
     ) {
         Text(

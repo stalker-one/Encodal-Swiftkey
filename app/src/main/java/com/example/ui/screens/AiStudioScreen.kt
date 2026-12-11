@@ -290,17 +290,18 @@ private fun TranslateStudioTab(
     onInsert: (String) -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
     val translateState by viewModel.translateState.collectAsStateWithLifecycle()
     var inputText by remember(sandboxText) { mutableStateOf(sandboxText) }
-    var sourceLang by remember { mutableStateOf("Auto-Detect") }
-    var targetLang by remember { mutableStateOf("Spanish (ES)") }
+    val sourceLang = prefs.translateSourceLanguage
+    val targetLang = prefs.translateTargetLanguage
     var preferFreeGoogle by remember { mutableStateOf(false) }
     var liveAutoTranslate by remember { mutableStateOf(true) }
     var pickingFor by remember { mutableStateOf<String?>(null) } // "source" or "target"
     var searchQuery by remember { mutableStateOf("") }
 
-    val quickTargets = listOf("Spanish (ES)", "Hindi", "Urdu", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
+    val quickTargets = listOf("Urdu", "Spanish (ES)", "Hindi", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
 
     LaunchedEffect(inputText, sourceLang, targetLang, preferFreeGoogle, liveAutoTranslate) {
         if (liveAutoTranslate && inputText.isNotBlank()) {
@@ -352,14 +353,16 @@ private fun TranslateStudioTab(
             }
             IconButton(
                 onClick = {
+                    val nextSrc: String
+                    val nextTgt: String
                     if (sourceLang != "Auto-Detect") {
-                        val tmp = sourceLang
-                        sourceLang = targetLang
-                        targetLang = tmp
+                        nextSrc = targetLang
+                        nextTgt = sourceLang
                     } else {
-                        sourceLang = targetLang
-                        targetLang = "English (US)"
+                        nextSrc = targetLang
+                        nextTgt = "English (US)"
                     }
+                    viewModel.setTranslatorLanguages(sourceLang = nextSrc, targetLang = nextTgt)
                 }
             ) {
                 Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages")
@@ -380,7 +383,7 @@ private fun TranslateStudioTab(
                 FilterChip(
                     selected = targetLang == lang,
                     onClick = {
-                        targetLang = lang
+                        viewModel.setTranslatorLanguages(targetLang = lang)
                         if (inputText.isNotBlank()) {
                             viewModel.translateInStudio(inputText, sourceLang, lang, preferFreeGoogle)
                         }
@@ -455,7 +458,7 @@ private fun TranslateStudioTab(
                                         .fillMaxWidth()
                                         .padding(vertical = 3.dp)
                                         .clickable {
-                                            sourceLang = "Auto-Detect"
+                                            viewModel.setTranslatorLanguages(sourceLang = "Auto-Detect")
                                             pickingFor = null
                                         }
                                 ) {
@@ -472,8 +475,11 @@ private fun TranslateStudioTab(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        if (pickingFor == "source") sourceLang = lang.displayName
-                                        else targetLang = lang.displayName
+                                        if (pickingFor == "source") {
+                                            viewModel.setTranslatorLanguages(sourceLang = lang.displayName)
+                                        } else {
+                                            viewModel.setTranslatorLanguages(targetLang = lang.displayName)
+                                        }
                                         pickingFor = null
                                     }
                                     .padding(horizontal = 8.dp, vertical = 10.dp)
@@ -506,6 +512,9 @@ private fun ToneRewriteTab(
 ) {
     val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
     val rewriteState by viewModel.rewriteState.collectAsStateWithLifecycle()
+    val multiToneResult by viewModel.multiToneResult.collectAsStateWithLifecycle()
+    val multiToneLoading by viewModel.multiToneLoading.collectAsStateWithLifecycle()
+    val multiToneError by viewModel.multiToneError.collectAsStateWithLifecycle()
     var draft by remember(sandboxText) { mutableStateOf(sandboxText.ifBlank { "Hey can we push the meeting to tomorrow morning? Kinda swamped rn." }) }
     var selectedTone by remember { mutableStateOf(RewriteTone.PROFESSIONAL) }
 
@@ -552,6 +561,22 @@ private fun ToneRewriteTab(
             Text("Rewrite in ${selectedTone.label} Tone")
         }
 
+        OutlinedButton(
+            onClick = { viewModel.rewriteAllTonesInStudio(draft) },
+            enabled = draft.isNotBlank() && !multiToneLoading,
+            modifier = Modifier.fillMaxWidth().testTag("tone_compare_all_btn")
+        ) {
+            if (multiToneLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Comparing All 4 Tones...")
+            } else {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Compare All Tones")
+            }
+        }
+
         AiResultBox(
             state = rewriteState,
             onApply = { onInsert(it) },
@@ -560,6 +585,62 @@ private fun ToneRewriteTab(
                 onShowSnackbar("Copied rewritten text")
             }
         )
+
+        if (!multiToneError.isNullOrBlank()) {
+            Text(
+                text = multiToneError.orEmpty(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+
+        if (multiToneResult.isNotEmpty()) {
+            Text(
+                text = "Tone Comparison",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            RewriteTone.entries.forEach { tone ->
+                val rewritten = multiToneResult[tone]
+                if (!rewritten.isNullOrBlank()) {
+                    ElevatedCard(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("tone_compare_card_${tone.name}")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = tone.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = rewritten,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.copyTextToClipboard(rewritten)
+                                        onShowSnackbar("Copied ${tone.label} rewrite")
+                                    }
+                                ) {
+                                    Text("Copy")
+                                }
+                                Button(onClick = { onInsert(rewritten) }) {
+                                    Text("Insert")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -142,7 +142,23 @@ private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
     "n" to listOf(";", "ñ", "ń"),
     "m" to listOf("/", "µ"),
     "." to listOf(".", ",", "!", "?", "…", ":", ";", "/"),
-    "," to listOf(",", ";", "'", "\"")
+    "," to listOf(",", ";", "'", "\""),
+    "ا" to listOf("ا", "آ", "أ", "إ", "ء"),
+    "ہ" to listOf("ہ", "ھ", "ۃ", "ة"),
+    "ی" to listOf("ی", "ے", "ئ", "ي"),
+    "ک" to listOf("ک", "ك", "گ"),
+    "ت" to listOf("ت", "ٹ", "ث"),
+    "د" to listOf("د", "ڈ", "ذ"),
+    "ر" to listOf("ر", "ڑ", "ز", "ژ"),
+    "ز" to listOf("ز", "ژ", "ذ", "ض"),
+    "و" to listOf("و", "ؤ"),
+    "س" to listOf("س", "ص", "ش"),
+    "ن" to listOf("ن", "ں"),
+    "م" to listOf("م", "،"),
+    "ع" to listOf("ع", "غ"),
+    "پ" to listOf("پ", "ف"),
+    "ج" to listOf("ج", "چ", "ح", "خ"),
+    "،" to listOf("،", "؛", "؟", "۔")
 )
 
 private val NUMBER_KEY_SYMBOLS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
@@ -1193,7 +1209,8 @@ private fun KeyboardKeyCap(
             )
             .pointerInput(Unit) {
                 val swipeAbortSlop = viewConfiguration.touchSlop * 2.0f
-                val stepPx = with(density) { 34.dp.toPx() }
+                val cellWidthPx = with(density) { 36.dp.toPx() }
+                val cellHeightPx = with(density) { 40.dp.toPx() }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downPos = down.position
@@ -1231,11 +1248,19 @@ private fun KeyboardKeyCap(
                                     isPressed = false
                                 }
                             } else {
-                                // Finger is sliding horizontally while long-press variant popup is open!
+                                // Smooth 2D slide selection across multi-row symbol grid (up + right/left)
                                 val dx = change.position.x - downPos.x
-                                val maxIdx = (latestVariants.size - 1).coerceAtLeast(0)
-                                val deltaIdx = (dx / stepPx).roundToInt()
-                                selectedVariantIdx = deltaIdx.coerceIn(0, maxIdx)
+                                val dy = change.position.y - downPos.y
+                                val total = latestVariants.size
+                                val maxIdx = (total - 1).coerceAtLeast(0)
+                                val rowCount = ((total + 3) / 4).coerceAtLeast(1)
+                                if (rowCount == 1) {
+                                    selectedVariantIdx = (dx / cellWidthPx).roundToInt().coerceIn(0, maxIdx)
+                                } else {
+                                    val col = (dx / cellWidthPx).roundToInt().coerceIn(0, 3)
+                                    val upRow = ((-dy) / cellHeightPx).roundToInt().coerceIn(0, rowCount - 1)
+                                    selectedVariantIdx = (upRow * 4 + col).coerceIn(0, maxIdx)
+                                }
                             }
                         }
                     } finally {
@@ -1280,40 +1305,56 @@ private fun KeyboardKeyCap(
 
         // Note: Single-tap feedback uses zero-latency in-key highlight (above) instead of creating
         // a heavy Android PopupWindow per tap, preventing frame drops during fast typing.
-        // Key-anchored long-press symbol variants popup right at THIS key ("same here not on top")
+        // Key-anchored multi-row long-press symbol variants popup right above THIS key
         if (showVariantsPopup && variants.isNotEmpty()) {
-            val yOffset = -(keySize.height + with(density) { 14.dp.roundToPx() })
+            val chunkedRows = remember(variants) {
+                variants.withIndex().toList().chunked(4).reversed()
+            }
+            val rowCount = chunkedRows.size
+            val rowHeightPx = with(density) { 42.dp.roundToPx() }
+            val verticalExtraPx = with(density) { 18.dp.roundToPx() }
+            val yOffset = -(keySize.height + (rowHeightPx * rowCount) + verticalExtraPx)
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, yOffset),
                 properties = PopupProperties(focusable = false, clippingEnabled = false)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = popupBgColor,
-                    shadowElevation = 10.dp,
-                    modifier = Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    shadowElevation = 12.dp,
+                    modifier = Modifier
+                        .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .testTag("kb_key_variants_popup")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
-                        variants.forEachIndexed { idx, variant ->
-                            val selected = idx == selectedVariantIdx
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) accentColor else bgColor)
+                        chunkedRows.forEach { rowItems ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    text = variant,
-                                    color = if (selected) Color.White else textColor,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                rowItems.forEach { (idx, variant) ->
+                                    val selected = idx == selectedVariantIdx
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(width = 34.dp, height = 38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) accentColor else bgColor)
+                                    ) {
+                                        Text(
+                                            text = variant,
+                                            color = if (selected) Color.White else textColor,
+                                            fontSize = if (variant.length > 1) 15.sp else 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

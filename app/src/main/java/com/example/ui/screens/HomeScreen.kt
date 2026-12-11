@@ -120,6 +120,8 @@ fun HomeScreen(
     val inlineCopilotOutput by viewModel.inlineCopilotOutput.collectAsStateWithLifecycle()
     val inlineCopilotLoading by viewModel.inlineCopilotLoading.collectAsStateWithLifecycle()
     val inlineCopilotError by viewModel.inlineCopilotError.collectAsStateWithLifecycle()
+    val inlineMultiToneOutput by viewModel.inlineMultiToneOutput.collectAsStateWithLifecycle()
+    val inlineMultiToneLoading by viewModel.inlineMultiToneLoading.collectAsStateWithLifecycle()
     val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
     val smartFixResult by viewModel.smartFixResult.collectAsStateWithLifecycle()
@@ -549,6 +551,7 @@ fun HomeScreen(
                 onOpenThemesHub = onNavigateToThemes,
                 onAskCopilot = viewModel::runInlineCopilotAsk,
                 onRewriteTone = viewModel::runInlineToneRewrite,
+                onRewriteAllTones = viewModel::runInlineRewriteAllTones,
                 onEnhanceText = viewModel::runInlineEnhance,
                 onComposeDraft = viewModel::runInlineCompose,
                 onComposeDraftWithFormat = viewModel::runInlineCompose,
@@ -637,6 +640,13 @@ fun HomeScreen(
                     viewModel.addCustomLearnedSlang(word)
                     onShowSnackbar("Saved \"$word\" to dictionary")
                 },
+                onRemovePrediction = { word ->
+                    viewModel.removePredictionWord(word)
+                    onShowSnackbar("Removed \"$word\" from predictions")
+                },
+                onTranslatorLanguagesChange = { src, tgt ->
+                    viewModel.setTranslatorLanguages(src, tgt)
+                },
                 onOpenSettings = onNavigateToSettings,
                 onOpenLanguages = onNavigateToLanguages,
                 onOpenAccount = onNavigateToSettings,
@@ -652,6 +662,8 @@ fun HomeScreen(
             copilotOutput = inlineCopilotOutput,
             copilotLoading = inlineCopilotLoading,
             copilotError = inlineCopilotError ?: voiceError,
+            multiToneOutputs = inlineMultiToneOutput,
+            multiToneLoading = inlineMultiToneLoading,
             isVoiceListening = isVoiceListening,
             letterRows = letterRows,
             externalResizeTrigger = resizeTrigger,

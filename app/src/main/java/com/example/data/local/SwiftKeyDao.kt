@@ -24,6 +24,9 @@ interface SwiftKeyDao {
     @Query("DELETE FROM learned_words WHERE id = :id")
     suspend fun deleteLearnedWord(id: Long)
 
+    @Query("DELETE FROM learned_words WHERE wordLower = :wordLower")
+    suspend fun deleteLearnedWordsByLower(wordLower: String)
+
     @Query("DELETE FROM learned_words")
     suspend fun clearLearnedWords()
 
@@ -37,6 +40,9 @@ interface SwiftKeyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBigram(entity: BigramEntity)
 
+    @Query("DELETE FROM bigrams WHERE nextWord = :word COLLATE NOCASE")
+    suspend fun deleteBigramsForNextWord(word: String)
+
     @Query("DELETE FROM bigrams")
     suspend fun clearBigrams()
 
@@ -46,6 +52,9 @@ interface SwiftKeyDao {
 
     @Query("SELECT * FROM emoji_affinities WHERE triggerWordLower = :wordLower ORDER BY count DESC LIMIT 4")
     suspend fun getEmojisForWord(wordLower: String): List<EmojiAffinityEntity>
+
+    @Query("SELECT * FROM emoji_affinities ORDER BY count DESC")
+    suspend fun getAllEmojiAffinities(): List<EmojiAffinityEntity>
 
     @Query("SELECT emoji FROM emoji_affinities GROUP BY emoji ORDER BY SUM(count) DESC LIMIT 24")
     fun observeTopLearnedEmojis(): Flow<List<String>>

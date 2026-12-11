@@ -125,7 +125,7 @@ class SwiftKeyCloudRepository(
             val safeHeight = prefs.heightScale.toDouble().coerceIn(0.5, 2.0)
 
             val snap = docRef.get().await()
-            if (snap.exists() && snap.getTimestamp("createdAt") != null) {
+            if (snap.exists()) {
                 docRef.update(
                     mapOf(
                         "activeThemeId" to safeTheme,
@@ -186,17 +186,14 @@ class SwiftKeyCloudRepository(
             // Check existing docs first so creates include `createdAt` and updates preserve immutable `createdAt`.
             val (profileExists, existingWordIds, existingClipIds) = coroutineScope {
                 val pDeferred = async {
-                    val snap = profileRef.get().await()
-                    snap.exists() && snap.getTimestamp("createdAt") != null
+                    profileRef.get().await().exists()
                 }
                 val wDeferred = async {
                     wordsCol.get().await().documents
-                        .filter { it.getTimestamp("createdAt") != null }
                         .mapTo(HashSet()) { it.id }
                 }
                 val cDeferred = async {
                     clipsCol.get().await().documents
-                        .filter { it.getTimestamp("createdAt") != null }
                         .mapTo(HashSet()) { it.id }
                 }
                 Triple(pDeferred.await(), wDeferred.await(), cDeferred.await())
@@ -345,7 +342,7 @@ class SwiftKeyCloudRepository(
 
             val freq = entity.frequency.coerceIn(1, 1_000_000).toLong()
             val snap = docRef.get().await()
-            if (snap.exists() && snap.getTimestamp("createdAt") != null) {
+            if (snap.exists()) {
                 docRef.update(
                     mapOf(
                         "word" to cleanWord,
@@ -405,7 +402,7 @@ class SwiftKeyCloudRepository(
             docPath = docRef.path
 
             val snap = docRef.get().await()
-            if (snap.exists() && snap.getTimestamp("createdAt") != null) {
+            if (snap.exists()) {
                 docRef.update(
                     mapOf(
                         "text" to cleanText,

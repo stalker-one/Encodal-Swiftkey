@@ -18,7 +18,8 @@ data class PredictionResult(
     val emojiHint: String? = null,
     val isAutocorrectCenter: Boolean = false,
     val shortcutTrigger: String? = null,
-    val shortcutExpansion: String? = null
+    val shortcutExpansion: String? = null,
+    val isActivelyTyping: Boolean = false
 )
 
 class PredictionAndSwipeEngine(
@@ -27,11 +28,14 @@ class PredictionAndSwipeEngine(
     @Volatile
     private var cachedLearnedWords: List<String> = emptyList()
     @Volatile
+    private var blockedWordsLower: Set<String> = emptySet()
+    @Volatile
     private var lastCacheRefreshMs: Long = 0L
     @Volatile
     private var lastShortcutRefreshMs: Long = 0L
     private val shortcutCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val bigramCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val emojiAffinityCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val emojiKeywordMap: Map<String, String> by lazy {
         buildMap {
@@ -45,18 +49,32 @@ class PredictionAndSwipeEngine(
     private val coreWordsByLang: Map<String, List<String>> = mapOf(
         "en" to listOf(
             "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not", "on", "with",
-            "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her",
+            "he", "as", "you", "your", "youtube", "yours", "yourself", "you're", "you've", "you'll",
+            "yes", "yesterday", "yeah", "young", "year", "years",
+            "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her",
             "she", "or", "an", "will", "my", "one", "all", "would", "there", "their", "what", "so", "up",
             "out", "if", "about", "who", "get", "which", "go", "me", "when", "make", "can", "like", "time",
-            "no", "just", "him", "know", "take", "people", "into", "year", "your", "good", "some", "could",
+            "no", "just", "him", "know", "take", "people", "into", "good", "some", "could",
             "them", "see", "other", "than", "then", "now", "look", "only", "come", "its", "over", "think",
             "also", "back", "after", "use", "two", "how", "our", "work", "first", "well", "way", "even",
             "new", "want", "because", "any", "these", "give", "day", "most", "us", "hello", "hey", "hi",
             "thanks", "thank", "please", "sorry", "great", "awesome", "amazing", "happy", "love", "morning",
-            "night", "today", "tomorrow", "meeting", "message", "keyboard", "swiftkey", "copilot", "smart",
-            "quick", "swipe", "typing", "perfect", "ready", "going", "coffee", "lunch", "dinner", "weekend",
+            "night", "evening", "afternoon", "today", "tomorrow", "meeting", "message", "keyboard", "swiftkey", "copilot", "smart",
+            "quick", "swipe", "typing", "perfect", "ready", "going", "coffee", "tea", "lunch", "dinner", "weekend",
             "project", "design", "update", "email", "reply", "sure", "sounds", "cool", "fire", "funny",
-            "friend", "family", "home", "office", "phone", "camera", "photo", "sticker", "meme", "theme"
+            "friend", "friends", "family", "home", "house", "office", "phone", "call", "camera", "photo", "video",
+            "sticker", "meme", "theme", "send", "sending", "sent", "wait", "waiting", "welcome", "help", "need",
+            "start", "started", "finish", "finished", "done", "check", "checked", "share", "shared", "save", "saved",
+            "open", "close", "clean", "clear", "fast", "faster", "best", "better", "nice", "fine", "okay",
+            "really", "actually", "probably", "always", "never", "sometimes", "maybe", "already", "still", "here",
+            "where", "why", "everything", "nothing", "something", "someone", "everyone", "anyone", "always", "right",
+            "left", "center", "top", "bottom", "next", "last", "very", "much", "more", "many", "lot", "little",
+            "big", "small", "long", "short", "hard", "easy", "late", "early", "busy", "free", "miss", "missed",
+            "smile", "happy", "glad", "sad", "tired", "sleep", "eat", "drink", "water", "food", "money", "pay",
+            "buy", "shop", "drive", "car", "bus", "train", "flight", "travel", "school", "class", "study", "book",
+            "read", "write", "listen", "watch", "play", "game", "music", "song", "party", "birthday", "congrats",
+            "brother", "sister", "mother", "father", "mom", "dad", "baby", "kid", "child", "boss", "team",
+            "whatsapp", "instagram", "google", "android", "mobile", "screen", "internet", "wifi", "battery", "charge"
         ),
         "es" to listOf(
             "hola", "buenos", "días", "gracias", "por", "favor", "cómo", "estás", "bien", "que", "para",
@@ -88,11 +106,15 @@ class PredictionAndSwipeEngine(
             "praca", "klawiatura", "szybko", "tak", "nie"
         ),
         "ur" to listOf(
-            "السلام", "سلام", "ہیلو", "شکریہ", "آپ", "میں", "کیا", "کیسے", "ہیں", "ہے", "ہوں",
-            "ٹھیک", "اچھا", "بہت", "خوب", "ہاں", "جی", "نہیں", "دوست", "بھائی", "گھر", "کام",
-            "وقت", "آج", "کل", "صبح", "رات", "محبت", "پیار", "خوش", "مدد", "پانی", "کھانا",
-            "نام", "کہاں", "کب", "کیوں", "کون", "پاکستان", "اردو", "خدا حافظ", "انشاءاللہ",
-            "ماشاءاللہ", "معاف کیجیے", "براہ کرم", "خوش آمدید", "زبردست"
+            "السلام", "علیکم", "سلام", "ہیلو", "شکریہ", "آپ", "تم", "ہم", "وہ", "میں", "مجھے", "میرا", "آپ کا",
+            "کیا", "کیسے", "کیسی", "ہیں", "ہے", "ہوں", "تھا", "تھی", "تھے", "ہو", "گا", "گی", "گے",
+            "ٹھیک", "اچھا", "بہت", "خوب", "ہاں", "جی", "نہیں", "نہ", "ضرور", "ابھی", "پھر", "بھی", "اور",
+            "دوست", "بھائی", "بہن", "ماں", "والد", "خاندان", "گھر", "دفتر", "اسکول", "کام",
+            "وقت", "دن", "آج", "کل", "صبح", "شام", "رات", "محبت", "پیار", "خوش", "اداس", "مدد",
+            "پانی", "کھانا", "چائے", "کافی", "نام", "کہاں", "کب", "کیوں", "کون", "کیسا", "کتنا",
+            "پاکستان", "اردو", "انگریزی", "زبان", "فون", "پیغام", "ملاقات", "تصویر", "تیار", "تیز",
+            "خوبصورت", "لاجواب", "شاندار", "بہترین", "زبردست", "خدا حافظ", "انشاءاللہ",
+            "ماشاءاللہ", "الحمدللہ", "جزاک اللہ", "معاف کیجیے", "براہ کرم", "خوش آمدید", "پلیز", "اوکے"
         )
     )
 
@@ -208,7 +230,30 @@ class PredictionAndSwipeEngine(
             "design" to "ڈیزائن",
             "weekend" to "ہفتے کا آخر",
             "sure" to "ضرور",
-            "perfect" to "بہترین"
+            "perfect" to "بہترین",
+            "send" to "بھیجیں",
+            "call" to "کال",
+            "video" to "ویڈیو",
+            "youtube" to "یوٹیوب",
+            "yours" to "آپ کا",
+            "miss" to "یاد",
+            "sleep" to "نیند",
+            "busy" to "مصروف",
+            "free" to "فارغ",
+            "need" to "ضرورت",
+            "right" to "صحیح",
+            "done" to "ہو گیا",
+            "best" to "بہترین",
+            "better" to "بہتر",
+            "happy birthday" to "سالگرہ مبارک",
+            "congrats" to "مبارک ہو",
+            "money" to "پیسے",
+            "weather" to "موسم",
+            "travel" to "سفر",
+            "book" to "کتاب",
+            "music" to "موسیقی",
+            "game" to "کھیل",
+            "story" to "کہانی"
         ),
         "es" to mapOf(
             "hello" to "hola", "hi" to "hola", "thanks" to "gracias", "thank" to "gracias",
@@ -294,20 +339,45 @@ class PredictionAndSwipeEngine(
     private val nextWordStarterMap: Map<String, List<String>> = mapOf(
         "how" to listOf("are", "is", "about"),
         "are" to listOf("you", "we", "they"),
+        "you" to listOf("are", "can", "know"),
+        "your" to listOf("name", "message", "time"),
+        "do" to listOf("you", "not", "it"),
+        "can" to listOf("you", "we", "i"),
+        "what" to listOf("is", "are", "about"),
+        "where" to listOf("are", "is", "did"),
         "good" to listOf("morning", "night", "luck"),
         "thank" to listOf("you", "you!", "goodness"),
         "thanks" to listOf("so", "for", "a"),
-        "see" to listOf("you", "ya", "the"),
+        "see" to listOf("you", "soon", "tomorrow"),
         "sounds" to listOf("good", "great", "awesome"),
-        "i" to listOf("am", "will", "love"),
+        "i" to listOf("am", "have", "will"),
         "i'm" to listOf("good", "on", "ready"),
         "on" to listOf("my", "the", "it"),
         "my" to listOf("way", "friend", "phone"),
         "let's" to listOf("go", "meet", "do"),
+        "let" to listOf("me", "us", "know"),
+        "please" to listOf("send", "let", "check"),
+        "check" to listOf("your", "this", "out"),
+        "love" to listOf("you", "it", "this"),
+        "miss" to listOf("you", "it", "that"),
+        "call" to listOf("me", "you", "back"),
+        "send" to listOf("me", "it", "the"),
+        "need" to listOf("to", "help", "you"),
+        "want" to listOf("to", "you", "some"),
+        "have" to listOf("a", "to", "you"),
+        "will" to listOf("be", "do", "call"),
+        "it" to listOf("is", "was", "will"),
+        "that" to listOf("is", "was", "would"),
+        "this" to listOf("is", "morning", "week"),
         "happy" to listOf("birthday", "weekend", "to"),
         "buenos" to listOf("días", "noches", "tardes"),
         "guten" to listOf("morgen", "tag", "abend"),
-        "merci" to listOf("beaucoup", "pour", "bien")
+        "merci" to listOf("beaucoup", "pour", "bien"),
+        "السلام" to listOf("علیکم", "دوست", "کیسے"),
+        "کیا" to listOf("حال", "ہو", "بات"),
+        "آپ" to listOf("کیسے", "کا", "کہاں"),
+        "میں" to listOf("ٹھیک", "ابھی", "گھر"),
+        "ٹھیک" to listOf("ہوں", "ہے", "تھا")
     )
 
     private val transliterationMapByLang: Map<String, Map<String, List<String>>> = mapOf(
@@ -362,7 +432,35 @@ class PredictionAndSwipeEngine(
             "sorry" to listOf("معاف کیجیے"),
             "welcome" to listOf("خوش آمدید"),
             "bye" to listOf("خدا حافظ"),
-            "chalo" to listOf("چلو")
+            "chalo" to listOf("چلو"),
+            "tumhara" to listOf("تمہارا"),
+            "mera" to listOf("میرا"),
+            "hamara" to listOf("ہمارا"),
+            "sab" to listOf("سب"),
+            "kuch" to listOf("کچھ"),
+            "abhi" to listOf("ابھی"),
+            "phir" to listOf("پھر"),
+            "kahan" to listOf("کہاں"),
+            "kyun" to listOf("کیوں"),
+            "kaun" to listOf("کون"),
+            "kab" to listOf("کب"),
+            "mashallah" to listOf("ماشاءاللہ"),
+            "inshallah" to listOf("انشاءاللہ"),
+            "alhamdulillah" to listOf("الحمدللہ"),
+            "jazakallah" to listOf("جزاک اللہ"),
+            "behtareen" to listOf("بہترین"),
+            "zabardast" to listOf("زبردست"),
+            "shandar" to listOf("شاندار"),
+            "mohabbat" to listOf("محبت"),
+            "paigham" to listOf("پیغام"),
+            "zaroor" to listOf("ضرور"),
+            "madad" to listOf("مدد"),
+            "paani" to listOf("پانی"),
+            "khana" to listOf("کھانا"),
+            "chai" to listOf("چائے"),
+            "duniya" to listOf("دنیا"),
+            "waqai" to listOf("واقعی"),
+            "mubarak" to listOf("مبارک")
         ),
         "ar" to mapOf(
             "salam" to listOf("السلام", "سلام"),
@@ -505,6 +603,11 @@ class PredictionAndSwipeEngine(
                 listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"),
                 listOf("ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ")
             )
+            KeyboardLayoutScript.URDU -> listOf(
+                listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ہ", "خ", "ح", "ج", "پ"),
+                listOf("ش", "س", "ی", "ب", "ل", "ا", "ت", "ن", "م", "ک", "گ"),
+                listOf("ط", "ظ", "ز", "ڑ", "ذ", "ڈ", "چ", "ں", "و", "ے")
+            )
             KeyboardLayoutScript.CYRILLIC -> listOf(
                 listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
                 listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
@@ -528,10 +631,38 @@ class PredictionAndSwipeEngine(
         }
     }
 
+    fun setBlockedWords(words: Set<String>) {
+        blockedWordsLower = words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun blockWord(word: String) {
+        val clean = word.trim().lowercase()
+        if (clean.isEmpty()) return
+        blockedWordsLower = blockedWordsLower + clean
+        cachedLearnedWords = cachedLearnedWords.filterNot { it.equals(clean, ignoreCase = true) }
+        bigramCache.forEach { (k, list) ->
+            val filtered = list.filterNot { it.equals(clean, ignoreCase = true) }
+            if (filtered.size != list.size) {
+                bigramCache[k] = filtered
+            }
+        }
+    }
+
+    private fun isBlocked(word: String): Boolean {
+        val clean = word.trim().lowercase()
+        return clean.isNotEmpty() && clean in blockedWordsLower
+    }
+
+    fun noteEmojiUsed(emoji: String, precedingWord: String?) {
+        val trigger = precedingWord?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "_general_"
+        emojiAffinityCache[trigger] = emoji
+    }
+
     fun invalidateLearnedCache() {
         lastCacheRefreshMs = 0L
         lastShortcutRefreshMs = 0L
         bigramCache.clear()
+        emojiAffinityCache.clear()
     }
 
     fun invalidateShortcutsCache() {
@@ -540,7 +671,7 @@ class PredictionAndSwipeEngine(
 
     fun noteLearnedWord(word: String, previousWord: String? = null) {
         val clean = word.trim()
-        if (clean.length < 2) return
+        if (clean.length < 2 || isBlocked(clean)) return
         val existing = cachedLearnedWords
         if (existing.isEmpty() || !existing.first().equals(clean, ignoreCase = false)) {
             val next = ArrayList<String>(minOf(existing.size + 1, 200))
@@ -564,7 +695,14 @@ class PredictionAndSwipeEngine(
     private suspend fun ensureCachesWarm() {
         val now = System.currentTimeMillis()
         if (now - lastCacheRefreshMs > 15000L) {
-            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180).map { it.word }
+            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180)
+                .map { it.word }
+                .filterNot { isBlocked(it) }
+            val emojiRows = localRepo.getAllEmojiAffinities()
+            emojiAffinityCache.clear()
+            emojiRows.forEach { entity ->
+                emojiAffinityCache.putIfAbsent(entity.triggerWordLower, entity.emoji)
+            }
             lastCacheRefreshMs = now
         }
         if (now - lastShortcutRefreshMs > 15000L) {
@@ -623,9 +761,13 @@ class PredictionAndSwipeEngine(
                 "hi" -> listOf("नमस्ते", "मैं", "आप")
                 else -> listOf("I", "The", "Hey")
             }
-            val merged = (learnedNext + starterNext + primaryDefaults).distinct()
+            val merged = (learnedNext + starterNext + primaryDefaults)
+                .distinct()
+                .filterNot { isBlocked(it) }
+                .ifEmpty { listOf("I", "The", "Hey").filterNot { isBlocked(it) } }
             val emojiHint = suggestEmoji(prev)
             val rightSlot = if (secondaryStarter != null &&
+                !isBlocked(secondaryStarter) &&
                 !secondaryStarter.equals(merged.getOrElse(0) { "" }, ignoreCase = true) &&
                 !secondaryStarter.equals(merged.getOrElse(1) { "" }, ignoreCase = true)
             ) {
@@ -638,16 +780,17 @@ class PredictionAndSwipeEngine(
                 center = merged.getOrElse(0) { "I" },
                 right = rightSlot,
                 emojiHint = emojiHint,
-                isAutocorrectCenter = false
+                isAutocorrectCenter = false,
+                isActivelyTyping = false
             )
         }
 
         val lower = token.lowercase()
         val learnedPrefixMatches = cachedLearnedWords
-            .filter { it.startsWith(lower, ignoreCase = true) }
+            .filter { it.startsWith(lower, ignoreCase = true) && !isBlocked(it) }
             .take(6)
-        val primaryPrefixMatches = primaryLexicon.filter { it.startsWith(lower) }
-        val secondaryPrefixMatches = secondaryLexicon.filter { it.startsWith(lower) }
+        val primaryPrefixMatches = primaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
+        val secondaryPrefixMatches = secondaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
         val lexiconPrefixMatches = (primaryPrefixMatches + secondaryPrefixMatches).distinct()
         val exactPrimaryMatch = (learnedPrefixMatches + primaryPrefixMatches)
             .firstOrNull { it.equals(lower, ignoreCase = true) }
@@ -655,14 +798,14 @@ class PredictionAndSwipeEngine(
             ?: lexiconPrefixMatches.firstOrNull { it.equals(lower, ignoreCase = true) }
 
         val translitCandidates = if (transliterationEnabled) {
-            findTransliterations(lower, langPrefixes)
+            findTransliterations(lower, langPrefixes).filterNot { isBlocked(it) }
         } else emptyList()
 
         val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && lexiconPrefixMatches.size < 3) {
             val lexicon = (primaryLexicon + secondaryLexicon).distinct()
             lexicon
                 .asSequence()
-                .filter { abs(it.length - lower.length) <= 2 }
+                .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }
                 .map { candidate -> candidate to editDistance(lower, candidate) }
                 .filter { (_, dist) -> dist <= 2 }
                 .sortedBy { it.second }
@@ -677,9 +820,11 @@ class PredictionAndSwipeEngine(
             lookupWordLower = bestLookupKey,
             primaryPrefix = primaryPrefix,
             secondaryPrefixes = secondaryPrefixes
-        )
+        ).filterNot { isBlocked(it) }
 
-        val candidates = (learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches).distinct()
+        val candidates = (learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches)
+            .distinct()
+            .filterNot { isBlocked(it) }
 
         // If user is typing a real English/primary word (e.g., "Hello"), keep center as the primary word
         // and surface Urdu / second-language translation directly in the suggestion bar!
@@ -698,20 +843,24 @@ class PredictionAndSwipeEngine(
 
         val left = when {
             preferTranslitCenter -> translitCandidates.getOrNull(1)
-                ?.takeIf { !it.equals(center, ignoreCase = true) } ?: token
+                ?.takeIf { !it.equals(center, ignoreCase = true) }
+                ?: candidates.firstOrNull {
+                    !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
+                }?.let { preserveCase(token, it) }
+                ?: token
             exactMatch != null -> candidates.firstOrNull {
                 !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
             }?.let { preserveCase(token, it) } ?: token
             candidates.isEmpty() -> token
             else -> candidates.firstOrNull {
                 !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
-            } ?: token
+            }?.let { preserveCase(token, it) } ?: token
         }
 
         val right = secondarySuggestion
             ?: candidates.firstOrNull {
                 !it.equals(center, ignoreCase = true) && !it.equals(left, ignoreCase = true)
-            }
+            }?.let { preserveCase(token, it) }
             ?: if (preferTranslitCenter) token else candidates.getOrElse(2) { token }
 
         val emojiHint = suggestEmoji(lower)
@@ -723,7 +872,8 @@ class PredictionAndSwipeEngine(
             emojiHint = emojiHint,
             isAutocorrectCenter = (autoCorrectEnabled || preferTranslitCenter) && !center.equals(token, ignoreCase = true),
             shortcutTrigger = if (matchedShortcut != null) token else null,
-            shortcutExpansion = matchedShortcut
+            shortcutExpansion = matchedShortcut,
+            isActivelyTyping = true
         )
     }
 
@@ -819,11 +969,10 @@ class PredictionAndSwipeEngine(
         return scored.take(3).map { it.first }
     }
 
-    private suspend fun suggestEmoji(wordLower: String): String? {
+    private fun suggestEmoji(wordLower: String): String? {
         if (wordLower.length < 2) return null
-        val quickBuiltIn = emojiKeywordMap[wordLower]
-        val learned = localRepo.queryLearnedEmojisForWord(wordLower).firstOrNull()
-        return learned ?: quickBuiltIn
+        val learned = emojiAffinityCache[wordLower]
+        return learned ?: emojiKeywordMap[wordLower]
     }
 
     private fun nearestKeyChar(point: Offset): Char {

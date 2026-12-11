@@ -85,8 +85,11 @@ data class KeyboardPreferences(
     val rememberScreenshots: Boolean = false,
     val clipboardSingleColumn: Boolean = false,
     val syncClipboardHistory: Boolean = true,
-    val showLastClipOnPredictionBar: Boolean = false,
-    val spacebarBehavior: SpacebarBehavior = SpacebarBehavior.AUTOCORRECT
+    val showLastClipOnPredictionBar: Boolean = true,
+    val spacebarBehavior: SpacebarBehavior = SpacebarBehavior.AUTOCORRECT,
+    val translateSourceLanguage: String = "Auto-Detect",
+    val translateTargetLanguage: String = "Urdu",
+    val blockedPredictionWords: Set<String> = emptySet()
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -175,6 +178,9 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val SYNC_CLIPBOARD_HISTORY = booleanPreferencesKey("sync_clipboard_history")
         val SHOW_LAST_CLIP_ON_PREDICTION_BAR = booleanPreferencesKey("show_last_clip_on_prediction_bar")
         val SPACEBAR_BEHAVIOR = stringPreferencesKey("spacebar_behavior")
+        val TRANSLATE_SOURCE_LANG = stringPreferencesKey("translate_source_lang")
+        val TRANSLATE_TARGET_LANG = stringPreferencesKey("translate_target_lang")
+        val BLOCKED_PREDICTION_WORDS = stringPreferencesKey("blocked_prediction_words")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -264,8 +270,15 @@ class KeyboardPreferencesRepository(private val context: Context) {
             rememberScreenshots = prefs[Keys.REMEMBER_SCREENSHOTS] ?: false,
             clipboardSingleColumn = prefs[Keys.CLIPBOARD_SINGLE_COLUMN] ?: false,
             syncClipboardHistory = prefs[Keys.SYNC_CLIPBOARD_HISTORY] ?: true,
-            showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: false,
-            spacebarBehavior = spacebarBehavior
+            showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: true,
+            spacebarBehavior = spacebarBehavior,
+            translateSourceLanguage = prefs[Keys.TRANSLATE_SOURCE_LANG]?.takeIf { it.isNotBlank() } ?: "Auto-Detect",
+            translateTargetLanguage = prefs[Keys.TRANSLATE_TARGET_LANG]?.takeIf { it.isNotBlank() } ?: "Urdu",
+            blockedPredictionWords = (prefs[Keys.BLOCKED_PREDICTION_WORDS] ?: "")
+                .split("\n")
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
         )
     }
 
@@ -513,6 +526,33 @@ class KeyboardPreferencesRepository(private val context: Context) {
                     prefs[Keys.AUTOCORRECT_ENABLED] = false
                 }
             }
+        }
+    }
+
+    suspend fun setTranslatorLanguages(sourceLang: String? = null, targetLang: String? = null) {
+        context.swiftKeyDataStore.edit { prefs ->
+            sourceLang?.takeIf { it.isNotBlank() }?.let { prefs[Keys.TRANSLATE_SOURCE_LANG] = it }
+            targetLang?.takeIf { it.isNotBlank() }?.let { prefs[Keys.TRANSLATE_TARGET_LANG] = it }
+        }
+    }
+
+    suspend fun addBlockedPredictionWord(word: String) {
+        val clean = word.trim().lowercase()
+        if (clean.isEmpty()) return
+        context.swiftKeyDataStore.edit { prefs ->
+            val current = (prefs[Keys.BLOCKED_PREDICTION_WORDS] ?: "")
+                .split("\n")
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toMutableSet()
+            current.add(clean)
+            prefs[Keys.BLOCKED_PREDICTION_WORDS] = current.take(400).joinToString("\n")
+        }
+    }
+
+    suspend fun clearBlockedPredictionWords() {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs.remove(Keys.BLOCKED_PREDICTION_WORDS)
         }
     }
 }

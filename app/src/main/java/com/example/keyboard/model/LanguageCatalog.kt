@@ -12,6 +12,7 @@ enum class KeyboardLayoutScript(val label: String) {
     ITALIAN("QWERTY (IT)"),
     POLISH("QWERTY (PL)"),
     ARABIC("Arabic"),
+    URDU("Urdu"),
     CYRILLIC("Cyrillic"),
     DEVANAGARI("Devanagari"),
     KOREAN("Hangul"),
@@ -47,7 +48,7 @@ object LanguageCatalog {
         KeyboardLanguage("it_it", "Italian", "Italiano", "Italy", KeyboardLayoutScript.ITALIAN, true),
         KeyboardLanguage("pl_pl", "Polish", "Polski", "Poland", KeyboardLayoutScript.POLISH, true),
         KeyboardLanguage("hi_in", "Hindi", "हिन्दी", "India", KeyboardLayoutScript.DEVANAGARI, true),
-        KeyboardLanguage("ur_pk", "Urdu", "اردو", "Pakistan", KeyboardLayoutScript.ARABIC, true),
+        KeyboardLanguage("ur_pk", "Urdu", "اردو", "Pakistan", KeyboardLayoutScript.URDU, true),
         KeyboardLanguage("ko_kr", "Korean", "한국어", "South Korea", KeyboardLayoutScript.KOREAN, true),
         KeyboardLanguage("ja_jp", "Japanese", "日本語", "Japan", KeyboardLayoutScript.JAPANESE, true)
     )
@@ -386,7 +387,8 @@ object LanguageCatalog {
         "tr" -> KeyboardLayoutScript.TURKISH
         "it" -> KeyboardLayoutScript.ITALIAN
         "pl" -> KeyboardLayoutScript.POLISH
-        "ar", "ur", "fa", "ps", "sd", "ug" -> KeyboardLayoutScript.ARABIC
+        "ur" -> KeyboardLayoutScript.URDU
+        "ar", "fa", "ps", "sd", "ug" -> KeyboardLayoutScript.ARABIC
         "ru", "uk", "bg", "be", "kk", "ky", "mk", "sr", "tg" -> KeyboardLayoutScript.CYRILLIC
         "hi", "mr", "ne", "sa" -> KeyboardLayoutScript.DEVANAGARI
         "ko" -> KeyboardLayoutScript.KOREAN
@@ -397,7 +399,8 @@ object LanguageCatalog {
     private fun inferScriptFromName(name: String): KeyboardLayoutScript {
         val lower = name.lowercase()
         return when {
-            "arabic" in lower || "urdu" in lower || "persian" in lower || "pashto" in lower -> KeyboardLayoutScript.ARABIC
+            "urdu" in lower -> KeyboardLayoutScript.URDU
+            "arabic" in lower || "persian" in lower || "pashto" in lower -> KeyboardLayoutScript.ARABIC
             "russian" in lower || "ukrainian" in lower || "bulgarian" in lower -> KeyboardLayoutScript.CYRILLIC
             "hindi" in lower || "marathi" in lower || "nepali" in lower || "sanskrit" in lower -> KeyboardLayoutScript.DEVANAGARI
             "german" in lower -> KeyboardLayoutScript.QWERTZ
