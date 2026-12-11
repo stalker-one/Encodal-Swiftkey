@@ -535,7 +535,21 @@ fun KeyboardView(
                         maxLines = 1
                     )
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        val isMultilingualLabel = activeLanguageLabel.contains("/") || showLanguageIconOnSpace
+                        if (isMultilingualLabel) {
+                            Text(
+                                text = "‹",
+                                color = theme.keyText.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         if (showLanguageIconOnSpace) {
                             Icon(
                                 imageVector = Icons.Default.Language,
@@ -553,6 +567,15 @@ fun KeyboardView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isMultilingualLabel) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "›",
+                                color = theme.keyText.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -767,7 +790,14 @@ private fun QwertyRowsWithSwipeOverlay(
                                     swipePoints.add(startPos)
                                     swipePoints.add(change.position)
                                 } else if (isSwiping) {
-                                    swipePoints.add(change.position)
+                                    val lastPt = swipePoints.lastOrNull()
+                                    if (lastPt == null || hypot(
+                                            (change.position.x - lastPt.x).toDouble(),
+                                            (change.position.y - lastPt.y).toDouble()
+                                        ) > 4.0
+                                    ) {
+                                        swipePoints.add(change.position)
+                                    }
                                 }
                             }
                         }

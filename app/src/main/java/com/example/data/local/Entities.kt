@@ -61,3 +61,16 @@ data class SavedAiCreationEntity(
     val bottomCaption: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "text_shortcuts",
+    indices = [Index(value = ["triggerLower"], unique = true)]
+)
+data class TextShortcutEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val trigger: String,
+    val triggerLower: String,
+    val expandedText: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

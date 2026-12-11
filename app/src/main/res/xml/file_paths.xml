@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="camera_images" path="camera_photos/" />
+    <cache-path name="rich_stickers" path="rich_stickers/" />
     <files-path name="ai_creations" path="ai_creations/" />
 </paths>
+

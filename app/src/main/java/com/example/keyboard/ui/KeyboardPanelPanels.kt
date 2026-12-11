@@ -146,6 +146,7 @@ fun EmojiGifStickerPanel(
     onOpenClipboardSettings: () -> Unit = {},
     onApplyAiCreationTheme: (SavedAiCreationEntity) -> Unit = {},
     onShareAiCreation: (SavedAiCreationEntity) -> Unit = {},
+    onInsertAiCreation: (SavedAiCreationEntity) -> Unit = {},
     onOpenAiStudio: () -> Unit = {},
     onBackspace: () -> Unit,
     onBackspaceWord: () -> Unit = onBackspace,
@@ -679,7 +680,7 @@ fun EmojiGifStickerPanel(
                                     .height(104.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(theme.keyBg)
-                                    .clickable { onApplyAiCreationTheme(item) }
+                                    .clickable { onInsertAiCreation(item) }
                             ) {
                                 AsyncImage(
                                     model = File(item.filePath),
@@ -689,12 +690,26 @@ fun EmojiGifStickerPanel(
                                 )
                                 Box(
                                     modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(theme.accent)
+                                        .clickable { onInsertAiCreation(item) }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text("Insert", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .background(Color.Black.copy(alpha = 0.56f))
+                                        .background(Color.Black.copy(alpha = 0.6f))
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
                                             text = item.title,
                                             color = Color.White,
@@ -702,6 +717,14 @@ fun EmojiGifStickerPanel(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.Palette,
+                                            contentDescription = "Use as theme",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { onApplyAiCreationTheme(item) }
                                         )
                                         Icon(
                                             imageVector = Icons.Default.Share,
@@ -1320,13 +1343,15 @@ fun MoreToolsInlinePanel(
         GridToolItem("translate", "Translate", Icons.Default.Translate),
         GridToolItem("gif", "GIF", Icons.Default.GifBox),
         GridToolItem("edit", "Edit", Icons.Default.Edit),
-        GridToolItem("emoji", "Stickers", Icons.Default.StickyNote2),
+        GridToolItem("stickers", "Stickers", Icons.Default.StickyNote2),
+        GridToolItem("clipboard", "Clipboard", Icons.Default.ContentPaste),
         GridToolItem("settings", "Settings", Icons.Default.Settings),
         GridToolItem("languages", "Languages", Icons.Default.Language),
         GridToolItem("modes", "Layouts", Icons.Default.Keyboard),
         GridToolItem("incognito", "Incognito", Icons.Default.VisibilityOff, isActive = prefs.incognitoMode),
         GridToolItem("resize", "Resize", Icons.Default.OpenWith),
         GridToolItem("theme", "Themes", Icons.Default.Palette),
+        GridToolItem("autocorrect", "Autocorrect", Icons.Default.Check, isActive = prefs.autoCorrectEnabled),
         GridToolItem("copilot", "Copilot AI", Icons.Default.AutoAwesome)
     )
 

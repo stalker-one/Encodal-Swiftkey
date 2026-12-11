@@ -48,6 +48,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -59,11 +61,13 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
@@ -176,6 +180,7 @@ data class KeyboardCallbacks(
     val onOpenAiStudio: () -> Unit = {},
     val onApplyAiCreationTheme: (SavedAiCreationEntity) -> Unit = {},
     val onShareAiCreation: (SavedAiCreationEntity) -> Unit = {},
+    val onInsertAiCreation: (SavedAiCreationEntity) -> Unit = {},
     val onHeightChange: (Float) -> Unit,
     val onLayoutChange: (KeyboardLayoutMode) -> Unit,
     val onKeyRowPresetChange: (KeyRowPreset) -> Unit,
@@ -185,6 +190,7 @@ data class KeyboardCallbacks(
     val onResizeDimensions: (heightScale: Float?, widthScale: Float?, offsetRatio: Float?) -> Unit = { _, _, _ -> },
     val onResetResizeDimensions: () -> Unit = {},
     val onToggleTransliteration: () -> Unit = {},
+    val onToggleAutoCorrect: () -> Unit = {},
     val onToggleIncognito: () -> Unit = {},
     val onAddCustomWord: (String) -> Unit = {},
     val onOpenSettings: () -> Unit = {},
@@ -208,6 +214,7 @@ fun SwiftKeyKeyboardSurface(
     callbacks: KeyboardCallbacks,
     externalResizeTrigger: Int = 0,
     isSystemImeHost: Boolean = false,
+    isSensitiveField: Boolean = false,
     aiCreations: List<SavedAiCreationEntity> = emptyList(),
     onDismissKeyboard: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -234,6 +241,7 @@ fun SwiftKeyKeyboardSurface(
     }
 
     var shiftMode by remember { mutableStateOf(ShiftMode.ONCE) }
+    var lastAutoCapText by remember { mutableStateOf(currentEditorText) }
     var showToolbarStrip by remember { mutableStateOf(true) }
     var activePanel by remember { mutableStateOf(KeyboardInlinePanel.NONE) }
     var copilotInitialTab by remember { mutableIntStateOf(0) }
@@ -252,6 +260,22 @@ fun SwiftKeyKeyboardSurface(
         }
     }
 
+    LaunchedEffect(currentEditorText, prefs.autoCapitalizeEnabled, isSensitiveField) {
+        if (!isSensitiveField && prefs.autoCapitalizeEnabled && currentEditorText != lastAutoCapText) {
+            lastAutoCapText = currentEditorText
+            val shouldCap = currentEditorText.isEmpty() ||
+                currentEditorText.endsWith("\n") ||
+                currentEditorText.endsWith(". ") ||
+                currentEditorText.endsWith("! ") ||
+                currentEditorText.endsWith("? ")
+            if (shouldCap && shiftMode == ShiftMode.OFF) {
+                shiftMode = ShiftMode.ONCE
+            }
+        } else {
+            lastAutoCapText = currentEditorText
+        }
+    }
+
     var translatorSourceLang by remember { mutableStateOf("Auto-Detect") }
     val defaultSecondaryTarget = remember(prefs.currentLanguageCode, prefs.activeLanguageCodes) {
         val secCode = prefs.activeLanguageCodes.firstOrNull { it != prefs.currentLanguageCode } ?: "ur_pk"
@@ -262,6 +286,14 @@ fun SwiftKeyKeyboardSurface(
     var liveTranslateBarEnabled by remember { mutableStateOf(false) }
     var liveTranslateCustomInput by remember { mutableStateOf<String?>(null) }
     val effectiveLiveTranslateText = liveTranslateCustomInput ?: currentEditorText
+
+    LaunchedEffect(isSensitiveField) {
+        if (isSensitiveField) {
+            showCopilotPopup = false
+            liveTranslateBarEnabled = false
+            liveTranslateCustomInput = null
+        }
+    }
 
     val latestTranslateCallback by rememberUpdatedState(callbacks.onTranslateText)
     LaunchedEffect(
@@ -485,12 +517,14 @@ fun SwiftKeyKeyboardSurface(
                         showToolbar = showToolbarStrip,
                         toolbarOrder = prefs.toolbarOrder,
                         transliterationEnabled = prefs.transliterationEnabled,
+                        autoCorrectEnabled = prefs.autoCorrectEnabled,
                         incognitoMode = prefs.incognitoMode,
+                        isSensitiveField = isSensitiveField,
                         isCopilotPopupOpen = showCopilotPopup,
                         currentEditorText = currentEditorText,
-                        predictions = if (prefs.emojiPredictionsEnabled) predictions else predictions.copy(emojiHint = null),
+                        predictions = if (prefs.emojiPredictionsEnabled && !isSensitiveField) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
-                        showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode,
+                        showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = clipboardItems.firstOrNull()?.text,
                         liveTranslateEnabled = liveTranslateBarEnabled,
                         translatorSourceLang = translatorSourceLang,
@@ -543,41 +577,50 @@ fun SwiftKeyKeyboardSurface(
                             triggerFeedback()
                             when (actionId) {
                                 "copilot" -> {
-                                    activePanel = KeyboardInlinePanel.NONE
-                                    if (showCopilotPopup) {
-                                        showCopilotPopup = false
-                                    } else {
-                                        copilotPopupTab = if (currentEditorText.isNotBlank()) 0 else 1
-                                        showCopilotPopup = true
+                                    if (!isSensitiveField) {
+                                        activePanel = KeyboardInlinePanel.NONE
+                                        if (showCopilotPopup) {
+                                            showCopilotPopup = false
+                                        } else {
+                                            copilotPopupTab = if (currentEditorText.isNotBlank()) 0 else 1
+                                            showCopilotPopup = true
+                                        }
                                     }
                                 }
                                 "tone" -> {
-                                    activePanel = KeyboardInlinePanel.NONE
-                                    if (showCopilotPopup && copilotPopupTab == 0) {
-                                        showCopilotPopup = false
-                                    } else {
-                                        copilotPopupTab = 0
-                                        showCopilotPopup = true
+                                    if (!isSensitiveField) {
+                                        activePanel = KeyboardInlinePanel.NONE
+                                        if (showCopilotPopup && copilotPopupTab == 0) {
+                                            showCopilotPopup = false
+                                        } else {
+                                            copilotPopupTab = 0
+                                            showCopilotPopup = true
+                                        }
                                     }
                                 }
                                 "compose" -> {
-                                    activePanel = KeyboardInlinePanel.NONE
-                                    if (showCopilotPopup && copilotPopupTab == 1) {
-                                        showCopilotPopup = false
-                                    } else {
-                                        copilotPopupTab = 1
-                                        showCopilotPopup = true
+                                    if (!isSensitiveField) {
+                                        activePanel = KeyboardInlinePanel.NONE
+                                        if (showCopilotPopup && copilotPopupTab == 1) {
+                                            showCopilotPopup = false
+                                        } else {
+                                            copilotPopupTab = 1
+                                            showCopilotPopup = true
+                                        }
                                     }
                                 }
                                 "translate" -> {
-                                    showCopilotPopup = false
-                                    activePanel = KeyboardInlinePanel.NONE
-                                    liveTranslateBarEnabled = !liveTranslateBarEnabled
-                                    if (!liveTranslateBarEnabled) {
-                                        liveTranslateCustomInput = null
+                                    if (!isSensitiveField) {
+                                        showCopilotPopup = false
+                                        activePanel = KeyboardInlinePanel.NONE
+                                        liveTranslateBarEnabled = !liveTranslateBarEnabled
+                                        if (!liveTranslateBarEnabled) {
+                                            liveTranslateCustomInput = null
+                                        }
                                     }
                                 }
                                 "translit" -> callbacks.onToggleTransliteration()
+                                "autocorrect" -> callbacks.onToggleAutoCorrect()
                                 "edit" -> {
                                     showCopilotPopup = false
                                     editPanelInitialTab = 0
@@ -585,13 +628,21 @@ fun SwiftKeyKeyboardSurface(
                                 }
                                 "emoji" -> {
                                     showCopilotPopup = false
+                                    val switchingTab = activePanel == KeyboardInlinePanel.EMOJI_GIF && emojiPanelInitialTab != 0
                                     emojiPanelInitialTab = 0
-                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
+                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF && !switchingTab) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
                                 }
                                 "gif" -> {
                                     showCopilotPopup = false
+                                    val switchingTab = activePanel == KeyboardInlinePanel.EMOJI_GIF && emojiPanelInitialTab != 1
                                     emojiPanelInitialTab = 1
-                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
+                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF && !switchingTab) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
+                                }
+                                "stickers" -> {
+                                    showCopilotPopup = false
+                                    val switchingTab = activePanel == KeyboardInlinePanel.EMOJI_GIF && emojiPanelInitialTab != 2
+                                    emojiPanelInitialTab = 2
+                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF && !switchingTab) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
                                 }
                                 "clipboard" -> {
                                     showCopilotPopup = false
@@ -643,6 +694,10 @@ fun SwiftKeyKeyboardSurface(
                             onOpenClipboardSettings = callbacks.onOpenClipboardSettings,
                             onApplyAiCreationTheme = callbacks.onApplyAiCreationTheme,
                             onShareAiCreation = callbacks.onShareAiCreation,
+                            onInsertAiCreation = {
+                                triggerFeedback()
+                                callbacks.onInsertAiCreation(it)
+                            },
                             onOpenAiStudio = callbacks.onOpenAiStudio,
                             onBackspace = {
                                 triggerFeedback()
@@ -833,8 +888,20 @@ fun SwiftKeyKeyboardSurface(
                                         copilotPopupTab = 1
                                         showCopilotPopup = true
                                     }
-                                    "emoji", "gif" -> activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                    "emoji" -> {
+                                        emojiPanelInitialTab = 0
+                                        activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                    }
+                                    "gif" -> {
+                                        emojiPanelInitialTab = 1
+                                        activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                    }
+                                    "stickers" -> {
+                                        emojiPanelInitialTab = 2
+                                        activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                    }
                                     "clipboard" -> activePanel = KeyboardInlinePanel.CLIPBOARD
+                                    "autocorrect" -> callbacks.onToggleAutoCorrect()
                                     "voice" -> callbacks.onVoiceClick()
                                     "theme" -> callbacks.onOpenThemesHub()
                                     "settings" -> callbacks.onOpenSettings()
@@ -868,10 +935,10 @@ fun SwiftKeyKeyboardSurface(
                                 layoutMode = prefs.layoutMode,
                                 showNumberRow = prefs.showNumberRow,
                                 showArrowKeys = prefs.showArrowKeys,
-                                showQuickEmojiStrip = prefs.showQuickEmojiStrip,
+                                showQuickEmojiStrip = prefs.showQuickEmojiStrip && !isSensitiveField,
                                 quickEmojiList = quickEmojiList,
                                 showKeyBorders = prefs.showKeyBorders,
-                                swipeEnabled = prefs.swipeToTypeEnabled,
+                                swipeEnabled = prefs.swipeToTypeEnabled && !isSensitiveField,
                                 dedicatedEmojiKey = prefs.dedicatedEmojiKey,
                                 emojiOnEnterKey = prefs.emojiOnEnterKey,
                                 spacebarCursorControl = prefs.spacebarCursorControl,
@@ -1118,7 +1185,9 @@ private fun SwiftKeyTopBar(
     showToolbar: Boolean,
     toolbarOrder: List<String>,
     transliterationEnabled: Boolean,
+    autoCorrectEnabled: Boolean = true,
     incognitoMode: Boolean,
+    isSensitiveField: Boolean = false,
     isCopilotPopupOpen: Boolean = false,
     currentEditorText: String,
     predictions: PredictionResult,
@@ -1161,8 +1230,31 @@ private fun SwiftKeyTopBar(
             .fillMaxWidth()
             .background(theme.barBg)
     ) {
+        // Sensitive Password/PIN Privacy Banner
+        AnimatedVisibility(visible = isSensitiveField) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.specialKeyBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("kb_sensitive_banner")
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = theme.accent, modifier = Modifier.size(14.dp))
+                Text(
+                    text = "Sensitive password field — Flow, learning & AI paused",
+                    color = theme.keyText.copy(alpha = 0.88f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
         // Incognito Mode Privacy Banner
-        AnimatedVisibility(visible = incognitoMode) {
+        AnimatedVisibility(visible = incognitoMode && !isSensitiveField) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1616,82 +1708,135 @@ private fun SwiftKeyTopBar(
                 )
             }
 
-            PredictionSlot(
-                text = predictions.left,
-                isCenter = false,
-                theme = theme,
-                modifier = Modifier.weight(1f).testTag("kb_pred_left"),
-                onClick = { onPredictionClick(predictions.left) }
-            )
-            Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-            PredictionSlot(
-                text = predictions.center,
-                isCenter = true,
-                theme = theme,
-                modifier = Modifier.weight(1.15f).testTag("kb_pred_center"),
-                onClick = { onPredictionClick(predictions.center) }
-            )
-            Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-            PredictionSlot(
-                text = predictions.right,
-                isCenter = false,
-                theme = theme,
-                modifier = Modifier.weight(1f).testTag("kb_pred_right"),
-                onClick = { onPredictionClick(predictions.right) }
-            )
-
-            if (showLastClipOnPredictionBar && !latestClipboardText.isNullOrBlank()) {
+            if (isSensitiveField) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .padding(horizontal = 2.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(theme.specialKeyBg)
-                        .clickable { onQuickPasteClipboard(latestClipboardText) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("kb_pred_quick_paste")
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = "Quick paste last clip", tint = theme.accent, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = theme.keyText.copy(alpha = 0.55f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = latestClipboardText.replace('\n', ' ').take(12),
-                        color = theme.keyText,
-                        fontSize = 11.sp,
+                        text = "Suggestions paused for password security",
+                        color = theme.keyText.copy(alpha = 0.6f),
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-
-            if (!predictions.emojiHint.isNullOrBlank()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(theme.accent.copy(alpha = 0.18f))
-                        .clickable { onEmojiHintClick(predictions.emojiHint) }
-                ) {
-                    Text(predictions.emojiHint, fontSize = 17.sp)
-                }
-            }
-
-            IconButton(
-                onClick = {
-                    if (!showQuickAddWordBar) {
-                        val candidate = currentEditorText.trimEnd().takeLastWhile { !it.isWhitespace() }
-                        quickWordDraft = if (candidate.length >= 2) candidate else ""
+            } else {
+                if (!predictions.shortcutExpansion.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.accent.copy(alpha = 0.22f))
+                            .border(0.8.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .clickable { onPredictionClick(predictions.shortcutExpansion) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("kb_pred_shortcut_chip")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = "Expand shortcut",
+                            tint = theme.accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = predictions.shortcutExpansion.replace('\n', ' ').take(18),
+                            color = theme.keyText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    showQuickAddWordBar = !showQuickAddWordBar
-                },
-                modifier = Modifier.size(32.dp).testTag("kb_pred_quick_add")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Add custom word",
-                    tint = theme.specialKeyText,
-                    modifier = Modifier.size(18.dp)
+                }
+
+                PredictionSlot(
+                    text = predictions.left,
+                    isCenter = false,
+                    theme = theme,
+                    modifier = Modifier.weight(1f).testTag("kb_pred_left"),
+                    onClick = { onPredictionClick(predictions.left) }
                 )
+                Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                PredictionSlot(
+                    text = predictions.center,
+                    isCenter = true,
+                    theme = theme,
+                    modifier = Modifier.weight(1.15f).testTag("kb_pred_center"),
+                    onClick = { onPredictionClick(predictions.center) }
+                )
+                Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                PredictionSlot(
+                    text = predictions.right,
+                    isCenter = false,
+                    theme = theme,
+                    modifier = Modifier.weight(1f).testTag("kb_pred_right"),
+                    onClick = { onPredictionClick(predictions.right) }
+                )
+
+                if (showLastClipOnPredictionBar && !latestClipboardText.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(horizontal = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.specialKeyBg)
+                            .clickable { onQuickPasteClipboard(latestClipboardText) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("kb_pred_quick_paste")
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = "Quick paste last clip", tint = theme.accent, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = latestClipboardText.replace('\n', ' ').take(12),
+                            color = theme.keyText,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (!predictions.emojiHint.isNullOrBlank()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(theme.accent.copy(alpha = 0.18f))
+                            .clickable { onEmojiHintClick(predictions.emojiHint) }
+                    ) {
+                        Text(predictions.emojiHint, fontSize = 17.sp)
+                    }
+                }
+
+                IconButton(
+                    onClick = {
+                        if (!showQuickAddWordBar) {
+                            val candidate = currentEditorText.trimEnd().takeLastWhile { !it.isWhitespace() }
+                            quickWordDraft = if (candidate.length >= 2) candidate else ""
+                        }
+                        showQuickAddWordBar = !showQuickAddWordBar
+                    },
+                    modifier = Modifier.size(32.dp).testTag("kb_pred_quick_add")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add custom word",
+                        tint = theme.specialKeyText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -1730,6 +1875,7 @@ private fun SwiftKeyTopBar(
                                 .background(
                                     when {
                                         id == "translit" && transliterationEnabled -> theme.accent.copy(alpha = 0.2f)
+                                        id == "autocorrect" && autoCorrectEnabled -> theme.accent.copy(alpha = 0.2f)
                                         id == "translate" && liveTranslateEnabled -> theme.accent.copy(alpha = 0.22f)
                                         id == "copilot" && isCopilotPopupOpen -> theme.accent.copy(alpha = 0.34f)
                                         id == "copilot" -> theme.accent.copy(alpha = 0.16f)
@@ -1756,8 +1902,10 @@ private fun SwiftKeyTopBar(
                                     "compose" -> Icons.Default.EditNote to "Compose"
                                     "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
                                     "gif" -> Icons.Default.GifBox to "GIF"
+                                    "stickers" -> Icons.Default.StickyNote2 to "Stickers"
                                     "clipboard" -> Icons.Default.ContentPaste to "Clip"
                                     "voice" -> Icons.Default.Mic to "Voice"
+                                    "autocorrect" -> Icons.Default.AutoFixHigh to "Autocorrect"
                                     "theme" -> Icons.Default.Palette to "Theme"
                                     "resize" -> Icons.Default.Height to "Size"
                                     else -> Icons.Default.Apps to "More"
@@ -1768,6 +1916,7 @@ private fun SwiftKeyTopBar(
                                     tint = when {
                                         id == "copilot" -> theme.accent
                                         id == "translate" && liveTranslateEnabled -> theme.accent
+                                        id == "autocorrect" && autoCorrectEnabled -> theme.accent
                                         id == "voice" && isVoiceListening -> Color(0xFFEF4444)
                                         else -> theme.specialKeyText
                                     },

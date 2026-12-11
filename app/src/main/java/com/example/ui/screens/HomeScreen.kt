@@ -593,6 +593,14 @@ fun HomeScreen(
                 onShareAiCreation = { entity ->
                     viewModel.shareSavedCreation(context, entity.filePath)
                 },
+                onInsertAiCreation = { entity ->
+                    val summary = listOf(entity.topCaption, entity.title, entity.bottomCaption)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" ")
+                    viewModel.pasteToSandbox(summary.ifBlank { entity.prompt })
+                    onShowSnackbar("Inserted AI creation")
+                },
                 onHeightChange = viewModel::setHeightScale,
                 onLayoutChange = viewModel::setLayoutMode,
                 onKeyRowPresetChange = viewModel::setKeyRowPreset,
@@ -611,6 +619,11 @@ fun HomeScreen(
                     val next = !viewModel.prefs.value.transliterationEnabled
                     viewModel.updateToggles(transliterationEnabled = next)
                     onShowSnackbar(if (next) "Transliteration (aあ) enabled" else "Transliteration disabled")
+                },
+                onToggleAutoCorrect = {
+                    val next = !viewModel.prefs.value.autoCorrectEnabled
+                    viewModel.updateToggles(autoCorrectEnabled = next)
+                    onShowSnackbar(if (next) "Autocorrect enabled" else "Autocorrect paused")
                 },
                 onToggleIncognito = {
                     val next = !viewModel.prefs.value.incognitoMode

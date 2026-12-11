@@ -30,10 +30,12 @@ import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SavedAiCreationEntity
 import com.example.data.local.SwiftKeyLocalRepository
+import com.example.data.local.TextShortcutEntity
 import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.data.prefs.SpacebarBehavior
 import com.example.data.remote.PinnedClipboardSyncManager
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
@@ -122,6 +124,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         emptyList()
     )
 
+    val textShortcuts: StateFlow<List<TextShortcutEntity>> = localRepo.textShortcuts.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
     private val _sandboxText = MutableStateFlow("")
     val sandboxText: StateFlow<String> = _sandboxText.asStateFlow()
 
@@ -182,6 +190,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastAutocorrectOriginal: String? = null
     private var lastAutocorrectReplacement: String? = null
+    private var lastSwipedWordWithSpace: String? = null
     private var predictionJob: Job? = null
     private var inlineAiJob: Job? = null
     private var chatJob: Job? = null
@@ -307,12 +316,17 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (p.doubleSpacePeriod && current.endsWith(" ") && !current.endsWith(". ") && current.length >= 2) {
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
+            lastSwipedWordWithSpace = null
             _sandboxText.value = current.dropLast(1) + ". "
             refreshPredictions()
             return
         }
 
-        if (activeToken.isEmpty() && p.quickPredictionInsert && pred.center.isNotBlank()) {
+        lastSwipedWordWithSpace = null
+        val allowInsertPrediction = p.quickPredictionInsert || p.spacebarBehavior == SpacebarBehavior.INSERT_PREDICTION
+        val allowAutocorrect = p.autoCorrectEnabled && p.spacebarBehavior != SpacebarBehavior.PLAIN_SPACE
+
+        if (activeToken.isEmpty() && allowInsertPrediction && pred.center.isNotBlank()) {
             val separator = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
             val inserted = "$separator${pred.center} "
             lastAutocorrectOriginal = ""
@@ -323,7 +337,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        if (p.autoCorrectEnabled && pred.isAutocorrectCenter && activeToken.isNotEmpty()) {
+        if (allowAutocorrect && pred.isAutocorrectCenter && activeToken.isNotEmpty()) {
             val base = current.dropLast(activeToken.length)
             val replacement = "${pred.center} "
             lastAutocorrectOriginal = activeToken
@@ -347,6 +361,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun onSandboxEnter() {
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
+        lastSwipedWordWithSpace = null
         val current = _sandboxText.value
         learnLastWordFromText(current)
         _sandboxText.value = "$current\n"
@@ -358,7 +373,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectReplacement = null
         val current = _sandboxText.value
         val activeToken = extractCurrentToken(current)
-        val base = if (activeToken.isNotEmpty()) current.dropLast(activeToken.length) else current
+        val base = when {
+            activeToken.isNotEmpty() -> current.dropLast(activeToken.length)
+            lastSwipedWordWithSpace != null && current.endsWith(lastSwipedWordWithSpace!!) ->
+                current.dropLast(lastSwipedWordWithSpace!!.length)
+            else -> current
+        }
+        lastSwipedWordWithSpace = null
         val separator = if (base.isNotEmpty() && !base.endsWith(" ") && !base.endsWith("\n")) " " else ""
         _sandboxText.value = "$base$separator$word "
         learnWord(word, extractPreviousWord(base))
@@ -393,7 +414,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             val best = matches.firstOrNull() ?: return@launch
             val current = _sandboxText.value
             val spacer = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
-            _sandboxText.value = "$current$spacer$best "
+            val appended = "$spacer$best "
+            lastAutocorrectOriginal = ""
+            lastAutocorrectReplacement = appended
+            lastSwipedWordWithSpace = appended
+            _sandboxText.value = "$current$appended"
             learnWord(best, extractPreviousWord(current))
             if (!p.incognitoMode) {
                 queueTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
@@ -1084,6 +1109,29 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 syncClipboardHistory = syncClipboardHistory,
                 showLastClipOnPredictionBar = showLastClipOnPredictionBar
             )
+        }
+    }
+
+    fun setSpacebarBehavior(behavior: SpacebarBehavior) {
+        viewModelScope.launch {
+            prefsRepo.setSpacebarBehavior(behavior)
+            refreshPredictions()
+        }
+    }
+
+    fun saveTextShortcut(trigger: String, expandedText: String) {
+        viewModelScope.launch {
+            localRepo.upsertTextShortcut(trigger, expandedText)
+            predictionEngine.invalidateShortcutsCache()
+            refreshPredictions()
+        }
+    }
+
+    fun deleteTextShortcut(id: Long) {
+        viewModelScope.launch {
+            localRepo.deleteTextShortcut(id)
+            predictionEngine.invalidateShortcutsCache()
+            refreshPredictions()
         }
     }
 

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.LearnedWordEntity
 import com.example.data.prefs.KeyboardPreferences
+import com.example.data.prefs.SpacebarBehavior
 import com.example.ui.SwiftKeyViewModel
 
 internal enum class SettingsSection {
@@ -137,6 +138,7 @@ internal fun TypingSettingsSubScreen(
 
     var showPhysicalKeyboardDialog by remember { mutableStateOf(false) }
     var showClearTypingDialog by remember { mutableStateOf(false) }
+    var showSpacebarDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -176,6 +178,22 @@ internal fun TypingSettingsSubScreen(
             checked = prefs.quickPredictionInsert,
             testTagName = "typing_quick_pred"
         ) { viewModel.updateToggles(quickPredictionInsert = it) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showSpacebarDialog = true }
+                .padding(vertical = 10.dp)
+                .testTag("typing_spacebar_behavior")
+        ) {
+            Text("Spacebar behavior", style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "${prefs.spacebarBehavior.label} — ${prefs.spacebarBehavior.description}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         SettingSwitchDescriptionRow(
             title = "Quick period",
@@ -318,6 +336,53 @@ internal fun TypingSettingsSubScreen(
                         onShowSnackbar("Cleared local typing data")
                     }
                 ) { Text("Clear") }
+            }
+        )
+    }
+
+    if (showSpacebarDialog) {
+        AlertDialog(
+            onDismissRequest = { showSpacebarDialog = false },
+            title = { Text("Spacebar behavior") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SpacebarBehavior.entries.forEach { behavior ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setSpacebarBehavior(behavior)
+                                    showSpacebarDialog = false
+                                    onShowSnackbar("Spacebar: ${behavior.label}")
+                                }
+                                .padding(vertical = 4.dp)
+                                .testTag("spacebar_behavior_${behavior.name}")
+                        ) {
+                            RadioButton(
+                                selected = prefs.spacebarBehavior == behavior,
+                                onClick = {
+                                    viewModel.setSpacebarBehavior(behavior)
+                                    showSpacebarDialog = false
+                                    onShowSnackbar("Spacebar: ${behavior.label}")
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(behavior.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    behavior.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSpacebarDialog = false }) { Text("Cancel") }
             }
         )
     }

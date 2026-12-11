@@ -16,6 +16,7 @@ class SwiftKeyLocalRepository(
     val topLearnedEmojis: Flow<List<String>> = dao.observeTopLearnedEmojis()
     val clipboardItems: Flow<List<ClipboardItemEntity>> = dao.observeClipboardItems()
     val aiCreations: Flow<List<SavedAiCreationEntity>> = dao.observeAiCreations()
+    val textShortcuts: Flow<List<TextShortcutEntity>> = dao.observeTextShortcuts()
 
     suspend fun recordTypedWord(
         word: String,
@@ -231,4 +232,32 @@ class SwiftKeyLocalRepository(
         }
         dao.deleteAiCreation(entity.id)
     }
+
+    suspend fun getAllTextShortcuts(): List<TextShortcutEntity> = withContext(Dispatchers.IO) {
+        dao.getAllTextShortcuts()
+    }
+
+    suspend fun upsertTextShortcut(trigger: String, expandedText: String): TextShortcutEntity? = withContext(Dispatchers.IO) {
+        val cleanTrigger = trigger.trim().replace(" ", "")
+        val cleanExpanded = expandedText.trim()
+        if (cleanTrigger.isEmpty() || cleanExpanded.isEmpty()) return@withContext null
+        val lower = cleanTrigger.lowercase()
+        val existing = dao.getTextShortcut(lower)
+        val entity = existing?.copy(
+            trigger = cleanTrigger,
+            expandedText = cleanExpanded,
+            createdAt = System.currentTimeMillis()
+        ) ?: TextShortcutEntity(
+            trigger = cleanTrigger,
+            triggerLower = lower,
+            expandedText = cleanExpanded
+        )
+        val id = dao.upsertTextShortcut(entity)
+        entity.copy(id = if (entity.id == 0L) id else entity.id)
+    }
+
+    suspend fun deleteTextShortcut(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteTextShortcut(id)
+    }
 }
+

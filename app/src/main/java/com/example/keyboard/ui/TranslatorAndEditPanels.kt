@@ -26,9 +26,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.LastPage
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -43,7 +46,6 @@ import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
@@ -691,7 +693,7 @@ fun TextEditInlinePanel(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                             EditActionButton(theme, Icons.Default.FirstPage, "Start", onMoveCursorHome, Modifier.weight(1f))
                             EditActionButton(theme, Icons.Default.KeyboardArrowUp, "Up", { onArrowKey(1) }, Modifier.weight(1f))
-                            EditActionButton(theme, Icons.Default.LastPage, "End", onMoveCursorEnd, Modifier.weight(1f))
+                            EditActionButton(theme, Icons.AutoMirrored.Filled.LastPage, "End", onMoveCursorEnd, Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                             EditActionButton(theme, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", { onArrowKey(0) }, Modifier.weight(1f))
@@ -855,10 +857,13 @@ fun toolbarToolMeta(id: String): Pair<ImageVector, String> = when (id) {
     "compose" -> Icons.Default.EditNote to "Compose"
     "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
     "gif" -> Icons.Default.GifBox to "GIF"
+    "stickers" -> Icons.AutoMirrored.Filled.StickyNote2 to "Stickers"
     "clipboard" -> Icons.Default.ContentPaste to "Clip"
     "voice" -> Icons.Default.Mic to "Voice"
+    "autocorrect" -> Icons.Default.AutoFixHigh to "Autocorrect"
     "theme" -> Icons.Default.Palette to "Theme"
     "resize" -> Icons.Default.Height to "Size"
     "translit" -> Icons.Default.Translate to "Translit (aあ)"
     else -> Icons.Default.AutoAwesome to id.replaceFirstChar { it.uppercase() }
 }
+

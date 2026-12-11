@@ -31,6 +31,12 @@ enum class KeyRowPreset(val label: String) {
     DVORAK("Dvorak")
 }
 
+enum class SpacebarBehavior(val label: String, val description: String) {
+    AUTOCORRECT("Autocorrect current word", "Fix typos when pressing spacebar"),
+    INSERT_PREDICTION("Insert middle prediction", "Commit the top center suggestion on space"),
+    PLAIN_SPACE("Always insert a space", "Only type a space without altering words")
+}
+
 data class KeyboardPreferences(
     val activeThemeId: String = "swiftkey_cobalt",
     val customPhotoUri: String? = null,
@@ -79,7 +85,8 @@ data class KeyboardPreferences(
     val rememberScreenshots: Boolean = false,
     val clipboardSingleColumn: Boolean = false,
     val syncClipboardHistory: Boolean = true,
-    val showLastClipOnPredictionBar: Boolean = false
+    val showLastClipOnPredictionBar: Boolean = false,
+    val spacebarBehavior: SpacebarBehavior = SpacebarBehavior.AUTOCORRECT
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -91,8 +98,10 @@ data class KeyboardPreferences(
             "compose",
             "emoji",
             "gif",
+            "stickers",
             "clipboard",
             "voice",
+            "autocorrect",
             "theme",
             "resize"
         )
@@ -107,6 +116,7 @@ data class KeyboardPreferences(
             "tone",
             "compose",
             "gif",
+            "stickers",
             "theme",
             "resize"
         )
@@ -164,6 +174,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val CLIPBOARD_SINGLE_COLUMN = booleanPreferencesKey("clipboard_single_column")
         val SYNC_CLIPBOARD_HISTORY = booleanPreferencesKey("sync_clipboard_history")
         val SHOW_LAST_CLIP_ON_PREDICTION_BAR = booleanPreferencesKey("show_last_clip_on_prediction_bar")
+        val SPACEBAR_BEHAVIOR = stringPreferencesKey("spacebar_behavior")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -195,6 +206,16 @@ class KeyboardPreferencesRepository(private val context: Context) {
             saved
         }
 
+        val autoCorrect = prefs[Keys.AUTOCORRECT_ENABLED] ?: true
+        val quickPred = prefs[Keys.QUICK_PREDICTION_INSERT] ?: false
+        val spacebarBehavior = prefs[Keys.SPACEBAR_BEHAVIOR]?.let { name ->
+            runCatching { SpacebarBehavior.valueOf(name) }.getOrNull()
+        } ?: when {
+            quickPred -> SpacebarBehavior.INSERT_PREDICTION
+            autoCorrect -> SpacebarBehavior.AUTOCORRECT
+            else -> SpacebarBehavior.PLAIN_SPACE
+        }
+
         KeyboardPreferences(
             activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: "swiftkey_cobalt",
             customPhotoUri = prefs[Keys.CUSTOM_PHOTO_URI]?.takeIf { it.isNotBlank() },
@@ -217,9 +238,9 @@ class KeyboardPreferencesRepository(private val context: Context) {
             swipeToTypeEnabled = prefs[Keys.SWIPE_ENABLED] ?: true,
             showPredictionsAfterFlow = prefs[Keys.SHOW_PREDICTIONS_AFTER_FLOW] ?: true,
             transliterationEnabled = prefs[Keys.TRANSLITERATION_ENABLED] ?: true,
-            autoCorrectEnabled = prefs[Keys.AUTOCORRECT_ENABLED] ?: true,
+            autoCorrectEnabled = autoCorrect,
             undoAutocorrectOnBackspace = prefs[Keys.UNDO_AUTOCORRECT_BACKSPACE] ?: true,
-            quickPredictionInsert = prefs[Keys.QUICK_PREDICTION_INSERT] ?: false,
+            quickPredictionInsert = quickPred,
             autoCapitalizeEnabled = prefs[Keys.AUTOCAP_ENABLED] ?: true,
             autoSpaceAfterPunctuation = prefs[Keys.AUTO_SPACE_PUNCTUATION] ?: false,
             doubleSpacePeriod = prefs[Keys.DOUBLE_SPACE_PERIOD] ?: true,
@@ -243,7 +264,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
             rememberScreenshots = prefs[Keys.REMEMBER_SCREENSHOTS] ?: false,
             clipboardSingleColumn = prefs[Keys.CLIPBOARD_SINGLE_COLUMN] ?: false,
             syncClipboardHistory = prefs[Keys.SYNC_CLIPBOARD_HISTORY] ?: true,
-            showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: false
+            showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: false,
+            spacebarBehavior = spacebarBehavior
         )
     }
 
@@ -474,4 +496,24 @@ class KeyboardPreferencesRepository(private val context: Context) {
             showLastClipOnPredictionBar?.let { prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] = it }
         }
     }
+
+    suspend fun setSpacebarBehavior(behavior: SpacebarBehavior) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.SPACEBAR_BEHAVIOR] = behavior.name
+            when (behavior) {
+                SpacebarBehavior.AUTOCORRECT -> {
+                    prefs[Keys.QUICK_PREDICTION_INSERT] = false
+                    prefs[Keys.AUTOCORRECT_ENABLED] = true
+                }
+                SpacebarBehavior.INSERT_PREDICTION -> {
+                    prefs[Keys.QUICK_PREDICTION_INSERT] = true
+                }
+                SpacebarBehavior.PLAIN_SPACE -> {
+                    prefs[Keys.QUICK_PREDICTION_INSERT] = false
+                    prefs[Keys.AUTOCORRECT_ENABLED] = false
+                }
+            }
+        }
+    }
 }
+

@@ -90,4 +90,21 @@ interface SwiftKeyDao {
 
     @Query("DELETE FROM saved_ai_creations WHERE id = :id")
     suspend fun deleteAiCreation(id: Long)
+
+    // Text Shortcuts
+    @Query("SELECT * FROM text_shortcuts ORDER BY createdAt DESC")
+    fun observeTextShortcuts(): Flow<List<TextShortcutEntity>>
+
+    @Query("SELECT * FROM text_shortcuts ORDER BY createdAt DESC")
+    suspend fun getAllTextShortcuts(): List<TextShortcutEntity>
+
+    @Query("SELECT * FROM text_shortcuts WHERE triggerLower = :triggerLower LIMIT 1")
+    suspend fun getTextShortcut(triggerLower: String): TextShortcutEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTextShortcut(entity: TextShortcutEntity): Long
+
+    @Query("DELETE FROM text_shortcuts WHERE id = :id")
+    suspend fun deleteTextShortcut(id: Long)
 }
+

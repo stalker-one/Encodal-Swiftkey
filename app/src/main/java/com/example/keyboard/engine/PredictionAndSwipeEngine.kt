@@ -16,7 +16,9 @@ data class PredictionResult(
     val center: String,
     val right: String,
     val emojiHint: String? = null,
-    val isAutocorrectCenter: Boolean = false
+    val isAutocorrectCenter: Boolean = false,
+    val shortcutTrigger: String? = null,
+    val shortcutExpansion: String? = null
 )
 
 class PredictionAndSwipeEngine(
@@ -26,6 +28,9 @@ class PredictionAndSwipeEngine(
     private var cachedLearnedWords: List<String> = emptyList()
     @Volatile
     private var lastCacheRefreshMs: Long = 0L
+    @Volatile
+    private var lastShortcutRefreshMs: Long = 0L
+    private val shortcutCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val bigramCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     private val emojiKeywordMap: Map<String, String> by lazy {
@@ -525,7 +530,12 @@ class PredictionAndSwipeEngine(
 
     fun invalidateLearnedCache() {
         lastCacheRefreshMs = 0L
+        lastShortcutRefreshMs = 0L
         bigramCache.clear()
+    }
+
+    fun invalidateShortcutsCache() {
+        lastShortcutRefreshMs = 0L
     }
 
     fun noteLearnedWord(word: String, previousWord: String? = null) {
@@ -551,6 +561,20 @@ class PredictionAndSwipeEngine(
         }
     }
 
+    private suspend fun ensureCachesWarm() {
+        val now = System.currentTimeMillis()
+        if (now - lastCacheRefreshMs > 15000L) {
+            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180).map { it.word }
+            lastCacheRefreshMs = now
+        }
+        if (now - lastShortcutRefreshMs > 15000L) {
+            val shortcuts = localRepo.getAllTextShortcuts()
+            shortcutCache.clear()
+            shortcuts.forEach { shortcutCache[it.triggerLower] = it.expandedText }
+            lastShortcutRefreshMs = now
+        }
+    }
+
     suspend fun predict(
         currentToken: String,
         previousWord: String?,
@@ -569,11 +593,7 @@ class PredictionAndSwipeEngine(
             secondaryPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
         }
 
-        val now = System.currentTimeMillis()
-        if (now - lastCacheRefreshMs > 15000L) {
-            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180).map { it.word }
-            lastCacheRefreshMs = now
-        }
+        ensureCachesWarm()
 
         if (token.isEmpty()) {
             val prev = previousWord?.trim()?.lowercase().orEmpty()
@@ -695,12 +715,15 @@ class PredictionAndSwipeEngine(
             ?: if (preferTranslitCenter) token else candidates.getOrElse(2) { token }
 
         val emojiHint = suggestEmoji(lower)
+        val matchedShortcut = shortcutCache[lower]
         return PredictionResult(
             left = left,
             center = center,
             right = right,
             emojiHint = emojiHint,
-            isAutocorrectCenter = (autoCorrectEnabled || preferTranslitCenter) && !center.equals(token, ignoreCase = true)
+            isAutocorrectCenter = (autoCorrectEnabled || preferTranslitCenter) && !center.equals(token, ignoreCase = true),
+            shortcutTrigger = if (matchedShortcut != null) token else null,
+            shortcutExpansion = matchedShortcut
         )
     }
 
@@ -759,9 +782,10 @@ class PredictionAndSwipeEngine(
         val startChar = nearestKeyChar(start)
         val endChar = nearestKeyChar(end)
 
+        ensureCachesWarm()
         val langPrefixes = activeLanguageCodes.map { it.substringBefore("_") }.distinct()
         val lexicon = (langPrefixes.flatMap { coreWordsByLang[it].orEmpty() } +
-            localRepo.queryLearnedPrefix("", limit = 40).map { it.word })
+            cachedLearnedWords.take(60))
             .distinct()
             .filter { it.length >= 2 }
 

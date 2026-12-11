@@ -25,15 +25,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,11 +76,16 @@ internal fun ClipboardSettingsSubScreen(
     BackHandler { onBack() }
 
     val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
+    val textShortcuts by viewModel.textShortcuts.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var showAddClipDialog by remember { mutableStateOf(false) }
+    var showAddShortcutDialog by remember { mutableStateOf(false) }
+    var showShortcutsList by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var newClipText by remember { mutableStateOf("") }
     var pinNewClip by remember { mutableStateOf(false) }
+    var shortcutTrigger by remember { mutableStateOf("") }
+    var shortcutPhrase by remember { mutableStateOf("") }
 
     val filteredClips = remember(clipboardItems, searchQuery) {
         val q = searchQuery.trim()
@@ -191,6 +200,93 @@ internal fun ClipboardSettingsSubScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Normal
                         )
+                    }
+
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showShortcutsList = !showShortcutsList }
+                                    .testTag("clipboard_shortcuts_toggle")
+                            ) {
+                                Icon(Icons.Default.Bolt, contentDescription = null, tint = SwiftKeyCobalt, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Text shortcuts (${textShortcuts.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Type a short keyword like \"omw\" or \"addr\" to expand phrases",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        shortcutTrigger = ""
+                                        shortcutPhrase = ""
+                                        showAddShortcutDialog = true
+                                    },
+                                    modifier = Modifier.testTag("clipboard_add_shortcut_btn")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Add text shortcut", tint = SwiftKeyCobalt)
+                                }
+                                Icon(
+                                    imageVector = if (showShortcutsList) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (showShortcutsList) "Hide shortcuts" else "Show shortcuts"
+                                )
+                            }
+
+                            if (showShortcutsList) {
+                                Spacer(Modifier.height(6.dp))
+                                if (textShortcuts.isEmpty()) {
+                                    Text(
+                                        text = "No shortcuts yet. Tap + to create one.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    textShortcuts.forEach { item ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = item.trigger,
+                                                color = SwiftKeyCobalt,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.width(84.dp),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.expandedText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { viewModel.deleteTextShortcut(item.id) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete shortcut", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     OutlinedTextField(
@@ -315,6 +411,47 @@ internal fun ClipboardSettingsSubScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showInfoDialog = false }) { Text("Got it") }
+            }
+        )
+    }
+
+    if (showAddShortcutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddShortcutDialog = false },
+            title = { Text("New text shortcut") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = shortcutTrigger,
+                        onValueChange = { shortcutTrigger = it.replace(" ", "") },
+                        label = { Text("Shortcut trigger (e.g. omw)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("shortcut_trigger_input")
+                    )
+                    OutlinedTextField(
+                        value = shortcutPhrase,
+                        onValueChange = { shortcutPhrase = it },
+                        label = { Text("Expanded phrase") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("shortcut_phrase_input")
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddShortcutDialog = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveTextShortcut(shortcutTrigger, shortcutPhrase)
+                        showAddShortcutDialog = false
+                        showShortcutsList = true
+                        onShowSnackbar("Shortcut \"${shortcutTrigger.trim()}\" saved")
+                    },
+                    enabled = shortcutTrigger.isNotBlank() && shortcutPhrase.isNotBlank(),
+                    modifier = Modifier.testTag("shortcut_dialog_save")
+                ) { Text("Save") }
             }
         )
     }

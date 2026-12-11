@@ -46,6 +46,7 @@ import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.data.prefs.SpacebarBehavior
 import com.example.data.remote.PinnedClipboardSyncManager
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
@@ -91,6 +92,10 @@ class EncodalImeService :
     private var previousCommittedWord: String? = null
     private var lastAutocorrectOriginal: String? = null
     private var lastAutocorrectReplacement: String? = null
+    private var lastSwipedWordWithSpace: String? = null
+    private var activeEditorInfo: EditorInfo? = null
+    private var isSensitiveField by mutableStateOf(false)
+    private var isNoLearningField by mutableStateOf(false)
     private var predictionsState by mutableStateOf(PredictionResult("The", "I", "Hey"))
     private var currentEditorPreview by mutableStateOf("")
     private var copilotOutput by mutableStateOf("")
@@ -165,6 +170,7 @@ class EncodalImeService :
                         letterRows = rows,
                         callbacks = callbacks,
                         isSystemImeHost = true,
+                        isSensitiveField = isSensitiveField,
                         aiCreations = aiCreations,
                         onDismissKeyboard = { requestHideSelf(0) }
                     )
@@ -176,9 +182,17 @@ class EncodalImeService :
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
+        activeEditorInfo = editorInfo
+        val privacy = RichContentCommitHelper.inspectEditorPrivacy(editorInfo)
+        isSensitiveField = privacy.isPasswordField
+        isNoLearningField = privacy.isNoPersonalizedLearning
         currentWordBuffer.clear()
+        lastAutocorrectOriginal = null
+        lastAutocorrectReplacement = null
+        lastSwipedWordWithSpace = null
+        predictionEngine.invalidateShortcutsCache()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
-        if (latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
+        if (!isSensitiveField && !isNoLearningField && latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
             captureLatestSystemClipIfPresent()
         }
         syncEditorPreview()
@@ -269,12 +283,14 @@ class EncodalImeService :
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
+            lastSwipedWordWithSpace = null
             val prefs = latestPrefs
+            val effectivePrivate = prefs.incognitoMode || isSensitiveField || isNoLearningField
             val isSinglePunct = ch.length == 1 && (
                 ch[0] == ',' || ch[0] == '.' || ch[0] == '!' ||
                     ch[0] == '?' || ch[0] == ';' || ch[0] == ':'
                 )
-            val textToCommit = if (prefs.autoSpaceAfterPunctuation && isSinglePunct) {
+            val textToCommit = if (!isSensitiveField && prefs.autoSpaceAfterPunctuation && isSinglePunct) {
                 val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
                 if (!before.endsWith(" ")) "$ch " else ch
             } else ch
@@ -282,7 +298,7 @@ class EncodalImeService :
             if (ch.length == 1 && ch[0].isLetterOrDigit()) {
                 currentWordBuffer.append(ch)
             } else {
-                commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
+                commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
             }
             scheduleEditorPreviewSync(immediate = false)
             refreshPredictions(prefs)
@@ -358,10 +374,12 @@ class EncodalImeService :
         onSpace = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             val prefs = latestPrefs
-            val before2 = if (prefs.doubleSpacePeriod) {
+            lastSwipedWordWithSpace = null
+            val effectivePrivate = prefs.incognitoMode || isSensitiveField || isNoLearningField
+            val before2 = if (!isSensitiveField && prefs.doubleSpacePeriod) {
                 ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
             } else ""
-            if (prefs.doubleSpacePeriod && before2.endsWith(" ") && !before2.endsWith(". ") && before2.length >= 2) {
+            if (!isSensitiveField && prefs.doubleSpacePeriod && before2.endsWith(" ") && !before2.endsWith(". ") && before2.length >= 2) {
                 lastAutocorrectOriginal = null
                 lastAutocorrectReplacement = null
                 ic.deleteSurroundingText(1, 0)
@@ -370,14 +388,20 @@ class EncodalImeService :
                 refreshPredictions(prefs)
                 return@KeyboardCallbacks
             }
-            if (currentWordBuffer.isEmpty() && prefs.quickPredictionInsert && predictionsState.center.isNotBlank()) {
+            val allowInsertPrediction = !isSensitiveField &&
+                (prefs.quickPredictionInsert || prefs.spacebarBehavior == SpacebarBehavior.INSERT_PREDICTION)
+            val allowAutocorrect = !isSensitiveField &&
+                prefs.autoCorrectEnabled &&
+                prefs.spacebarBehavior != SpacebarBehavior.PLAIN_SPACE
+
+            if (currentWordBuffer.isEmpty() && allowInsertPrediction && predictionsState.center.isNotBlank()) {
                 val repl = "${predictionsState.center} "
                 ic.commitText(repl, 1)
                 lastAutocorrectOriginal = ""
                 lastAutocorrectReplacement = repl
                 currentWordBuffer.append(predictionsState.center)
-                commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
-            } else if (prefs.autoCorrectEnabled && predictionsState.isAutocorrectCenter && currentWordBuffer.isNotEmpty()) {
+                commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
+            } else if (allowAutocorrect && predictionsState.isAutocorrectCenter && currentWordBuffer.isNotEmpty()) {
                 val orig = currentWordBuffer.toString()
                 val repl = "${predictionsState.center} "
                 ic.deleteSurroundingText(orig.length, 0)
@@ -386,11 +410,11 @@ class EncodalImeService :
                 lastAutocorrectReplacement = repl
                 currentWordBuffer.clear()
                 currentWordBuffer.append(predictionsState.center)
-                commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
+                commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
             } else {
                 lastAutocorrectOriginal = null
                 lastAutocorrectReplacement = null
-                commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
+                commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
                 ic.commitText(" ", 1)
             }
             scheduleEditorPreviewSync(immediate = false)
@@ -399,16 +423,26 @@ class EncodalImeService :
         onPredictionClick = { word ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             val prefs = latestPrefs
+            val effectivePrivate = prefs.incognitoMode || isSensitiveField || isNoLearningField
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
             if (currentWordBuffer.isNotEmpty()) {
                 ic.deleteSurroundingText(currentWordBuffer.length, 0)
+            } else {
+                val swiped = lastSwipedWordWithSpace
+                if (swiped != null) {
+                    val before = ic.getTextBeforeCursor(swiped.length + 2, 0)?.toString().orEmpty()
+                    if (before.endsWith(swiped)) {
+                        ic.deleteSurroundingText(swiped.length, 0)
+                    }
+                }
             }
+            lastSwipedWordWithSpace = null
             ic.commitText("$word ", 1)
             currentWordBuffer.clear()
             currentWordBuffer.append(word)
-            commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
-            if (!prefs.incognitoMode) {
+            commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
+            if (!effectivePrivate) {
                 queueTypingStats(savedKeysDelta = (word.length - 1).coerceAtLeast(1))
             }
             scheduleEditorPreviewSync(immediate = false)
@@ -418,24 +452,38 @@ class EncodalImeService :
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             ic.commitText(emoji, 1)
             val prev = previousCommittedWord
-            if (!latestPrefs.incognitoMode) {
+            if (!latestPrefs.incognitoMode && !isSensitiveField && !isNoLearningField) {
                 serviceScope.launch { localRepo.recordEmojiUsed(emoji, prev) }
             }
         },
         onStickerClick = { sticker ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
-            ic.commitText("${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis}", 1)
+            val committedRich = RichContentCommitHelper.commitStickerImageIfSupported(
+                context = applicationContext,
+                ic = ic,
+                editorInfo = activeEditorInfo,
+                sticker = sticker
+            )
+            if (!committedRich) {
+                ic.commitText("${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis}", 1)
+            }
         },
         onSwipePathFinished = { points ->
+            if (isSensitiveField) return@KeyboardCallbacks
             val prefs = latestPrefs
+            val effectivePrivate = prefs.incognitoMode || isNoLearningField
             serviceScope.launch {
                 val matches = predictionEngine.matchSwipePath(points, prefs.activeLanguageCodes)
                 val best = matches.firstOrNull() ?: return@launch
-                currentInputConnection?.commitText("$best ", 1)
+                val committed = "$best "
+                currentInputConnection?.commitText(committed, 1)
                 currentWordBuffer.clear()
+                lastAutocorrectOriginal = ""
+                lastAutocorrectReplacement = committed
+                lastSwipedWordWithSpace = committed
                 val prev = previousCommittedWord
                 previousCommittedWord = best
-                if (!prefs.incognitoMode) {
+                if (!effectivePrivate) {
                     predictionEngine.noteLearnedWord(best, prev)
                     queueTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
                     localRepo.recordTypedWord(best, prev, prefs.currentLanguageCode)
@@ -637,6 +685,25 @@ class EncodalImeService :
                 }
             }
         },
+        onInsertAiCreation = { entity ->
+            val ic = currentInputConnection
+            val committed = if (ic != null) {
+                RichContentCommitHelper.commitAiCreationImageIfSupported(
+                    context = applicationContext,
+                    ic = ic,
+                    editorInfo = activeEditorInfo,
+                    filePath = entity.filePath,
+                    label = entity.title
+                )
+            } else false
+            if (!committed) {
+                val fallback = listOf(entity.topCaption, entity.title, entity.bottomCaption)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" ")
+                ic?.commitText(fallback.ifBlank { entity.prompt }, 1)
+            }
+        },
         onHeightChange = { h ->
             serviceScope.launch { prefsRepo.setHeightScale(h) }
         },
@@ -666,6 +733,11 @@ class EncodalImeService :
                 prefsRepo.updateTypingToggles(transliterationEnabled = !latestPrefs.transliterationEnabled)
             }
         },
+        onToggleAutoCorrect = {
+            serviceScope.launch {
+                prefsRepo.updateTypingToggles(autoCorrectEnabled = !latestPrefs.autoCorrectEnabled)
+            }
+        },
         onToggleIncognito = {
             serviceScope.launch {
                 prefsRepo.updateTypingToggles(incognitoMode = !latestPrefs.incognitoMode)
@@ -674,7 +746,7 @@ class EncodalImeService :
         onAddCustomWord = { word ->
             val clean = word.trim()
             val prefs = latestPrefs
-            if (clean.length >= 2 && !prefs.incognitoMode) {
+            if (clean.length >= 2 && !prefs.incognitoMode && !isSensitiveField && !isNoLearningField) {
                 predictionEngine.noteLearnedWord(clean, null)
                 serviceScope.launch {
                     localRepo.recordTypedWord(clean, null, prefs.currentLanguageCode, isSlangOrNickname = true)
@@ -722,6 +794,11 @@ class EncodalImeService :
     }
 
     private fun refreshPredictions(prefs: KeyboardPreferences? = null) {
+        if (isSensitiveField) {
+            predictionJob?.cancel()
+            predictionsState = PredictionResult("", "", "")
+            return
+        }
         val activePrefs = prefs ?: latestPrefs
         val token = currentWordBuffer.toString()
         val prev = previousCommittedWord
@@ -778,6 +855,10 @@ class EncodalImeService :
 
     private fun scheduleEditorPreviewSync(immediate: Boolean = false) {
         previewSyncJob?.cancel()
+        if (isSensitiveField) {
+            currentEditorPreview = ""
+            return
+        }
         if (immediate) {
             syncEditorPreview()
             return
@@ -789,6 +870,10 @@ class EncodalImeService :
     }
 
     private fun syncEditorPreview() {
+        if (isSensitiveField) {
+            currentEditorPreview = ""
+            return
+        }
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
         val after = ic.getTextAfterCursor(200, 0)?.toString().orEmpty()
