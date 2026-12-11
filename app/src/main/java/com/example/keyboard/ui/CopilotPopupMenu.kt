@@ -587,7 +587,7 @@ fun CopilotPopupMenu(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Comparing all 4 tones...",
+                                text = "Comparing all tones...",
                                 color = theme.keyText,
                                 fontSize = 11.5.sp
                             )

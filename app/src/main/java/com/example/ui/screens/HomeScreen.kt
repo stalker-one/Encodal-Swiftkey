@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,11 +39,16 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -524,6 +531,21 @@ fun HomeScreen(
                     }
                 }
             }
+
+            // Swipeable SwiftKey Tips Carousel
+            KeyboardTipsCarousel(
+                onSwitchLanguage = {
+                    viewModel.cycleLanguage()
+                    onShowSnackbar("Switched keyboard language")
+                },
+                onTryRomanUrdu = {
+                    viewModel.updateSandboxText("Assalam alaikum! Kya haal ")
+                    onShowSnackbar("Roman Urdu sample loaded in Playground")
+                },
+                onOpenCopilot = onNavigateToAiStudio,
+                onOpenLanguages = onNavigateToLanguages,
+                onResizeKeyboard = { resizeTrigger++ }
+            )
         }
 
         // Docked Live SwiftKey Keyboard Surface
@@ -692,6 +714,176 @@ private fun StatPillCard(
             Spacer(Modifier.height(4.dp))
             Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+private data class KeyboardTipItem(
+    val title: String,
+    val body: String,
+    val actionLabel: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tint: Color,
+    val onAction: () -> Unit
+)
+
+@Composable
+private fun KeyboardTipsCarousel(
+    onSwitchLanguage: () -> Unit,
+    onTryRomanUrdu: () -> Unit,
+    onOpenCopilot: () -> Unit,
+    onOpenLanguages: () -> Unit,
+    onResizeKeyboard: () -> Unit
+) {
+    val tips = remember(onSwitchLanguage, onTryRomanUrdu, onOpenCopilot, onOpenLanguages, onResizeKeyboard) {
+        listOf(
+            KeyboardTipItem(
+                title = "Roman Urdu & Bilingual Spacebar",
+                body = "Type Roman Urdu ('kya haal hai') or English seamlessly — swipe the spacebar to toggle English (US) / اردو.",
+                actionLabel = "Try Roman Urdu",
+                icon = Icons.Default.Language,
+                tint = SwiftKeyCobalt,
+                onAction = onTryRomanUrdu
+            ),
+            KeyboardTipItem(
+                title = "Copilot AI Editor & Tone",
+                body = "Fix grammar with diff highlights and compare Professional, Casual, Funny & Social Post tones in one tap.",
+                actionLabel = "Open Copilot",
+                icon = Icons.Default.AutoAwesome,
+                tint = SwiftKeyCyan,
+                onAction = onOpenCopilot
+            ),
+            KeyboardTipItem(
+                title = "Live Translate (English → اردو)",
+                body = "Tap Translate in the keyboard bar to translate messages inline and insert or replace directly.",
+                actionLabel = "Languages",
+                icon = Icons.Default.Translate,
+                tint = AccentEmerald,
+                onAction = onOpenLanguages
+            ),
+            KeyboardTipItem(
+                title = "Create Stickers, GIFs & Kaomoji",
+                body = "Open Emoji to browse GIFs, Stickers, and Kaomoji, or switch to Create for custom AI stickers.",
+                actionLabel = "Create Art",
+                icon = Icons.Default.EmojiEmotions,
+                tint = SwiftKeyCobalt,
+                onAction = onOpenCopilot
+            ),
+            KeyboardTipItem(
+                title = "Resize & Long-Press Punctuation",
+                body = "Open '...' > Resize to drag height and width, or long-press '.' to slide straight to '?' and symbols.",
+                actionLabel = "Resize Keyboard",
+                icon = Icons.Default.OpenWith,
+                tint = SwiftKeyCyan,
+                onAction = onResizeKeyboard
+            )
+        )
+    }
+
+    val pagerState = rememberPagerState(pageCount = { tips.size })
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_tips_carousel")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(bottom = 6.dp, start = 2.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Lightbulb,
+                contentDescription = null,
+                tint = SwiftKeyCobalt,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Swipe Tips",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("home_tips_dots")
+            ) {
+                repeat(tips.size) { idx ->
+                    val selected = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .size(width = if (selected) 16.dp else 6.dp, height = 6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                            )
+                    )
+                }
+            }
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 10.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            val tip = tips[page]
+            ElevatedCard(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_tip_card_$page")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(tip.tint.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = tip.icon,
+                            contentDescription = tip.title,
+                            tint = tip.tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tip.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tip.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = tip.onAction,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("home_tip_action_$page")
+                    ) {
+                        Text(tip.actionLabel, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

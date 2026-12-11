@@ -118,6 +118,19 @@ class PredictionAndSwipeEngine(
         )
     )
 
+    private val romanUrduWords: List<String> = listOf(
+        "salam", "assalam", "alaikum", "kya", "haal", "hai", "hain", "kaise", "kaisi", "aap",
+        "main", "mein", "hum", "tum", "theek", "thik", "hoon", "hun", "achha", "acha",
+        "bohat", "bahut", "shukriya", "meherbani", "bhai", "behen", "dost", "yaar", "ghar",
+        "kaam", "abhi", "phir", "kal", "aaj", "zaroor", "bilkul", "matlab", "samajh", "baat",
+        "waqt", "khuda", "hafiz", "inshallah", "mashallah", "alhamdulillah", "jazakallah",
+        "subah", "shaam", "raat", "chai", "khana", "paani", "pyar", "dil", "khush", "mubarak",
+        "chalo", "batao", "suno", "dekho", "karo", "raha", "rahi", "rahe", "mera", "meri",
+        "mere", "tera", "aapka", "hamara", "sab", "kuch", "nahi", "haan", "ji", "kyun",
+        "kahan", "kaun", "kab", "kitna", "milte", "chalte", "socho", "bhejo", "madad",
+        "waqai", "behtareen", "zabardast", "shandar", "assalamualaikum", "khair", "dua", "ameen"
+    )
+
     private val bilingualWordMapByLang: Map<String, Map<String, String>> = mapOf(
         "ur" to mapOf(
             "hello" to "ہیلو",
@@ -377,7 +390,19 @@ class PredictionAndSwipeEngine(
         "کیا" to listOf("حال", "ہو", "بات"),
         "آپ" to listOf("کیسے", "کا", "کہاں"),
         "میں" to listOf("ٹھیک", "ابھی", "گھر"),
-        "ٹھیک" to listOf("ہوں", "ہے", "تھا")
+        "ٹھیک" to listOf("ہوں", "ہے", "تھا"),
+        "assalam" to listOf("alaikum", "o", "bhai"),
+        "salam" to listOf("bhai", "dost", "kaise"),
+        "alaikum" to listOf("kaise", "kya", "bhai"),
+        "kya" to listOf("haal", "baat", "hua"),
+        "haal" to listOf("hai", "hain", "chal"),
+        "kaise" to listOf("ho", "hain", "aap"),
+        "theek" to listOf("hoon", "hai", "tha"),
+        "bohat" to listOf("shukriya", "achha", "khub"),
+        "bahut" to listOf("shukriya", "achha", "khub"),
+        "aap" to listOf("kaise", "kahan", "ka"),
+        "main" to listOf("theek", "abhi", "ghar"),
+        "khuda" to listOf("hafiz")
     )
 
     private val transliterationMapByLang: Map<String, Map<String, List<String>>> = mapOf(
@@ -790,8 +815,11 @@ class PredictionAndSwipeEngine(
             .filter { it.startsWith(lower, ignoreCase = true) && !isBlocked(it) }
             .take(6)
         val primaryPrefixMatches = primaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
+        val romanUrduPrefixMatches = if ("ur" in langPrefixes) {
+            romanUrduWords.filter { it.startsWith(lower) && !isBlocked(it) }
+        } else emptyList()
         val secondaryPrefixMatches = secondaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
-        val lexiconPrefixMatches = (primaryPrefixMatches + secondaryPrefixMatches).distinct()
+        val lexiconPrefixMatches = (primaryPrefixMatches + romanUrduPrefixMatches + secondaryPrefixMatches).distinct()
         val exactPrimaryMatch = (learnedPrefixMatches + primaryPrefixMatches)
             .firstOrNull { it.equals(lower, ignoreCase = true) }
         val exactMatch = exactPrimaryMatch
@@ -802,7 +830,7 @@ class PredictionAndSwipeEngine(
         } else emptyList()
 
         val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && lexiconPrefixMatches.size < 3) {
-            val lexicon = (primaryLexicon + secondaryLexicon).distinct()
+            val lexicon = (primaryLexicon + romanUrduWords.takeIf { "ur" in langPrefixes }.orEmpty() + secondaryLexicon).distinct()
             lexicon
                 .asSequence()
                 .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }

@@ -212,7 +212,7 @@ fun EmojiGifStickerPanel(
                     Triple(1, "GIF", Icons.Default.GifBox),
                     Triple(2, "Stickers", Icons.AutoMirrored.Filled.StickyNote2),
                     Triple(3, "Kaomoji", Icons.Default.SentimentSatisfied),
-                    Triple(4, "Clipboard", Icons.Default.ContentPaste)
+                    Triple(4, "Clips", Icons.Default.ContentPaste)
                 )
                 topTabs.forEach { (idx, label, icon) ->
                     val active = tab == idx
@@ -221,25 +221,23 @@ fun EmojiGifStickerPanel(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { tab = idx }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
                             .testTag("kb_rich_tab_$idx")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = label,
                                 tint = if (active) theme.accent else theme.keyText.copy(alpha = 0.72f),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            if (active || idx == 0) {
-                                Text(
-                                    text = label,
-                                    color = if (active) theme.accent else theme.keyText.copy(alpha = 0.78f),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(
+                                text = label,
+                                color = if (active) theme.accent else theme.keyText.copy(alpha = 0.78f),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
                         }
                         Spacer(Modifier.height(2.dp))
                         Box(
@@ -253,8 +251,9 @@ fun EmojiGifStickerPanel(
             }
 
             Spacer(Modifier.width(4.dp))
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
                     .background(if (tab == 5) theme.accent else Color.Transparent)
@@ -264,13 +263,19 @@ fun EmojiGifStickerPanel(
                         shape = RoundedCornerShape(18.dp)
                     )
                     .clickable { tab = 5 }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("kb_rich_tab_ai_creations")
             ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = "Create",
+                    tint = if (tab == 5) Color.White else theme.accent,
+                    modifier = Modifier.size(13.dp)
+                )
                 Text(
-                    text = "AI creations",
+                    text = "Create",
                     color = if (tab == 5) Color.White else theme.accent,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
@@ -644,7 +649,7 @@ fun EmojiGifStickerPanel(
             }
 
             else -> {
-                // Tab 5: AI creations gallery
+                // Tab 5: Create AI stickers, memes & gallery
                 if (aiCreations.isEmpty()) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -654,7 +659,7 @@ fun EmojiGifStickerPanel(
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = theme.accent, modifier = Modifier.size(30.dp))
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Create custom AI artwork, stickers & memes in Copilot Studio.",
+                            "Create custom AI stickers, memes & artwork with Copilot.",
                             color = theme.keyText.copy(alpha = 0.78f),
                             fontSize = 12.5.sp,
                             textAlign = TextAlign.Center
@@ -662,17 +667,45 @@ fun EmojiGifStickerPanel(
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = onOpenAiStudio,
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent)
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
+                            modifier = Modifier.testTag("kb_create_open_studio_btn")
                         ) {
-                            Text("Open AI Studio", color = Color.White, fontSize = 12.sp)
+                            Text("Create AI Sticker / Meme", color = Color.White, fontSize = 12.sp)
                         }
                     }
                 } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Saved AI Creations (${aiCreations.size})",
+                            color = theme.keyText.copy(alpha = 0.8f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(theme.accent)
+                                .clickable(onClick = onOpenAiStudio)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("kb_create_open_studio_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Text("New Sticker / Meme", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)
+                        modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
                         items(aiCreations, key = { it.id }) { item ->
                             Box(

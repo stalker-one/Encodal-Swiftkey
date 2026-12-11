@@ -6,6 +6,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.RewriteTone
 import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardPreferences
@@ -237,5 +238,47 @@ class KeyboardFeaturesRobolectricTest {
         val defaults = KeyboardPreferences()
         assertEquals("Urdu", defaults.translateTargetLanguage)
         assertTrue(defaults.showLastClipOnPredictionBar)
+    }
+
+    @Test
+    fun application_usesEncodalApplicationSubclass() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertTrue(app is EncodalApplication)
+    }
+
+    @Test
+    fun predict_supportsRomanUrduTypingAndNextWordBigrams() = runTest {
+        val typingShukriya = engine.predict(
+            currentToken = "shuk",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        val combined = listOf(typingShukriya.left, typingShukriya.center, typingShukriya.right)
+            .map { it.lowercase() }
+        assertTrue("shukriya" in combined)
+
+        val nextAfterKya = engine.predict(
+            currentToken = "",
+            previousWord = "kya",
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        val nextWords = listOf(nextAfterKya.left, nextAfterKya.center, nextAfterKya.right)
+            .map { it.lowercase() }
+        assertTrue("haal" in nextWords)
+    }
+
+    @Test
+    fun rewriteTone_exposesFlagshipSwiftKeyTones() {
+        val labels = RewriteTone.entries.map { it.label }
+        assertTrue("Professional" in labels)
+        assertTrue("Casual" in labels)
+        assertTrue("Funny" in labels)
+        assertTrue("Social Post" in labels)
     }
 }

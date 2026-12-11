@@ -141,7 +141,7 @@ private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
     "b" to listOf(":"),
     "n" to listOf(";", "ñ", "ń"),
     "m" to listOf("/", "µ"),
-    "." to listOf(".", ",", "!", "?", "…", ":", ";", "/"),
+    "." to listOf(".", "?", "!", ",", "…", ":", ";", "/"),
     "," to listOf(",", ";", "'", "\""),
     "ا" to listOf("ا", "آ", "أ", "إ", "ء"),
     "ہ" to listOf("ہ", "ھ", "ۃ", "ة"),

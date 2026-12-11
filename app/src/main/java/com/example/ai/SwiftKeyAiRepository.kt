@@ -61,9 +61,9 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 enum class RewriteTone(val label: String, val instruction: String) {
     PROFESSIONAL("Professional", "Clear, executive, polished, and business-appropriate"),
     CASUAL("Casual", "Friendly, relaxed, everyday conversational tone"),
-    POLITE("Polite", "Warm, courteous, empathetic, and tactful"),
+    WITTY("Funny", "Clever, playful, witty, lighthearted humor"),
     SOCIAL("Social Post", "Engaging, punchy, expressive with tasteful emojis"),
-    WITTY("Witty", "Clever, playful, lighthearted humor"),
+    POLITE("Polite", "Warm, courteous, empathetic, and tactful"),
     CONCISE("Concise", "Direct, brief, punchy, removing filler words")
 }
 
@@ -176,8 +176,9 @@ class SwiftKeyAiRepository {
         properties = mapOf(
             "professional" to Schema.string(description = "Professional, polished business rewrite"),
             "casual" to Schema.string(description = "Friendly, relaxed conversational rewrite"),
-            "polite" to Schema.string(description = "Warm, courteous, tactful rewrite"),
-            "witty" to Schema.string(description = "Clever, playful, lighthearted rewrite")
+            "witty" to Schema.string(description = "Funny, clever, playful, lighthearted rewrite"),
+            "social" to Schema.string(description = "Engaging social post rewrite with tasteful emojis"),
+            "polite" to Schema.string(description = "Warm, courteous, tactful rewrite")
         )
     )
 
@@ -397,11 +398,12 @@ class SwiftKeyAiRepository {
         languageName: String = "English"
     ): Map<RewriteTone, String> {
         val prompt = """
-            Rewrite the text below in $languageName into 4 distinct tones:
+            Rewrite the text below in $languageName into 5 distinct tones:
             - professional: polished, clear, business-appropriate
             - casual: friendly, relaxed everyday speech
+            - witty: funny, clever, playful, lighthearted
+            - social: engaging social post style with tasteful emojis
             - polite: warm, courteous, empathetic
-            - witty: clever, playful, lighthearted
             Keep meaning intact and return only the rewritten versions.
 
             Text:
@@ -423,8 +425,9 @@ class SwiftKeyAiRepository {
         return linkedMapOf(
             RewriteTone.PROFESSIONAL to json.optString("professional").trim(),
             RewriteTone.CASUAL to json.optString("casual").trim(),
-            RewriteTone.POLITE to json.optString("polite").trim(),
-            RewriteTone.WITTY to json.optString("witty").trim()
+            RewriteTone.WITTY to json.optString("witty").trim(),
+            RewriteTone.SOCIAL to json.optString("social").trim(),
+            RewriteTone.POLITE to json.optString("polite").trim()
         ).filterValues { it.isNotEmpty() }
     }
 
