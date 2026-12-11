@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -183,18 +184,140 @@ fun ThemesScreen(
 
                 if (prefs.activeThemeId == "custom_photo" && !prefs.customPhotoUri.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
-                    Text("Backdrop Dimness: ${(prefs.customPhotoDim * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                    // Live Custom Photo Keyboard Preview matching Screenshot 4
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                            .testTag("themes_custom_photo_preview")
+                    ) {
+                        AsyncImage(
+                            model = Uri.parse(prefs.customPhotoUri),
+                            contentDescription = "Custom photo keyboard preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = prefs.customPhotoDim))
+                        )
+                        val keyBgColor = Color(0xFF1E293B).copy(alpha = prefs.customPhotoKeyOpacity)
+                        val borderMod = if (prefs.showKeyBorders) {
+                            Modifier.border(0.7.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(5.dp))
+                        } else Modifier
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P").forEach { k ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(keyBgColor)
+                                            .then(borderMod)
+                                    ) {
+                                        Text(k, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                                listOf("A", "S", "D", "F", "G", "H", "J", "K", "L").forEach { k ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(26.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(keyBgColor)
+                                            .then(borderMod)
+                                    ) {
+                                        Text(k, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(keyBgColor.copy(alpha = (prefs.customPhotoKeyOpacity - 0.1f).coerceIn(0.2f, 0.9f)))
+                                        .then(borderMod)
+                                ) { Text("123", color = Color.White, fontSize = 9.sp) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(3.8f)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(keyBgColor)
+                                        .then(borderMod)
+                                ) { Text("Encodal SwiftKey", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0xFF0EA5E9))
+                                ) { Text("↵", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.updateToggles(showKeyBorders = !prefs.showKeyBorders) }
+                            .padding(vertical = 4.dp)
+                            .testTag("themes_custom_key_borders_toggle")
+                    ) {
+                        Text("Key borders", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = prefs.showKeyBorders,
+                            onCheckedChange = { viewModel.updateToggles(showKeyBorders = it) }
+                        )
+                    }
+
+                    Text("Background darkness: ${(prefs.customPhotoDim * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = prefs.customPhotoDim,
                         onValueChange = { viewModel.updateCustomPhotoTuning(it, prefs.customPhotoKeyOpacity) },
                         valueRange = 0.1f..0.85f
                     )
-                    Text("Keycap Opacity: ${(prefs.customPhotoKeyOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                    Text("Keycap opacity: ${(prefs.customPhotoKeyOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = prefs.customPhotoKeyOpacity,
                         onValueChange = { viewModel.updateCustomPhotoTuning(prefs.customPhotoDim, it) },
                         valueRange = 0.25f..0.95f
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.selectTheme("swiftkey_cobalt")
+                                onShowSnackbar("Reset to default Cobalt theme")
+                            },
+                            modifier = Modifier.testTag("themes_custom_reset_btn")
+                        ) {
+                            Text("Reset Theme")
+                        }
+                    }
                 }
             }
         }

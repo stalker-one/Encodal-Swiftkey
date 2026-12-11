@@ -111,6 +111,7 @@ fun HomeScreen(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val imeStatus by viewModel.imeStatus.collectAsStateWithLifecycle()
     val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
+    val sandboxCursor by viewModel.sandboxCursor.collectAsStateWithLifecycle()
     val predictions by viewModel.predictions.collectAsStateWithLifecycle()
     val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
     val aiCreations by viewModel.aiCreations.collectAsStateWithLifecycle()
@@ -382,8 +383,10 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
+                                val safeCursor = sandboxCursor.coerceIn(0, sandboxText.length)
+                                val displayText = sandboxText.substring(0, safeCursor) + "|" + sandboxText.substring(safeCursor)
                                 Text(
-                                    text = "$sandboxText|",
+                                    text = displayText,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.testTag("sandbox_text_output")
@@ -571,8 +574,8 @@ fun HomeScreen(
                     viewModel.cutSandboxText()
                     onShowSnackbar("Cut to SwiftKey Clipboard")
                 },
-                onMoveCursorHome = {},
-                onMoveCursorEnd = {},
+                onMoveCursorHome = viewModel::moveSandboxCursorHome,
+                onMoveCursorEnd = viewModel::moveSandboxCursorEnd,
                 onMoveToolbarItem = viewModel::moveToolbarItem,
                 onToggleToolbarItem = viewModel::toggleToolbarItem,
                 onResetToolbarOrder = viewModel::resetToolbarOrder,
@@ -648,7 +651,7 @@ fun HomeScreen(
             topLearnedEmojis = topLearnedEmojis,
             copilotOutput = inlineCopilotOutput,
             copilotLoading = inlineCopilotLoading,
-            copilotError = inlineCopilotError,
+            copilotError = inlineCopilotError ?: voiceError,
             isVoiceListening = isVoiceListening,
             letterRows = letterRows,
             externalResizeTrigger = resizeTrigger,

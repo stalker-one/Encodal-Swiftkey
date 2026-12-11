@@ -1,9 +1,11 @@
 package com.example.ime
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Bundle
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -190,6 +193,16 @@ class EncodalImeService :
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
         lastSwipedWordWithSpace = null
+        if (isSensitiveField) {
+            aiJob?.cancel()
+            copilotOutput = ""
+            copilotError = null
+            copilotLoading = false
+        }
+        if (isVoiceListening) {
+            runCatching { speechRecognizer?.cancel() }
+            isVoiceListening = false
+        }
         predictionEngine.invalidateShortcutsCache()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
         if (!isSensitiveField && !isNoLearningField && latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
@@ -365,7 +378,8 @@ class EncodalImeService :
             val prefs = latestPrefs
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
-            commitWordAndLearn(prefs.currentLanguageCode, prefs.incognitoMode)
+            val effectivePrivate = prefs.incognitoMode || isSensitiveField || isNoLearningField
+            commitWordAndLearn(prefs.currentLanguageCode, effectivePrivate)
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
             scheduleEditorPreviewSync(immediate = false)
@@ -553,7 +567,7 @@ class EncodalImeService :
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
                 val p = latestPrefs
-                if (!p.incognitoMode && p.rememberCopiedItems) {
+                if (!p.incognitoMode && p.rememberCopiedItems && !isSensitiveField && !isNoLearningField) {
                     serviceScope.launch { localRepo.saveClipboardText(text) }
                 }
             }
@@ -587,7 +601,7 @@ class EncodalImeService :
             val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
             ic.performContextMenuAction(android.R.id.copy)
             val p = latestPrefs
-            if (text.isNotBlank() && !p.incognitoMode && p.rememberCopiedItems) {
+            if (text.isNotBlank() && !p.incognitoMode && p.rememberCopiedItems && !isSensitiveField && !isNoLearningField) {
                 serviceScope.launch { localRepo.saveClipboardText(text) }
             }
         },
@@ -605,7 +619,7 @@ class EncodalImeService :
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
                 val p = latestPrefs
-                if (!p.incognitoMode && p.rememberCopiedItems) {
+                if (!p.incognitoMode && p.rememberCopiedItems && !isSensitiveField && !isNoLearningField) {
                     serviceScope.launch { localRepo.saveClipboardText(text) }
                 }
             }
@@ -907,10 +921,29 @@ class EncodalImeService :
     }
 
     private fun startVoiceInput() {
+        if (isVoiceListening) {
+            runCatching { speechRecognizer?.stopListening() }
+            isVoiceListening = false
+            return
+        }
+        val micGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!micGranted) {
+            copilotError = "Microphone permission needed for Voice-to-Text."
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("open_tab", "home")
+            }
+            startActivity(intent)
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             copilotError = "Speech recognition is not available on this device."
             return
         }
+        copilotError = null
         try {
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -920,13 +953,22 @@ class EncodalImeService :
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() { isVoiceListening = false }
-                    override fun onError(error: Int) { isVoiceListening = false }
+                    override fun onError(error: Int) {
+                        isVoiceListening = false
+                        copilotError = when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Mic to try again."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice input network error."
+                            else -> "Voice input unavailable (code $error)."
+                        }
+                    }
                     override fun onResults(results: Bundle?) {
                         isVoiceListening = false
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                         if (!spoken.isNullOrBlank()) {
                             currentInputConnection?.commitText("$spoken ", 1)
                             syncEditorPreview()
+                            refreshPredictions(latestPrefs)
                         }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
@@ -935,10 +977,13 @@ class EncodalImeService :
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, latestPrefs.currentLanguageCode.replace('_', '-'))
             }
+            isVoiceListening = true
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
             isVoiceListening = false
+            copilotError = e.localizedMessage ?: "Unable to start voice input."
             Log.e("EncodalImeService", "Voice input error", e)
         }
     }

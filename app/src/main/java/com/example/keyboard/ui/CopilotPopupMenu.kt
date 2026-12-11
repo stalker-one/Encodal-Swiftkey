@@ -145,7 +145,7 @@ fun CopilotPopupMenu(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    listOf("Rewrite", "Compose", "Ask").forEachIndexed { idx, label ->
+                    listOf("Rewrite", "Compose", "Search / Ask").forEachIndexed { idx, label ->
                         val active = mode == idx
                         Box(
                             contentAlignment = Alignment.Center,

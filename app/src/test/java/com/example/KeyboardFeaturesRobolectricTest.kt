@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
@@ -9,6 +10,8 @@ import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.ime.RichContentCommitHelper
 import com.example.keyboard.engine.PredictionAndSwipeEngine
+import com.example.keyboard.model.KeyboardThemeCatalog
+import com.example.ui.SwiftKeyViewModel
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -126,5 +129,44 @@ class KeyboardFeaturesRobolectricTest {
         )
         assertEquals("omw", result.shortcutTrigger)
         assertEquals("On my way!", result.shortcutExpansion)
+    }
+
+    @Test
+    fun sandboxCursor_movesWithArrowsHomeEndAndInsertsAtCursor() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = SwiftKeyViewModel(app)
+        vm.updateSandboxText("hello\nworld")
+        assertEquals(11, vm.sandboxCursor.value)
+
+        // Left arrow moves back 1 char before 'd'
+        vm.onSandboxArrowKey(0)
+        assertEquals(10, vm.sandboxCursor.value)
+
+        // Home moves to start of line 2 ("world") -> index 6
+        vm.moveSandboxCursorHome()
+        assertEquals(6, vm.sandboxCursor.value)
+
+        // Up arrow moves to start of line 1 -> index 0
+        vm.onSandboxArrowKey(1)
+        assertEquals(0, vm.sandboxCursor.value)
+
+        // End moves to end of line 1 -> index 5
+        vm.moveSandboxCursorEnd()
+        assertEquals(5, vm.sandboxCursor.value)
+
+        // Typing at cursor inserts between "hello" and "\nworld"
+        vm.onSandboxKeyText("!")
+        assertEquals("hello!\nworld", vm.sandboxText.value)
+        assertEquals(6, vm.sandboxCursor.value)
+
+        // Backspace at cursor deletes '!'
+        vm.onSandboxBackspace()
+        assertEquals("hello\nworld", vm.sandboxText.value)
+        assertEquals(5, vm.sandboxCursor.value)
+    }
+
+    @Test
+    fun themeCatalog_providesOver100Themes() {
+        assertTrue(KeyboardThemeCatalog.allThemes.size >= 100)
     }
 }

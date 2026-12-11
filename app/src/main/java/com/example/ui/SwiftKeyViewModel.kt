@@ -133,6 +133,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private val _sandboxText = MutableStateFlow("")
     val sandboxText: StateFlow<String> = _sandboxText.asStateFlow()
 
+    private val _sandboxCursor = MutableStateFlow(0)
+    val sandboxCursor: StateFlow<Int> = _sandboxCursor.asStateFlow()
+
     private val _predictions = MutableStateFlow(PredictionResult("The", "I", "Hey"))
     val predictions: StateFlow<PredictionResult> = _predictions.asStateFlow()
 
@@ -242,8 +245,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         return predictionEngine.getLayoutRows(lang.script, currentPrefs.keyRowPreset)
     }
 
-    fun updateSandboxText(newText: String) {
+    fun updateSandboxText(newText: String, cursorPos: Int = newText.length) {
         _sandboxText.value = newText
+        _sandboxCursor.value = cursorPos.coerceIn(0, newText.length)
         refreshPredictions()
     }
 
@@ -252,25 +256,34 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectReplacement = null
         val p = prefs.value
         val current = _sandboxText.value
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
         val isSinglePunct = ch.length == 1 && ch[0] in setOf(',', '.', '!', '?', ';', ':')
-        val toAppend = if (p.autoSpaceAfterPunctuation && isSinglePunct && !current.endsWith(" ")) {
+        val toInsert = if (p.autoSpaceAfterPunctuation && isSinglePunct && !before.endsWith(" ")) {
             "$ch "
         } else ch
-        val updated = current + toAppend
+        val updated = before + toInsert + after
         _sandboxText.value = updated
+        _sandboxCursor.value = (before.length + toInsert.length).coerceIn(0, updated.length)
         if (ch.length == 1 && !ch[0].isLetterOrDigit()) {
-            learnLastWordFromText(current)
+            learnLastWordFromText(before)
         }
         refreshPredictions()
     }
 
     fun onSandboxBackspace() {
         val current = _sandboxText.value
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
         val p = prefs.value
         val orig = lastAutocorrectOriginal
         val repl = lastAutocorrectReplacement
-        if (p.undoAutocorrectOnBackspace && orig != null && repl != null && current.endsWith(repl)) {
-            _sandboxText.value = current.dropLast(repl.length) + orig
+        if (p.undoAutocorrectOnBackspace && orig != null && repl != null && before.endsWith(repl)) {
+            val restoredBefore = before.dropLast(repl.length) + orig
+            _sandboxText.value = restoredBefore + after
+            _sandboxCursor.value = restoredBefore.length
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
             refreshPredictions()
@@ -278,8 +291,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
-        if (current.isNotEmpty()) {
-            _sandboxText.value = current.dropLast(1)
+        if (before.isNotEmpty()) {
+            val trimmedBefore = before.dropLast(1)
+            _sandboxText.value = trimmedBefore + after
+            _sandboxCursor.value = trimmedBefore.length
             refreshPredictions()
         }
     }
@@ -288,36 +303,45 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
         val current = _sandboxText.value
-        if (current.isEmpty()) return
-        var i = current.length
-        while (i > 0 && current[i - 1].isWhitespace()) {
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        if (before.isEmpty()) return
+        var i = before.length
+        while (i > 0 && before[i - 1].isWhitespace()) {
             i--
         }
         if (i > 0) {
-            val isWordChar = current[i - 1].isLetterOrDigit() || current[i - 1] == '\''
+            val isWordChar = before[i - 1].isLetterOrDigit() || before[i - 1] == '\''
             if (isWordChar) {
-                while (i > 0 && (current[i - 1].isLetterOrDigit() || current[i - 1] == '\'')) {
+                while (i > 0 && (before[i - 1].isLetterOrDigit() || before[i - 1] == '\'')) {
                     i--
                 }
             } else {
                 i--
             }
         }
-        _sandboxText.value = current.substring(0, i)
+        _sandboxText.value = before.substring(0, i) + after
+        _sandboxCursor.value = i
         refreshPredictions()
     }
 
     fun onSandboxSpace() {
         val current = _sandboxText.value
-        val activeToken = extractCurrentToken(current)
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        val activeToken = extractCurrentToken(before)
         val p = prefs.value
         val pred = _predictions.value
 
-        if (p.doubleSpacePeriod && current.endsWith(" ") && !current.endsWith(". ") && current.length >= 2) {
+        if (p.doubleSpacePeriod && before.endsWith(" ") && !before.endsWith(". ") && before.length >= 2) {
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
             lastSwipedWordWithSpace = null
-            _sandboxText.value = current.dropLast(1) + ". "
+            val nextBefore = before.dropLast(1) + ". "
+            _sandboxText.value = nextBefore + after
+            _sandboxCursor.value = nextBefore.length
             refreshPredictions()
             return
         }
@@ -327,22 +351,26 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val allowAutocorrect = p.autoCorrectEnabled && p.spacebarBehavior != SpacebarBehavior.PLAIN_SPACE
 
         if (activeToken.isEmpty() && allowInsertPrediction && pred.center.isNotBlank()) {
-            val separator = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
+            val separator = if (before.isNotEmpty() && !before.endsWith(" ") && !before.endsWith("\n")) " " else ""
             val inserted = "$separator${pred.center} "
             lastAutocorrectOriginal = ""
             lastAutocorrectReplacement = inserted
-            _sandboxText.value = current + inserted
-            learnWord(pred.center, extractPreviousWord(current))
+            val nextBefore = before + inserted
+            _sandboxText.value = nextBefore + after
+            _sandboxCursor.value = nextBefore.length
+            learnWord(pred.center, extractPreviousWord(before))
             refreshPredictions()
             return
         }
 
         if (allowAutocorrect && pred.isAutocorrectCenter && activeToken.isNotEmpty()) {
-            val base = current.dropLast(activeToken.length)
+            val base = before.dropLast(activeToken.length)
             val replacement = "${pred.center} "
             lastAutocorrectOriginal = activeToken
             lastAutocorrectReplacement = replacement
-            _sandboxText.value = "$base$replacement"
+            val nextBefore = "$base$replacement"
+            _sandboxText.value = nextBefore + after
+            _sandboxCursor.value = nextBefore.length
             learnWord(pred.center, extractPreviousWord(base))
             if (!p.incognitoMode) {
                 queueTypingStats(wordsDelta = 1, savedKeysDelta = 1)
@@ -350,9 +378,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         } else {
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
-            _sandboxText.value = "$current "
+            val nextBefore = "$before "
+            _sandboxText.value = nextBefore + after
+            _sandboxCursor.value = nextBefore.length
             if (activeToken.isNotEmpty()) {
-                learnWord(activeToken, extractPreviousWord(current.dropLast(activeToken.length)))
+                learnWord(activeToken, extractPreviousWord(before.dropLast(activeToken.length)))
             }
         }
         refreshPredictions()
@@ -363,8 +393,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectReplacement = null
         lastSwipedWordWithSpace = null
         val current = _sandboxText.value
-        learnLastWordFromText(current)
-        _sandboxText.value = "$current\n"
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        learnLastWordFromText(before)
+        _sandboxText.value = "$before\n$after"
+        _sandboxCursor.value = before.length + 1
         refreshPredictions()
     }
 
@@ -372,16 +406,21 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
         val current = _sandboxText.value
-        val activeToken = extractCurrentToken(current)
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        val activeToken = extractCurrentToken(before)
         val base = when {
-            activeToken.isNotEmpty() -> current.dropLast(activeToken.length)
-            lastSwipedWordWithSpace != null && current.endsWith(lastSwipedWordWithSpace!!) ->
-                current.dropLast(lastSwipedWordWithSpace!!.length)
-            else -> current
+            activeToken.isNotEmpty() -> before.dropLast(activeToken.length)
+            lastSwipedWordWithSpace != null && before.endsWith(lastSwipedWordWithSpace!!) ->
+                before.dropLast(lastSwipedWordWithSpace!!.length)
+            else -> before
         }
         lastSwipedWordWithSpace = null
         val separator = if (base.isNotEmpty() && !base.endsWith(" ") && !base.endsWith("\n")) " " else ""
-        _sandboxText.value = "$base$separator$word "
+        val nextBefore = "$base$separator$word "
+        _sandboxText.value = nextBefore + after
+        _sandboxCursor.value = nextBefore.length
         learnWord(word, extractPreviousWord(base))
         if (!prefs.value.incognitoMode) {
             queueTypingStats(
@@ -394,8 +433,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun onSandboxEmojiClick(emoji: String) {
         val current = _sandboxText.value
-        val prevWord = extractPreviousWord(current)
-        _sandboxText.value = current + emoji
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        val prevWord = extractPreviousWord(before)
+        val nextBefore = before + emoji
+        _sandboxText.value = nextBefore + after
+        _sandboxCursor.value = nextBefore.length
         if (!prefs.value.incognitoMode) {
             viewModelScope.launch {
                 localRepo.recordEmojiUsed(emoji, prevWord)
@@ -404,7 +448,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxStickerClick(sticker: ReactionGifSticker) {
-        _sandboxText.value += "${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis} "
+        val current = _sandboxText.value
+        val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+        val before = current.substring(0, cursor)
+        val after = current.substring(cursor)
+        val insertion = "${sticker.emojiHero} ${sticker.captionText} ${sticker.secondaryEmojis} "
+        _sandboxText.value = before + insertion + after
+        _sandboxCursor.value = before.length + insertion.length
+        refreshPredictions()
     }
 
     fun onSandboxSwipeFinished(normalizedPoints: List<Offset>) {
@@ -413,13 +464,18 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             val matches = predictionEngine.matchSwipePath(normalizedPoints, p.activeLanguageCodes)
             val best = matches.firstOrNull() ?: return@launch
             val current = _sandboxText.value
-            val spacer = if (current.isNotEmpty() && !current.endsWith(" ") && !current.endsWith("\n")) " " else ""
+            val cursor = _sandboxCursor.value.coerceIn(0, current.length)
+            val before = current.substring(0, cursor)
+            val after = current.substring(cursor)
+            val spacer = if (before.isNotEmpty() && !before.endsWith(" ") && !before.endsWith("\n")) " " else ""
             val appended = "$spacer$best "
             lastAutocorrectOriginal = ""
             lastAutocorrectReplacement = appended
             lastSwipedWordWithSpace = appended
-            _sandboxText.value = "$current$appended"
-            learnWord(best, extractPreviousWord(current))
+            val nextBefore = "$before$appended"
+            _sandboxText.value = nextBefore + after
+            _sandboxCursor.value = nextBefore.length
+            learnWord(best, extractPreviousWord(before))
             if (!p.incognitoMode) {
                 queueTypingStats(wordsDelta = 1, swipesDelta = 1, savedKeysDelta = best.length)
             }
@@ -434,7 +490,49 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onSandboxArrowKey(dir: Int) {
-        // Cursor feedback in plain string sandbox
+        val text = _sandboxText.value
+        val cur = _sandboxCursor.value.coerceIn(0, text.length)
+        val next = when (dir) {
+            0 -> (cur - 1).coerceAtLeast(0)
+            3 -> (cur + 1).coerceAtMost(text.length)
+            1 -> {
+                val lineStart = text.lastIndexOf('\n', cur - 1).let { if (it < 0) 0 else it + 1 }
+                if (lineStart == 0) 0 else {
+                    val col = cur - lineStart
+                    val prevEnd = lineStart - 1
+                    val prevStart = text.lastIndexOf('\n', prevEnd - 1).let { if (it < 0) 0 else it + 1 }
+                    (prevStart + col).coerceAtMost(prevEnd)
+                }
+            }
+            else -> {
+                val lineStart = text.lastIndexOf('\n', cur - 1).let { if (it < 0) 0 else it + 1 }
+                val nextBreak = text.indexOf('\n', cur)
+                if (nextBreak < 0) text.length else {
+                    val col = cur - lineStart
+                    val nextLineStart = nextBreak + 1
+                    val nextLineEnd = text.indexOf('\n', nextLineStart).let { if (it < 0) text.length else it }
+                    (nextLineStart + col).coerceAtMost(nextLineEnd)
+                }
+            }
+        }
+        _sandboxCursor.value = next
+        refreshPredictions()
+    }
+
+    fun moveSandboxCursorHome() {
+        val text = _sandboxText.value
+        val cur = _sandboxCursor.value.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', cur - 1).let { if (it < 0) 0 else it + 1 }
+        _sandboxCursor.value = if (cur == lineStart) 0 else lineStart
+        refreshPredictions()
+    }
+
+    fun moveSandboxCursorEnd() {
+        val text = _sandboxText.value
+        val cur = _sandboxCursor.value.coerceIn(0, text.length)
+        val lineEnd = text.indexOf('\n', cur).let { if (it < 0) text.length else it }
+        _sandboxCursor.value = if (cur == lineEnd) text.length else lineEnd
+        refreshPredictions()
     }
 
     fun copySandboxToClipboard() {
@@ -461,9 +559,14 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun pasteToSandbox(text: String) {
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
-        val cur = _sandboxText.value
-        val sep = if (cur.isNotEmpty() && !cur.endsWith(" ") && !cur.endsWith("\n")) " " else ""
-        _sandboxText.value = "$cur$sep$text"
+        val curText = _sandboxText.value
+        val cursor = _sandboxCursor.value.coerceIn(0, curText.length)
+        val before = curText.substring(0, cursor)
+        val after = curText.substring(cursor)
+        val sep = if (before.isNotEmpty() && !before.endsWith(" ") && !before.endsWith("\n")) " " else ""
+        val nextBefore = "$before$sep$text"
+        _sandboxText.value = nextBefore + after
+        _sandboxCursor.value = nextBefore.length
         refreshPredictions()
     }
 
@@ -472,6 +575,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         if (text.isBlank()) return
         copySandboxToClipboard()
         _sandboxText.value = ""
+        _sandboxCursor.value = 0
         refreshPredictions()
     }
 
@@ -479,6 +583,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         lastAutocorrectOriginal = null
         lastAutocorrectReplacement = null
         _sandboxText.value = text
+        _sandboxCursor.value = text.length
         refreshPredictions()
     }
 
@@ -535,9 +640,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshPredictions() {
-        val text = _sandboxText.value
-        val token = extractCurrentToken(text)
-        val prev = extractPreviousWord(text.dropLast(token.length))
+        val fullText = _sandboxText.value
+        val cursor = _sandboxCursor.value.coerceIn(0, fullText.length)
+        val textBeforeCursor = fullText.substring(0, cursor)
+        val token = extractCurrentToken(textBeforeCursor)
+        val prev = extractPreviousWord(textBeforeCursor.dropLast(token.length))
         val p = prefs.value
         predictionJob?.cancel()
         predictionJob = viewModelScope.launch {
@@ -847,6 +954,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     // Voice typing (called after RECORD_AUDIO permission granted)
     fun startVoiceRecognition() {
+        if (_isVoiceListening.value) {
+            runCatching { speechRecognizer?.stopListening() }
+            _isVoiceListening.value = false
+            return
+        }
         _voiceError.value = null
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             _voiceError.value = "Speech recognition service is not installed on this device."
@@ -863,7 +975,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                     override fun onEndOfSpeech() { _isVoiceListening.value = false }
                     override fun onError(error: Int) {
                         _isVoiceListening.value = false
-                        _voiceError.value = "Voice input could not capture speech (code $error)."
+                        _voiceError.value = when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Mic to try again."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice input network error."
+                            else -> "Voice input unavailable (code $error)."
+                        }
                     }
                     override fun onResults(results: Bundle?) {
                         _isVoiceListening.value = false
@@ -878,7 +995,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.value.currentLanguageCode.replace('_', '-'))
             }
+            _isVoiceListening.value = true
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
             _isVoiceListening.value = false

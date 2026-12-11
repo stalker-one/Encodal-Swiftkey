@@ -66,9 +66,9 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SentimentSatisfied
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -210,7 +210,7 @@ fun EmojiGifStickerPanel(
                 val topTabs = listOf(
                     Triple(0, "Emoji", Icons.Default.EmojiEmotions),
                     Triple(1, "GIF", Icons.Default.GifBox),
-                    Triple(2, "Stickers", Icons.Default.StickyNote2),
+                    Triple(2, "Stickers", Icons.AutoMirrored.Filled.StickyNote2),
                     Triple(3, "Kaomoji", Icons.Default.SentimentSatisfied),
                     Triple(4, "Clipboard", Icons.Default.ContentPaste)
                 )
@@ -1343,7 +1343,7 @@ fun MoreToolsInlinePanel(
         GridToolItem("translate", "Translate", Icons.Default.Translate),
         GridToolItem("gif", "GIF", Icons.Default.GifBox),
         GridToolItem("edit", "Edit", Icons.Default.Edit),
-        GridToolItem("stickers", "Stickers", Icons.Default.StickyNote2),
+        GridToolItem("stickers", "Stickers", Icons.AutoMirrored.Filled.StickyNote2),
         GridToolItem("clipboard", "Clipboard", Icons.Default.ContentPaste),
         GridToolItem("settings", "Settings", Icons.Default.Settings),
         GridToolItem("languages", "Languages", Icons.Default.Language),
@@ -1352,6 +1352,7 @@ fun MoreToolsInlinePanel(
         GridToolItem("resize", "Resize", Icons.Default.OpenWith),
         GridToolItem("theme", "Themes", Icons.Default.Palette),
         GridToolItem("autocorrect", "Autocorrect", Icons.Default.Check, isActive = prefs.autoCorrectEnabled),
+        GridToolItem("search", "Search", Icons.Default.Search),
         GridToolItem("copilot", "Copilot AI", Icons.Default.AutoAwesome)
     )
 

@@ -66,8 +66,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
@@ -524,6 +524,7 @@ fun SwiftKeyKeyboardSurface(
                         currentEditorText = currentEditorText,
                         predictions = if (prefs.emojiPredictionsEnabled && !isSensitiveField) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
+                        voiceErrorHint = if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
                         showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = clipboardItems.firstOrNull()?.text,
                         liveTranslateEnabled = liveTranslateBarEnabled,
@@ -605,6 +606,17 @@ fun SwiftKeyKeyboardSurface(
                                             showCopilotPopup = false
                                         } else {
                                             copilotPopupTab = 1
+                                            showCopilotPopup = true
+                                        }
+                                    }
+                                }
+                                "search" -> {
+                                    if (!isSensitiveField) {
+                                        activePanel = KeyboardInlinePanel.NONE
+                                        if (showCopilotPopup && copilotPopupTab == 2) {
+                                            showCopilotPopup = false
+                                        } else {
+                                            copilotPopupTab = 2
                                             showCopilotPopup = true
                                         }
                                     }
@@ -885,8 +897,16 @@ fun SwiftKeyKeyboardSurface(
                                         showCopilotPopup = true
                                     }
                                     "compose" -> {
-                                        copilotPopupTab = 1
-                                        showCopilotPopup = true
+                                        if (!isSensitiveField) {
+                                            copilotPopupTab = 1
+                                            showCopilotPopup = true
+                                        }
+                                    }
+                                    "search" -> {
+                                        if (!isSensitiveField) {
+                                            copilotPopupTab = 2
+                                            showCopilotPopup = true
+                                        }
                                     }
                                     "emoji" -> {
                                         emojiPanelInitialTab = 0
@@ -1192,6 +1212,7 @@ private fun SwiftKeyTopBar(
     currentEditorText: String,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
+    voiceErrorHint: String? = null,
     showLastClipOnPredictionBar: Boolean = false,
     latestClipboardText: String? = null,
     liveTranslateEnabled: Boolean,
@@ -1280,6 +1301,47 @@ private fun SwiftKeyTopBar(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable(onClick = onDisableIncognito)
                 )
+            }
+        }
+
+        // Voice-to-Text Listening & Error Banner
+        AnimatedVisibility(visible = isVoiceListening || !voiceErrorHint.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isVoiceListening) Color(0xFFEF4444).copy(alpha = 0.16f) else theme.specialKeyBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("kb_voice_status_banner")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Mic,
+                    contentDescription = null,
+                    tint = if (isVoiceListening) Color(0xFFEF4444) else theme.accent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (isVoiceListening) "Speak now • Listening..." else voiceErrorHint.orEmpty(),
+                    color = theme.keyText.copy(alpha = 0.9f),
+                    fontSize = 11.sp,
+                    fontWeight = if (isVoiceListening) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isVoiceListening) {
+                    Text(
+                        text = "Stop",
+                        color = Color(0xFFEF4444),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onToolbarAction("voice") }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
 
@@ -1900,9 +1962,10 @@ private fun SwiftKeyTopBar(
                                     "edit" -> Icons.Default.Edit to "Edit"
                                     "tone" -> Icons.Default.Tune to "Tone"
                                     "compose" -> Icons.Default.EditNote to "Compose"
+                                    "search" -> Icons.Default.Search to "Search"
                                     "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
                                     "gif" -> Icons.Default.GifBox to "GIF"
-                                    "stickers" -> Icons.Default.StickyNote2 to "Stickers"
+                                    "stickers" -> Icons.AutoMirrored.Filled.StickyNote2 to "Stickers"
                                     "clipboard" -> Icons.Default.ContentPaste to "Clip"
                                     "voice" -> Icons.Default.Mic to "Voice"
                                     "autocorrect" -> Icons.Default.AutoFixHigh to "Autocorrect"
