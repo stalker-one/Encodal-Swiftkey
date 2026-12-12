@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,10 +78,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.prefs.KeyboardPreferences
@@ -440,11 +444,16 @@ fun RealTimeTranslatorContent(
                 if (effectiveInput.isEmpty()) {
                     Text("Type in editor or here for live translation...", color = theme.keyText.copy(alpha = 0.5f), fontSize = 12.sp)
                 }
+                val srcIsRtl = LanguageCatalog.isRtlLanguage(sourceLang)
                 BasicTextField(
                     value = effectiveInput,
                     onValueChange = { customInput = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = theme.keyText, fontSize = 12.sp),
+                    textStyle = TextStyle(
+                        color = theme.keyText,
+                        fontSize = 12.sp,
+                        textDirection = if (srcIsRtl) TextDirection.ContentOrRtl else TextDirection.Content
+                    ),
                     cursorBrush = SolidColor(theme.accent),
                     modifier = Modifier.fillMaxWidth().testTag("kb_translate_input")
                 )
@@ -516,12 +525,25 @@ fun RealTimeTranslatorContent(
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
-                            Text(
-                                text = aiOutput,
-                                color = theme.keyText,
-                                fontSize = 12.5.sp,
-                                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
-                            )
+                            val tgtIsRtl = LanguageCatalog.isRtlLanguage(targetLang)
+                            Box(modifier = Modifier.weight(1f)) {
+                                CompositionLocalProvider(
+                                    LocalLayoutDirection provides if (tgtIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                                ) {
+                                    Text(
+                                        text = aiOutput,
+                                        color = theme.keyText,
+                                        fontSize = 12.5.sp,
+                                        style = TextStyle(
+                                            textDirection = if (tgtIsRtl) TextDirection.Rtl else TextDirection.Content
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .testTag("kb_translate_output")
+                                    )
+                                }
+                            }
                             if (isLoading) {
                                 Spacer(Modifier.width(6.dp))
                                 CircularProgressIndicator(

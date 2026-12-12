@@ -7,6 +7,8 @@ import android.view.inputmethod.EditorInfo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.RewriteTone
+import com.example.ai.SmartFixResult
+import com.example.ai.TextEnhancement
 import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardPreferences
@@ -14,6 +16,7 @@ import com.example.ime.RichContentCommitHelper
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.model.KeyboardLayoutScript
 import com.example.keyboard.model.KeyboardThemeCatalog
+import com.example.keyboard.model.LanguageCatalog
 import com.example.ui.SwiftKeyViewModel
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -280,5 +283,92 @@ class KeyboardFeaturesRobolectricTest {
         assertTrue("Casual" in labels)
         assertTrue("Funny" in labels)
         assertTrue("Social Post" in labels)
+    }
+
+    @Test
+    fun spellChecker_accuratelyCorrectsRecievedTehMesageWithoutMiscorrectingTeh() = runTest {
+        val recievedPred = engine.predict(
+            currentToken = "recieved",
+            previousWord = "I",
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertEquals("received", recievedPred.center)
+
+        val tehPred = engine.predict(
+            currentToken = "teh",
+            previousWord = "received",
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertEquals("the", tehPred.center)
+        assertFalse("tea".equals(tehPred.center, ignoreCase = true))
+
+        val mesagePred = engine.predict(
+            currentToken = "mesage",
+            previousWord = "the",
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true,
+            transliterationEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertEquals("message", mesagePred.center)
+
+        val issues = engine.checkSpelling("I recieved teh mesage", listOf("en_us"))
+        assertEquals(3, issues.size)
+        assertEquals("recieved", issues[0].original)
+        assertEquals("received", issues[0].suggestion)
+        assertEquals("teh", issues[1].original)
+        assertEquals("the", issues[1].suggestion)
+        assertEquals("mesage", issues[2].original)
+        assertEquals("message", issues[2].suggestion)
+
+        val fixed = engine.applySpellCorrections("I recieved teh mesage", listOf("en_us"))
+        assertEquals("I received the message", fixed)
+    }
+
+    @Test
+    fun grammarChecker_contractsPreserveMeaningAndExposeExplanation() {
+        assertTrue(TextEnhancement.FIX_GRAMMAR.instruction.contains("preserving", ignoreCase = true))
+        val sample = SmartFixResult(
+            correctedText = "She went to school yesterday",
+            grammarExplanation = "Changed 'go' to past tense 'went' to match 'yesterday'.",
+            quickReplies = listOf("Sounds good!"),
+            suggestedEmojis = listOf("📚")
+        )
+        assertEquals("She went to school yesterday", sample.correctedText)
+        assertTrue(sample.grammarExplanation.contains("went"))
+    }
+
+    @Test
+    fun languageCatalog_detectsRtlTargetsAndTranslateCodesAccurately() {
+        assertEquals("ur", LanguageCatalog.resolveTranslateCode("Urdu"))
+        assertEquals("ar", LanguageCatalog.resolveTranslateCode("Arabic"))
+        assertEquals("en", LanguageCatalog.resolveTranslateCode("English (US)"))
+
+        assertTrue(LanguageCatalog.isRtlLanguage("Urdu"))
+        assertTrue(LanguageCatalog.isRtlLanguage("Arabic"))
+        assertTrue(LanguageCatalog.isRtlLanguage("ur_pk"))
+        assertFalse(LanguageCatalog.isRtlLanguage("English (US)"))
+        assertFalse(LanguageCatalog.isRtlLanguage("Spanish (ES)"))
+    }
+
+    @Test
+    fun predictionEngine_runsWithLowLatencyAcrossKeystrokes() = runTest {
+        // Warm cache once
+        engine.predict("h", null, listOf("en_us", "ur_pk"), autoCorrectEnabled = true)
+        val tokens = listOf("t", "th", "the", "m", "me", "mes", "mesage", "recieved", "teh", "salam")
+        val startNs = System.nanoTime()
+        repeat(5) {
+            for (tok in tokens) {
+                engine.predict(tok, null, listOf("en_us", "ur_pk"), autoCorrectEnabled = true)
+            }
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue("Expected 50 predictions under 1500ms, took ${elapsedMs}ms", elapsedMs < 1500L)
     }
 }

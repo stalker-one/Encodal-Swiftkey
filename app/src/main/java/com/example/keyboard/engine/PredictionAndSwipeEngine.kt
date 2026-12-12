@@ -74,8 +74,12 @@ class PredictionAndSwipeEngine(
             "buy", "shop", "drive", "car", "bus", "train", "flight", "travel", "school", "class", "study", "book",
             "read", "write", "listen", "watch", "play", "game", "music", "song", "party", "birthday", "congrats",
             "brother", "sister", "mother", "father", "mom", "dad", "baby", "kid", "child", "boss", "team",
-            "whatsapp", "instagram", "google", "android", "mobile", "screen", "internet", "wifi", "battery", "charge"
-        ),
+            "whatsapp", "instagram", "google", "android", "mobile", "screen", "internet", "wifi", "battery", "charge",
+            "received", "receive", "receiving", "went", "believe", "separate", "definitely", "until", "occurred", "weird",
+            "grammar", "sentence", "spelling", "address", "different", "important", "available", "recommend", "experience",
+            "remember", "question", "answer", "through", "though", "thought", "enough", "almost", "they're", "cannot",
+            "didn't", "doesn't", "wasn't", "weren't", "messages", "received", "corrected", "explanation"
+        ).distinct(),
         "es" to listOf(
             "hola", "buenos", "días", "gracias", "por", "favor", "cómo", "estás", "bien", "que", "para",
             "con", "una", "pero", "todo", "muy", "genial", "perfecto", "mañana", "hoy", "noche", "café",
@@ -116,6 +120,73 @@ class PredictionAndSwipeEngine(
             "خوبصورت", "لاجواب", "شاندار", "بہترین", "زبردست", "خدا حافظ", "انشاءاللہ",
             "ماشاءاللہ", "الحمدللہ", "جزاک اللہ", "معاف کیجیے", "براہ کرم", "خوش آمدید", "پلیز", "اوکے"
         )
+    )
+
+    private val englishFrequencyRank: Map<String, Int> by lazy {
+        coreWordsByLang["en"].orEmpty()
+            .mapIndexed { idx, w -> w.lowercase() to idx }
+            .toMap()
+    }
+
+    private val commonTypoCorrections: Map<String, String> = mapOf(
+        "teh" to "the",
+        "hte" to "the",
+        "recieved" to "received",
+        "recieve" to "receive",
+        "recieving" to "receiving",
+        "mesage" to "message",
+        "messege" to "message",
+        "messge" to "message",
+        "thier" to "their",
+        "seperate" to "separate",
+        "definately" to "definitely",
+        "untill" to "until",
+        "occured" to "occurred",
+        "occurence" to "occurrence",
+        "wierd" to "weird",
+        "becuase" to "because",
+        "beacuse" to "because",
+        "tommorow" to "tomorrow",
+        "tomorow" to "tomorrow",
+        "freind" to "friend",
+        "beleive" to "believe",
+        "adress" to "address",
+        "acommodate" to "accommodate",
+        "langauge" to "language",
+        "keybaord" to "keyboard",
+        "shcool" to "school",
+        "yestarday" to "yesterday",
+        "yesterady" to "yesterday",
+        "grammer" to "grammar",
+        "sentance" to "sentence",
+        "speling" to "spelling",
+        "wich" to "which",
+        "woudl" to "would",
+        "shoudl" to "should",
+        "coudl" to "could",
+        "taht" to "that",
+        "waht" to "what",
+        "jsut" to "just",
+        "knwo" to "know",
+        "liek" to "like",
+        "mkae" to "make",
+        "tiem" to "time",
+        "wehn" to "when",
+        "htis" to "this",
+        "tihs" to "this",
+        "nad" to "and",
+        "adn" to "and",
+        "diferent" to "different",
+        "importent" to "important",
+        "availabe" to "available",
+        "recomend" to "recommend",
+        "experiance" to "experience",
+        "remembr" to "remember",
+        "queston" to "question",
+        "answr" to "answer",
+        "thruogh" to "through",
+        "enogh" to "enough",
+        "almst" to "almost"
     )
 
     private val romanUrduWords: List<String> = listOf(
@@ -829,20 +900,42 @@ class PredictionAndSwipeEngine(
             findTransliterations(lower, langPrefixes).filterNot { isBlocked(it) }
         } else emptyList()
 
-        val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && lexiconPrefixMatches.size < 3) {
+        val typoFix = if (exactMatch == null && "en" in langPrefixes) {
+            commonTypoCorrections[lower]?.takeUnless { isBlocked(it) }
+        } else null
+
+        val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && (lexiconPrefixMatches.size < 3 || typoFix != null)) {
             val lexicon = (primaryLexicon + romanUrduWords.takeIf { "ur" in langPrefixes }.orEmpty() + secondaryLexicon).distinct()
-            lexicon
+            val scored = lexicon
                 .asSequence()
                 .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }
-                .map { candidate -> candidate to editDistance(lower, candidate) }
+                .map { candidate ->
+                    val dist = editDistance(lower, candidate)
+                    candidate to dist
+                }
                 .filter { (_, dist) -> dist <= 2 }
-                .sortedBy { it.second }
+                .sortedWith(
+                    compareBy<Pair<String, Int>>(
+                        { it.second },
+                        { if (it.first.firstOrNull() == lower.firstOrNull()) 0 else 1 },
+                        { if (it.first.lastOrNull() == lower.lastOrNull()) 0 else 1 },
+                        { abs(it.first.length - lower.length) },
+                        { englishFrequencyRank[it.first] ?: Int.MAX_VALUE }
+                    )
+                )
                 .take(4)
                 .map { it.first }
                 .toList()
+            if (typoFix != null) {
+                (listOf(typoFix) + scored).distinct()
+            } else {
+                scored
+            }
+        } else if (typoFix != null) {
+            listOf(typoFix)
         } else emptyList()
 
-        val bestLookupKey = (exactPrimaryMatch ?: primaryPrefixMatches.firstOrNull() ?: lower).lowercase()
+        val bestLookupKey = (exactPrimaryMatch ?: primaryPrefixMatches.firstOrNull() ?: typoFix ?: lower).lowercase()
         val bilingualMatches = findBilingualSuggestions(
             typedLower = lower,
             lookupWordLower = bestLookupKey,
@@ -850,7 +943,7 @@ class PredictionAndSwipeEngine(
             secondaryPrefixes = secondaryPrefixes
         ).filterNot { isBlocked(it) }
 
-        val candidates = (learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches)
+        val candidates = (listOfNotNull(typoFix) + learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches)
             .distinct()
             .filterNot { isBlocked(it) }
 
@@ -1032,24 +1125,100 @@ class PredictionAndSwipeEngine(
         }
     }
 
+    data class SpellCheckIssue(
+        val original: String,
+        val suggestion: String,
+        val startIndex: Int,
+        val endIndex: Int
+    )
+
+    fun checkSpelling(
+        text: String,
+        activeLanguageCodes: List<String> = listOf("en_us")
+    ): List<SpellCheckIssue> {
+        if (text.isBlank()) return emptyList()
+        val langPrefixes = activeLanguageCodes.map { it.substringBefore("_").lowercase() }.distinct()
+        val lexicon = (langPrefixes.flatMap { coreWordsByLang[it].orEmpty() } +
+            romanUrduWords.takeIf { "ur" in langPrefixes }.orEmpty() +
+            cachedLearnedWords).distinct()
+        val lexiconLower = lexicon.map { it.lowercase() }.toHashSet()
+
+        val issues = mutableListOf<SpellCheckIssue>()
+        val wordRegex = Regex("[A-Za-z']+")
+        for (match in wordRegex.findAll(text)) {
+            val word = match.value
+            val lower = word.lowercase()
+            if (lower.length < 2 || lower in lexiconLower || isBlocked(lower)) continue
+            val typo = commonTypoCorrections[lower]?.takeUnless { isBlocked(it) }
+            val suggestion = typo ?: lexicon
+                .asSequence()
+                .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }
+                .map { candidate -> candidate to editDistance(lower, candidate.lowercase()) }
+                .filter { (_, dist) -> dist <= 2 }
+                .sortedWith(
+                    compareBy<Pair<String, Int>>(
+                        { it.second },
+                        { if (it.first.firstOrNull()?.lowercaseChar() == lower.firstOrNull()) 0 else 1 },
+                        { if (it.first.lastOrNull()?.lowercaseChar() == lower.lastOrNull()) 0 else 1 },
+                        { abs(it.first.length - lower.length) },
+                        { englishFrequencyRank[it.first.lowercase()] ?: Int.MAX_VALUE }
+                    )
+                )
+                .firstOrNull()
+                ?.first
+            if (suggestion != null && !suggestion.equals(word, ignoreCase = true)) {
+                issues.add(
+                    SpellCheckIssue(
+                        original = word,
+                        suggestion = preserveCase(word, suggestion),
+                        startIndex = match.range.first,
+                        endIndex = match.range.last + 1
+                    )
+                )
+            }
+        }
+        return issues
+    }
+
+    fun applySpellCorrections(
+        text: String,
+        activeLanguageCodes: List<String> = listOf("en_us")
+    ): String {
+        val issues = checkSpelling(text, activeLanguageCodes)
+        if (issues.isEmpty()) return text
+        val sb = StringBuilder(text)
+        for (issue in issues.asReversed()) {
+            sb.replace(issue.startIndex, issue.endIndex, issue.suggestion)
+        }
+        return sb.toString()
+    }
+
     private fun editDistance(a: String, b: String): Int {
         val m = a.length
         val n = b.length
         if (m == 0) return n
         if (n == 0) return m
+        var prevPrev = IntArray(n + 1)
         var prev = IntArray(n + 1) { it }
         var curr = IntArray(n + 1)
         for (i in 1..m) {
             curr[0] = i
             val ca = a[i - 1]
             for (j in 1..n) {
-                val cost = if (ca == b[j - 1]) 0 else 1
+                val cb = b[j - 1]
+                val cost = if (ca == cb) 0 else 1
                 val del = prev[j] + 1
                 val ins = curr[j - 1] + 1
                 val sub = prev[j - 1] + cost
-                curr[j] = min(min(del, ins), sub)
+                var best = min(min(del, ins), sub)
+                if (i > 1 && j > 1 && ca == b[j - 2] && a[i - 2] == cb) {
+                    val trans = prevPrev[j - 2] + 1
+                    if (trans < best) best = trans
+                }
+                curr[j] = best
             }
-            val tmp = prev
+            val tmp = prevPrev
+            prevPrev = prev
             prev = curr
             curr = tmp
         }

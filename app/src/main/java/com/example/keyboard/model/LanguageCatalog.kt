@@ -379,6 +379,17 @@ object LanguageCatalog {
         return "en"
     }
 
+    private val rtlLanguageCodes = setOf("ur", "ar", "fa", "ps", "sd", "ug", "iw", "he", "yi", "ckb", "ku", "dv")
+
+    fun isRtlLanguage(languageNameOrCode: String): Boolean {
+        val code = resolveTranslateCode(languageNameOrCode).lowercase()
+        if (code in rtlLanguageCodes) return true
+        val lower = languageNameOrCode.lowercase()
+        return "urdu" in lower || "arabic" in lower || "persian" in lower ||
+            "pashto" in lower || "hebrew" in lower || "sindhi" in lower ||
+            "uyghur" in lower || "yiddish" in lower || "kurdish" in lower
+    }
+
     private fun inferScript(lang: String): KeyboardLayoutScript = when (lang.lowercase()) {
         "de" -> KeyboardLayoutScript.QWERTZ
         "fr" -> KeyboardLayoutScript.AZERTY

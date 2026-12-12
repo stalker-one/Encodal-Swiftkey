@@ -86,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,10 +114,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -1464,6 +1468,31 @@ private fun SwiftKeyTopBar(
                         Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages", tint = theme.keyText, modifier = Modifier.size(18.dp))
                     }
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.specialKeyBg)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .testTag("kb_live_translate_status")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981))
+                        )
+                        Text(
+                            text = if (liveTranslateLoading) "LIVE..." else "LIVE",
+                            color = theme.keyText.copy(alpha = 0.85f),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(Modifier.width(4.dp))
+
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -1659,11 +1688,16 @@ private fun SwiftKeyTopBar(
                                     fontSize = 13.sp
                                 )
                             }
+                            val srcIsRtl = LanguageCatalog.isRtlLanguage(translatorSourceLang)
                             BasicTextField(
                                 value = liveTranslateInputText,
                                 onValueChange = onLiveTranslateInputChange,
                                 singleLine = true,
-                                textStyle = TextStyle(color = theme.keyText, fontSize = 13.sp),
+                                textStyle = TextStyle(
+                                    color = theme.keyText,
+                                    fontSize = 13.sp,
+                                    textDirection = if (srcIsRtl) TextDirection.ContentOrRtl else TextDirection.Content
+                                ),
                                 cursorBrush = SolidColor(theme.accent),
                                 modifier = Modifier.fillMaxWidth().testTag("kb_live_translate_input")
                             )
@@ -1731,13 +1765,24 @@ private fun SwiftKeyTopBar(
                                     )
                                 }
                                 else -> {
-                                    Text(
-                                        text = liveTranslateOutput,
-                                        color = theme.keyText,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    val tgtIsRtl = LanguageCatalog.isRtlLanguage(translatorTargetLang)
+                                    CompositionLocalProvider(
+                                        LocalLayoutDirection provides if (tgtIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                                    ) {
+                                        Text(
+                                            text = liveTranslateOutput,
+                                            color = theme.keyText,
+                                            fontSize = 12.sp,
+                                            style = TextStyle(
+                                                textDirection = if (tgtIsRtl) TextDirection.Rtl else TextDirection.Content
+                                            ),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("kb_live_translate_output")
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -714,13 +714,24 @@ fun CopilotPopupMenu(
                         }
 
                         aiOutput.isNotBlank() -> {
+                            val showProofreadDiff = mode == 0 &&
+                                selectedEnhancement == TextEnhancement.FIX_GRAMMAR &&
+                                effectiveSourceText.isNotBlank()
+                            if (showProofreadDiff) {
+                                Text(
+                                    text = "Grammar & spelling check (meaning preserved)",
+                                    color = Color(0xFF34D399),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .padding(bottom = 3.dp)
+                                        .testTag("kb_copilot_grammar_badge")
+                                )
+                            }
                             Row(
                                 verticalAlignment = Alignment.Top,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                val showProofreadDiff = mode == 0 &&
-                                    selectedEnhancement == TextEnhancement.FIX_GRAMMAR &&
-                                    effectiveSourceText.isNotBlank()
                                 if (showProofreadDiff) {
                                     Text(
                                         text = remember(effectiveSourceText, aiOutput) {

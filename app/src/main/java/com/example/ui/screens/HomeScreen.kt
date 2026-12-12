@@ -501,6 +501,16 @@ fun HomeScreen(
                                                 .padding(6.dp)
                                         )
                                     }
+                                    if (res.grammarExplanation.isNotBlank()) {
+                                        Text(
+                                            text = res.grammarExplanation,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .padding(top = 3.dp)
+                                                .testTag("sandbox_smartfix_explanation")
+                                        )
+                                    }
                                     if (res.quickReplies.isNotEmpty()) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -68,7 +68,7 @@ enum class RewriteTone(val label: String, val instruction: String) {
 }
 
 enum class TextEnhancement(val label: String, val instruction: String) {
-    FIX_GRAMMAR("Fix Grammar", "Fix grammar, spelling, and punctuation errors while keeping the original meaning and voice intact"),
+    FIX_GRAMMAR("Fix Grammar", "Fix grammar, verb tense, subject-verb agreement, spelling, and punctuation errors while strictly preserving the user's exact intended meaning and voice"),
     ENHANCE("Enhance", "Improve clarity, flow, and word choice so the message sounds polished and natural"),
     SHORTEN("Shorten", "Make the message notably shorter and more concise while keeping the core meaning"),
     EXPAND("Expand", "Expand with helpful context and smooth phrasing while keeping it natural for messaging")
@@ -99,6 +99,7 @@ enum class AiArtStyle(val label: String, val promptSuffix: String) {
 
 data class SmartFixResult(
     val correctedText: String,
+    val grammarExplanation: String = "",
     val quickReplies: List<String>,
     val suggestedEmojis: List<String>
 )
@@ -137,7 +138,8 @@ class SwiftKeyAiRepository {
 
     private val smartFixSchema = Schema.obj(
         properties = mapOf(
-            "correctedText" to Schema.string(description = "Proofread and grammar-corrected version of the user's text"),
+            "correctedText" to Schema.string(description = "Proofread and grammar-corrected version of the user's text preserving original meaning"),
+            "grammarExplanation" to Schema.string(description = "Concise 1-sentence explanation of the grammar, tense, or spelling changes made, or 'No grammar or spelling errors found.'"),
             "quickReplies" to Schema.array(
                 items = Schema.string(),
                 description = "Three short, natural reply or continuation suggestions"
@@ -146,7 +148,8 @@ class SwiftKeyAiRepository {
                 items = Schema.string(),
                 description = "Four fitting single emojis for the message"
             )
-        )
+        ),
+        optionalProperties = listOf("grammarExplanation")
     )
 
     private fun smartFixConfig(level: ThinkingLevel) = generationConfig {
@@ -493,7 +496,7 @@ class SwiftKeyAiRepository {
         }
         val prompt = """
             $sourceInstruction and translate the following text accurately into $targetLanguageName.
-            Preserve the natural tone, meaning, punctuation, and emojis.
+            Preserve the natural tone, meaning, proper names, numbers, mixed-language phrasing, punctuation, emojis, and natural script direction (including RTL scripts like Urdu or Arabic).
             Return ONLY the translated text without quotes, labels, pronunciation notes, or explanation.
 
             Text:
@@ -651,7 +654,9 @@ class SwiftKeyAiRepository {
         val prompt = """
             Analyze this mobile keyboard message in $activeLanguageName:
             "$text"
-            Provide a grammar/spelling corrected version, 3 concise natural next-reply or continuation phrases, and 4 fitting emojis.
+            1. Provide a grammar, verb-tense, and spelling corrected version ("correctedText") while strictly preserving the user's intended meaning.
+            2. Provide a concise 1-sentence explanation ("grammarExplanation") describing why any grammar, tense, or spelling fix was made (e.g., verb tense matching time markers), or "No grammar or spelling errors found." if already correct.
+            3. Provide 3 concise natural next-reply or continuation phrases ("quickReplies") and 4 fitting emojis ("suggestedEmojis").
         """.trimIndent()
 
         val jsonString = runWithFallback(
@@ -667,6 +672,7 @@ class SwiftKeyAiRepository {
 
         val json = JSONObject(jsonString)
         val corrected = json.optString("correctedText", text)
+        val explanation = json.optString("grammarExplanation", "").trim()
         val repliesArr = json.optJSONArray("quickReplies")
         val replies = buildList {
             if (repliesArr != null) {
@@ -685,6 +691,7 @@ class SwiftKeyAiRepository {
         }
         return SmartFixResult(
             correctedText = corrected,
+            grammarExplanation = explanation,
             quickReplies = replies,
             suggestedEmojis = emojis
         )
