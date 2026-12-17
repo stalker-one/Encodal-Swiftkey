@@ -852,6 +852,14 @@ class PredictionAndSwipeEngine(
     }
 
     private suspend fun ensureCachesWarm() {
+        // Pre-warm lazy in-memory prediction indexes on background thread before first tap
+        prefix1ByLang.size
+        prefix2ByLang.size
+        lengthBucketByLang.size
+        englishFrequencyRank.size
+        emojiKeywordMap.size
+        keyNormalizedPositions.size
+
         val now = System.currentTimeMillis()
         var changed = false
         if (now - lastCacheRefreshMs > 15000L) {

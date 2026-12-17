@@ -193,7 +193,9 @@ fun RealTimeTranslatorContent(
     }
 
     LaunchedEffect(effectiveInput, sourceLang, targetLang, preferFreeGoogle, liveAutoTranslate) {
-        if (liveAutoTranslate && effectiveInput.isNotBlank()) {
+        if (effectiveInput.isBlank()) {
+            latestTranslate("", sourceLang, targetLang, preferFreeGoogle)
+        } else if (liveAutoTranslate) {
             delay(420)
             latestTranslate(effectiveInput, sourceLang, targetLang, preferFreeGoogle)
         }
@@ -289,7 +291,11 @@ fun RealTimeTranslatorContent(
                         }
                     }
                 }
-                items(filteredLangs, key = { it.code }) { lang ->
+                items(
+                    items = filteredLangs,
+                    key = { it.code },
+                    contentType = { "translate_lang" }
+                ) { lang ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -491,6 +497,14 @@ fun RealTimeTranslatorContent(
                 .padding(8.dp)
         ) {
             when {
+                effectiveInput.isBlank() -> {
+                    Text(
+                        text = "Type text above to translate to $targetLang",
+                        color = theme.keyText.copy(alpha = 0.45f),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
                 isLoading && aiOutput.isBlank() -> {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.Center)) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = theme.accent)

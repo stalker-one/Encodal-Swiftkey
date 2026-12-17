@@ -270,12 +270,161 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("settings_hub_sound_vibration").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_hub_themes").assertDoesNotExist()
 
-        // Clear search and verify Account -> App Check diagnostics card opens
+        // Clear search and verify Account -> App Check diagnostics card opens with automatic controls only
         composeTestRule.onNodeWithTag("settings_search_input").performTextReplacement("")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_hub_account").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_app_check_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_refresh_app_check_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_enter_debug_token_btn").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_copy_debug_token_btn").assertDoesNotExist()
     }
+
+    @Test
+    fun translatorPanel_hidesInsertAndReplaceWhenInputIsEmptyAndShowsWhenTyped() {
+        var editorText by mutableStateOf("")
+        var translatedOutput by mutableStateOf("آپ کا شکریہ")
+        val theme = com.example.keyboard.model.KeyboardThemeCatalog.allThemes.first()
+
+        composeTestRule.setContent {
+            com.example.keyboard.ui.TranslatorInlinePanel(
+                theme = theme,
+                currentEditorText = editorText,
+                sourceLang = "English (US)",
+                targetLang = "Urdu",
+                preferFreeGoogle = true,
+                liveBarEnabled = false,
+                aiOutput = translatedOutput,
+                isLoading = false,
+                errorMessage = null,
+                onSourceLangChange = {},
+                onTargetLangChange = {},
+                onTogglePreferFreeGoogle = {},
+                onToggleLiveBar = {},
+                onTranslate = { txt, _, _, _ ->
+                    if (txt.isBlank()) translatedOutput = ""
+                },
+                onInsertOutput = {},
+                onReplaceEditorText = {},
+                onClose = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        // Even if stale output is passed while input is empty, Replace/Insert must stay hidden
+        composeTestRule.onNodeWithTag("kb_translate_insert").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("kb_translate_replace").assertDoesNotExist()
+
+        // Once non-empty text is entered and output is available, Insert/Replace appear
+        editorText = "Thank you"
+        translatedOutput = "آپ کا شکریہ"
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_translate_insert").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_translate_replace").assertIsDisplayed()
+    }
+
+    @Test
+    fun keyboardSurface_hidesQuickPasteDuringTranslateAndHidesLiveInsertWhenEmpty() {
+        var editorText by mutableStateOf("")
+        var liveOutput by mutableStateOf("آپ کا")
+        val sampleClip = com.example.data.local.ClipboardItemEntity(
+            id = 1L,
+            text = "Copied sample clip",
+            isPinned = false,
+            createdAt = 1_000L
+        )
+
+        composeTestRule.setContent {
+            com.example.keyboard.ui.SwiftKeyKeyboardSurface(
+                prefs = com.example.data.prefs.KeyboardPreferences(
+                    showLastClipOnPredictionBar = true,
+                    translateTargetLanguage = "Urdu"
+                ),
+                predictions = com.example.keyboard.engine.PredictionResult(
+                    left = "I",
+                    center = "the",
+                    right = "you",
+                    isActivelyTyping = false
+                ),
+                currentEditorText = editorText,
+                clipboardItems = listOf(sampleClip),
+                topLearnedEmojis = listOf("👍"),
+                copilotOutput = liveOutput,
+                copilotLoading = false,
+                copilotError = null,
+                isVoiceListening = false,
+                letterRows = listOf(
+                    listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+                    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                    listOf("z", "x", "c", "v", "b", "n", "m")
+                ),
+                callbacks = testKeyboardCallbacks(
+                    onTranslateText = { txt, _, _, _ -> if (txt.isBlank()) liveOutput = "" }
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        // Quick-paste chip is visible on normal prediction bar when not typing
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertIsDisplayed()
+
+        // Open Live Translate via toolbar button -> Quick-paste disappears, Insert hidden while empty
+        composeTestRule.onNodeWithTag("kb_tool_translate").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_live_translate_strip").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("kb_live_translate_insert").assertDoesNotExist()
+
+        // Type into Live Translate input and produce output -> Insert becomes visible, Quick-paste remains hidden
+        composeTestRule.onNodeWithTag("kb_live_translate_input").performTextInput("Hello")
+        liveOutput = "سلام"
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_live_translate_insert").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
+    }
+
+    private fun testKeyboardCallbacks(
+        onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit = { _, _, _, _ -> }
+    ) = com.example.keyboard.ui.KeyboardCallbacks(
+        onKeyText = {},
+        onBackspace = {},
+        onBackspaceWord = {},
+        onEnter = {},
+        onSpace = {},
+        onPredictionClick = {},
+        onEmojiClick = {},
+        onStickerClick = {},
+        onSwipePathFinished = {},
+        onCycleLanguage = {},
+        onVoiceClick = {},
+        onArrowKey = {},
+        onOpenThemesHub = {},
+        onAskCopilot = {},
+        onRewriteTone = { _, _ -> },
+        onComposeDraft = { _, _ -> },
+        onTranslateText = onTranslateText,
+        onReplaceEditorText = {},
+        onSelectAll = {},
+        onCopyAll = {},
+        onCutAll = {},
+        onMoveCursorHome = {},
+        onMoveCursorEnd = {},
+        onMoveToolbarItem = { _, _ -> },
+        onToggleToolbarItem = {},
+        onResetToolbarOrder = {},
+        onPasteClipboard = {},
+        onToggleClipboardPin = {},
+        onDeleteClipboard = {},
+        onClearUnpinnedClipboard = {},
+        onHeightChange = {},
+        onLayoutChange = {},
+        onKeyRowPresetChange = {},
+        onToggleNumberRow = {},
+        onToggleArrows = {},
+        onToggleQuickEmojiStrip = {}
+    )
 }
 

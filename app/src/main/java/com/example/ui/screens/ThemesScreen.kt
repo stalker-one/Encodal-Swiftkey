@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -358,7 +362,11 @@ fun ThemesScreen(
             contentPadding = PaddingValues(bottom = 16.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            items(filteredThemes, key = { it.id }) { theme ->
+            items(
+                items = filteredThemes,
+                key = { it.id },
+                contentType = { "theme_card" }
+            ) { theme ->
                 val isSelected = prefs.activeThemeId == theme.id
                 ThemePreviewCard(
                     theme = theme,
@@ -398,58 +406,66 @@ private fun ThemePreviewCard(
                     .background(Brush.verticalGradient(listOf(theme.bgStart, theme.bgEnd)))
                     .padding(8.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxSize()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("Q", "W", "E", "R", "T", "Y").forEach { k ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(20.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(theme.keyBg)
-                            ) {
-                                Text(k, color = theme.keyText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        listOf("A", "S", "D", "F", "G").forEach { k ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(20.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(theme.keyBg)
-                            ) {
-                                Text(k, color = theme.keyText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(theme.specialKeyBg)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(3.2f)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(theme.keyBg)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(theme.accent)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val gap = 3.dp.toPx()
+                    val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    val rowGap = 4.dp.toPx()
+                    val row1H = 20.dp.toPx()
+                    val row2H = 20.dp.toPx()
+                    val row3H = 18.dp.toPx()
+
+                    // Row 1: 6 mini keys
+                    val r1Count = 6
+                    val r1KeyW = (size.width - gap * (r1Count - 1)) / r1Count
+                    for (i in 0 until r1Count) {
+                        drawRoundRect(
+                            color = theme.keyBg,
+                            topLeft = Offset(i * (r1KeyW + gap), 0f),
+                            size = Size(r1KeyW, row1H),
+                            cornerRadius = radius
                         )
                     }
+
+                    // Row 2: 5 centered mini keys
+                    val inset2 = 8.dp.toPx()
+                    val r2Count = 5
+                    val r2Span = (size.width - inset2 * 2f).coerceAtLeast(10f)
+                    val r2KeyW = (r2Span - gap * (r2Count - 1)) / r2Count
+                    val r2Y = row1H + rowGap
+                    for (i in 0 until r2Count) {
+                        drawRoundRect(
+                            color = theme.keyBg,
+                            topLeft = Offset(inset2 + i * (r2KeyW + gap), r2Y),
+                            size = Size(r2KeyW, row2H),
+                            cornerRadius = radius
+                        )
+                    }
+
+                    // Row 3: Shift/Symbols + Spacebar + Accent Enter
+                    val r3Y = r2Y + row2H + rowGap
+                    val r3Gap = 4.dp.toPx()
+                    val r3Avail = (size.width - r3Gap * 2f).coerceAtLeast(12f)
+                    val leftW = r3Avail * (1.2f / 5.7f)
+                    val spaceW = r3Avail * (3.2f / 5.7f)
+                    val enterW = r3Avail * (1.3f / 5.7f)
+                    drawRoundRect(
+                        color = theme.specialKeyBg,
+                        topLeft = Offset(0f, r3Y),
+                        size = Size(leftW, row3H),
+                        cornerRadius = radius
+                    )
+                    drawRoundRect(
+                        color = theme.keyBg,
+                        topLeft = Offset(leftW + r3Gap, r3Y),
+                        size = Size(spaceW, row3H),
+                        cornerRadius = radius
+                    )
+                    drawRoundRect(
+                        color = theme.accent,
+                        topLeft = Offset(leftW + r3Gap + spaceW + r3Gap, r3Y),
+                        size = Size(enterW, row3H),
+                        cornerRadius = radius
+                    )
                 }
                 if (isSelected) {
                     Icon(

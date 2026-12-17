@@ -1,11 +1,7 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,15 +24,12 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -44,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,14 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ai.applyCustomDebugToken
 import com.example.ai.ensureAppCheckConfigured
 import com.example.ai.getAppCheckDiagnostics
 import com.example.auth.onGoogleSignInClicked
@@ -79,7 +69,6 @@ import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentCoral
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
-import com.example.ui.theme.SwiftKeyIndigo
 
 @Composable
 internal fun AccountAndSyncSubScreen(
@@ -97,8 +86,6 @@ internal fun AccountAndSyncSubScreen(
     val diagnostics = remember(context, diagnosticsTick) {
         getAppCheckDiagnostics(context)
     }
-    var showTokenDialog by remember { mutableStateOf(false) }
-    var customTokenInput by remember { mutableStateOf("") }
 
     BackHandler(onBack = onBack)
 
@@ -632,83 +619,6 @@ internal fun AccountAndSyncSubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    if (!diagnostics.debugSecretPreview.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SwiftKeyIndigo.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, SwiftKeyIndigo.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Key,
-                                    contentDescription = null,
-                                    tint = SwiftKeyIndigo,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = diagnostics.debugSecretPreview,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    if (diagnostics.isDebugBuild) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (!diagnostics.fullDebugSecret.isNullOrBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(
-                                            ClipData.newPlainText("App Check Debug Secret", diagnostics.fullDebugSecret)
-                                        )
-                                        onShowSnackbar("App Check debug secret copied")
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_copy_debug_token_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Copy Secret", fontSize = 12.sp, maxLines = 1)
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    customTokenInput = diagnostics.fullDebugSecret.orEmpty()
-                                    showTokenDialog = true
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("settings_enter_debug_token_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Key,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Set Debug Token", fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    }
-
                     Row(
                         horizontalArrangement = Arrangement.End,
                         modifier = Modifier.fillMaxWidth()
@@ -717,8 +627,9 @@ internal fun AccountAndSyncSubScreen(
                             onClick = {
                                 ensureAppCheckConfigured(context, null)
                                 diagnosticsTick++
-                                onShowSnackbar("App Check attestation status refreshed")
-                            }
+                                onShowSnackbar("App Check status verified automatically")
+                            },
+                            modifier = Modifier.testTag("settings_refresh_app_check_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -734,54 +645,5 @@ internal fun AccountAndSyncSubScreen(
 
             Spacer(Modifier.height(16.dp))
         }
-    }
-
-    if (showTokenDialog) {
-        AlertDialog(
-            onDismissRequest = { showTokenDialog = false },
-            title = { Text("Apply Firebase App Check Debug Token") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste a registered debug token UUID from Firebase Console → App Check → Apps → Manage debug tokens to authorize Copilot AI on this build.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = customTokenInput,
-                        onValueChange = { customTokenInput = it },
-                        label = { Text("Debug Token UUID") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_debug_token_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val applied = applyCustomDebugToken(context, customTokenInput)
-                        diagnosticsTick++
-                        showTokenDialog = false
-                        onShowSnackbar(
-                            if (applied) {
-                                "Debug token applied! Retry Copilot AI now."
-                            } else {
-                                "Enter a valid non-empty debug token."
-                            }
-                        )
-                    },
-                    modifier = Modifier.testTag("settings_apply_debug_token_btn")
-                ) {
-                    Text("Apply Token")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTokenDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 }

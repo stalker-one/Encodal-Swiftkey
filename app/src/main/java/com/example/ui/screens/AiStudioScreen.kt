@@ -315,7 +315,9 @@ private fun TranslateStudioTab(
     val quickTargets = listOf("Urdu", "Spanish (ES)", "Hindi", "French", "Arabic", "German", "Japanese", "Korean", "Russian")
 
     LaunchedEffect(inputText, sourceLang, targetLang, preferFreeGoogle, liveAutoTranslate) {
-        if (liveAutoTranslate && inputText.isNotBlank()) {
+        if (inputText.isBlank()) {
+            viewModel.translateInStudio("", sourceLang, targetLang, preferFreeGoogle)
+        } else if (liveAutoTranslate) {
             kotlinx.coroutines.delay(450)
             viewModel.translateInStudio(inputText, sourceLang, targetLang, preferFreeGoogle)
         }
@@ -424,14 +426,16 @@ private fun TranslateStudioTab(
             Text("Translate to $targetLang")
         }
 
-        AiResultBox(
-            state = translateState,
-            onApply = { onInsert(it) },
-            onCopy = {
-                viewModel.copyTextToClipboard(it)
-                onShowSnackbar("Copied translation")
-            }
-        )
+        if (inputText.isNotBlank()) {
+            AiResultBox(
+                state = translateState,
+                onApply = { onInsert(it) },
+                onCopy = {
+                    viewModel.copyTextToClipboard(it)
+                    onShowSnackbar("Copied translation")
+                }
+            )
+        }
     }
 
     if (pickingFor != null) {

@@ -669,20 +669,15 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
         predictionJob?.cancel()
         val ready = predictionEngine.isReady()
-        val instant = if (ready) {
-            predictionEngine.predictFast(
-                currentToken = token,
-                previousWord = prev,
-                activeLanguageCodes = p.activeLanguageCodes,
-                autoCorrectEnabled = p.autoCorrectEnabled,
-                transliterationEnabled = p.transliterationEnabled,
-                currentLanguageCode = p.currentLanguageCode
-            )
-        } else null
-
-        if (instant != null) {
-            _predictions.value = instant
-        }
+        val instant = predictionEngine.predictFast(
+            currentToken = token,
+            previousWord = prev,
+            activeLanguageCodes = p.activeLanguageCodes,
+            autoCorrectEnabled = p.autoCorrectEnabled,
+            transliterationEnabled = p.transliterationEnabled,
+            currentLanguageCode = p.currentLanguageCode
+        )
+        _predictions.value = instant
 
         val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
         val needsRemoteBilingual = token.length >= 2 && p.activeLanguageCodes.size > 1
@@ -704,7 +699,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                     )
                 }.also { _predictions.value = it }
             } else {
-                instant!!
+                instant
             }
 
             if (needsRemoteBilingual) {

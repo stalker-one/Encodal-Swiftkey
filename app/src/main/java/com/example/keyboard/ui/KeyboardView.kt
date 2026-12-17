@@ -833,6 +833,7 @@ private fun QwertyRowsWithSwipeOverlay(
     var areaSize by remember { mutableStateOf(IntSize(1, 1)) }
     val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
     val latestOnSwipeFinished by rememberUpdatedState(onSwipeFinished)
+    val latestOnKeyTap by rememberUpdatedState(onKeyTap)
 
     Box(
         modifier = Modifier
@@ -980,6 +981,7 @@ private fun QwertyRowsWithSwipeOverlay(
                         val variants = remember(lower) {
                             LONG_PRESS_VARIANTS[lower] ?: listOfNotNull(KEY_HINT_SYMBOLS[lower])
                         }
+                        val tapAction = remember(keyChar) { { latestOnKeyTap(keyChar) } }
                         KeyboardKeyCap(
                             label = displayLabel,
                             hintLabel = hint,
@@ -997,7 +999,7 @@ private fun QwertyRowsWithSwipeOverlay(
                                 .height(keyRowHeight)
                                 .testTag("kb_key_letter_$lower"),
                             onPressDownFeedback = onPressDownFeedback,
-                            onTap = { onKeyTap(keyChar) },
+                            onTap = tapAction,
                             onVariantSelected = onVariantSelected,
                             onLongPressFeedback = onLongPressFeedback
                         )
@@ -1106,6 +1108,7 @@ private fun SpecialSymbolsGrid(
     onBackspaceWordRepeat: () -> Unit
 ) {
     val rows = if (page == 1) PRIMARY_SYMBOL_ROWS else EXTENDED_SYMBOL_ROWS
+    val latestOnKeyTap by rememberUpdatedState(onKeyTap)
 
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1143,6 +1146,7 @@ private fun SpecialSymbolsGrid(
                             ?: NUMBER_ROW_VARIANTS[sym]
                             ?: emptyList()
                     }
+                    val tapAction = remember(sym) { { latestOnKeyTap(sym) } }
                     KeyboardKeyCap(
                         label = sym,
                         hintLabel = if (variants.size > 1) variants[1] else null,
@@ -1160,7 +1164,7 @@ private fun SpecialSymbolsGrid(
                             .height(keyRowHeight)
                             .testTag("kb_sym_key_$sym"),
                         onPressDownFeedback = onPressDownFeedback,
-                        onTap = { onKeyTap(sym) },
+                        onTap = tapAction,
                         onVariantSelected = onKeyTap,
                         onLongPressFeedback = onLongPressFeedback
                     )

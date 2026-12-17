@@ -148,16 +148,23 @@ fun LanguagesScreen(
             contentPadding = PaddingValues(bottom = 16.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            items(filteredLanguages, key = { it.code }) { lang ->
+            items(
+                items = filteredLanguages,
+                key = { it.code },
+                contentType = { "language_row" }
+            ) { lang ->
                 val enabled = lang.code in prefs.activeLanguageCodes
-                LanguageRowCard(
-                    lang = lang,
-                    enabled = enabled,
-                    onToggle = {
+                val onToggle = remember(lang.code, viewModel) {
+                    {
                         viewModel.toggleLanguage(lang.code) {
                             onShowSnackbar("Maximum ${KeyboardPreferences.MAX_ACTIVE_LANGUAGES} active languages reached. Disable one first.")
                         }
                     }
+                }
+                LanguageRowCard(
+                    lang = lang,
+                    enabled = enabled,
+                    onToggle = onToggle
                 )
             }
         }

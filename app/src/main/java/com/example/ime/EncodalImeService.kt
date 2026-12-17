@@ -124,6 +124,7 @@ class EncodalImeService :
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        ensureAppCheckConfigured(applicationContext)
 
         prefsRepo = KeyboardPreferencesRepository(applicationContext)
         localRepo = SwiftKeyLocalRepository(applicationContext)
@@ -861,20 +862,15 @@ class EncodalImeService :
 
         predictionJob?.cancel()
         val ready = predictionEngine.isReady()
-        val instant = if (ready) {
-            predictionEngine.predictFast(
-                currentToken = token,
-                previousWord = prev,
-                activeLanguageCodes = activeLangs,
-                autoCorrectEnabled = autoCorrect,
-                transliterationEnabled = translit,
-                currentLanguageCode = currentLangCode
-            )
-        } else null
-
-        if (instant != null) {
-            predictionsState = instant
-        }
+        val instant = predictionEngine.predictFast(
+            currentToken = token,
+            previousWord = prev,
+            activeLanguageCodes = activeLangs,
+            autoCorrectEnabled = autoCorrect,
+            transliterationEnabled = translit,
+            currentLanguageCode = currentLangCode
+        )
+        predictionsState = instant
 
         val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
         val needsRemoteBilingual = token.length >= 2 && activeLangs.size > 1
@@ -896,7 +892,7 @@ class EncodalImeService :
                     )
                 }.also { predictionsState = it }
             } else {
-                instant!!
+                instant
             }
 
             if (needsRemoteBilingual) {

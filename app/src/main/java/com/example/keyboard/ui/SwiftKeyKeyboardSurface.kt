@@ -339,14 +339,23 @@ fun SwiftKeyKeyboardSurface(
     ) {
         val usingInlineTranslatorPanel = activePanel == KeyboardInlinePanel.TRANSLATOR ||
             (activePanel == KeyboardInlinePanel.TEXT_EDIT && editPanelInitialTab == 1)
-        if (liveTranslateBarEnabled && !usingInlineTranslatorPanel && effectiveLiveTranslateText.isNotBlank()) {
-            kotlinx.coroutines.delay(380)
-            latestTranslateCallback(
-                effectiveLiveTranslateText,
-                translatorSourceLang,
-                translatorTargetLang,
-                translatorPreferFreeGoogle
-            )
+        if (liveTranslateBarEnabled && !usingInlineTranslatorPanel) {
+            if (effectiveLiveTranslateText.isBlank()) {
+                latestTranslateCallback(
+                    "",
+                    translatorSourceLang,
+                    translatorTargetLang,
+                    translatorPreferFreeGoogle
+                )
+            } else {
+                kotlinx.coroutines.delay(380)
+                latestTranslateCallback(
+                    effectiveLiveTranslateText,
+                    translatorSourceLang,
+                    translatorTargetLang,
+                    translatorPreferFreeGoogle
+                )
+            }
         }
     }
 
@@ -574,6 +583,9 @@ fun SwiftKeyKeyboardSurface(
                         showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = clipboardItems.firstOrNull()?.text,
                         liveTranslateEnabled = liveTranslateBarEnabled,
+                        isTranslatorActive = liveTranslateBarEnabled ||
+                            activePanel == KeyboardInlinePanel.TRANSLATOR ||
+                            (activePanel == KeyboardInlinePanel.TEXT_EDIT && editPanelInitialTab == 1),
                         translatorSourceLang = translatorSourceLang,
                         translatorTargetLang = translatorTargetLang,
                         translatorPreferFreeGoogle = translatorPreferFreeGoogle,
@@ -678,6 +690,9 @@ fun SwiftKeyKeyboardSurface(
                                         liveTranslateBarEnabled = !liveTranslateBarEnabled
                                         if (!liveTranslateBarEnabled) {
                                             liveTranslateCustomInput = null
+                                            callbacks.onTranslateText("", translatorSourceLang, translatorTargetLang, translatorPreferFreeGoogle)
+                                        } else if (currentEditorText.isBlank()) {
+                                            callbacks.onTranslateText("", translatorSourceLang, translatorTargetLang, translatorPreferFreeGoogle)
                                         }
                                     }
                                 }
@@ -938,7 +953,12 @@ fun SwiftKeyKeyboardSurface(
                                         copilotPopupTab = if (currentEditorText.isNotBlank()) 0 else 2
                                         showCopilotPopup = true
                                     }
-                                    "translate" -> activePanel = KeyboardInlinePanel.TRANSLATOR
+                                    "translate" -> {
+                                        if (currentEditorText.isBlank()) {
+                                            callbacks.onTranslateText("", translatorSourceLang, translatorTargetLang, translatorPreferFreeGoogle)
+                                        }
+                                        activePanel = KeyboardInlinePanel.TRANSLATOR
+                                    }
                                     "edit" -> {
                                         editPanelInitialTab = 0
                                         activePanel = KeyboardInlinePanel.TEXT_EDIT
@@ -1397,6 +1417,7 @@ private fun SwiftKeyTopBar(
     showLastClipOnPredictionBar: Boolean = false,
     latestClipboardText: String? = null,
     liveTranslateEnabled: Boolean,
+    isTranslatorActive: Boolean = false,
     translatorSourceLang: String,
     translatorTargetLang: String,
     translatorPreferFreeGoogle: Boolean,
@@ -1780,7 +1801,11 @@ private fun SwiftKeyTopBar(
                                     )
                                 }
                             }
-                            items(pickerLangs, key = { it.code }) { lang ->
+                            items(
+                                items = pickerLangs,
+                                key = { it.code },
+                                contentType = { "translate_lang" }
+                            ) { lang ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -1901,8 +1926,10 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
-                // Compact Live Result Output Strip with Replace / Insert
-                if (liveTranslateLoading || !liveTranslateError.isNullOrBlank() || liveTranslateOutput.isNotBlank()) {
+                // Compact Live Result Output Strip with Replace / Insert (only when user has typed non-empty input)
+                if (liveTranslateInputText.isNotBlank() &&
+                    (liveTranslateLoading || !liveTranslateError.isNullOrBlank() || liveTranslateOutput.isNotBlank())
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2107,7 +2134,9 @@ private fun SwiftKeyTopBar(
 
                 val showCenterPaste = showLastClipOnPredictionBar &&
                     !latestClipboardText.isNullOrBlank() &&
-                    !predictions.isActivelyTyping
+                    !predictions.isActivelyTyping &&
+                    !liveTranslateEnabled &&
+                    !isTranslatorActive
 
                 PredictionSlot(
                     text = predictions.left,

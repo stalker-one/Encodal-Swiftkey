@@ -428,20 +428,33 @@ class KeyboardFeaturesRobolectricTest {
     }
 
     @Test
-    fun appCheckDiagnostics_reportsStatusAndPersistsCustomDebugToken() {
+    fun predictFast_worksSynchronouslyBeforeWarmupCompletes() {
+        val coldEngine = PredictionAndSwipeEngine(localRepo)
+        assertFalse(coldEngine.isReady())
+
+        val result = coldEngine.predictFast(
+            currentToken = "yo",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true
+        )
+        assertTrue(result.isActivelyTyping)
+        val suggestions = listOf(result.left, result.center, result.right)
+        assertTrue(suggestions.any { it.equals("you", ignoreCase = true) || it.startsWith("you", ignoreCase = true) })
+    }
+
+    @Test
+    fun appCheckDiagnostics_configuresAutomaticallyWithoutManualTokenEntry() {
         if (!BuildConfig.DEBUG) return
-        val before = com.example.ai.getAppCheckDiagnostics(context)
-        assertTrue(before.isDebugBuild)
+        val intent = android.content.Intent()
+        com.example.ai.configureAppCheck(context, intent)
 
-        val applied = com.example.ai.applyCustomDebugToken(context, "11111111-2222-3333-4444-555555555555")
-        assertTrue(applied)
-
-        val after = com.example.ai.getAppCheckDiagnostics(context)
-        assertTrue(after.isConfigured)
-        assertTrue(after.hasTrustedDebugToken)
-        assertEquals("custom", after.tokenSource)
-        assertEquals("11111111-2222-3333-4444-555555555555", after.fullDebugSecret)
-        assertEquals("Debug Token Active", after.modeLabel)
+        val diag = com.example.ai.getAppCheckDiagnostics(context)
+        assertTrue(diag.isDebugBuild)
+        assertEquals("Auto Debug Active", diag.modeLabel)
+        assertTrue(diag.isConfigured)
+        assertFalse(diag.guidance.contains("Console", ignoreCase = true))
+        assertFalse(diag.guidance.contains("paste", ignoreCase = true))
     }
 }
 

@@ -1,10 +1,5 @@
 package com.example.keyboard.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,7 +90,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -379,7 +373,11 @@ fun EmojiGifStickerPanel(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    items(emojiDisplayList, key = { it.emoji }) { entry ->
+                    items(
+                        items = emojiDisplayList,
+                        key = { it.emoji },
+                        contentType = { "emoji" }
+                    ) { entry ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -474,13 +472,6 @@ fun EmojiGifStickerPanel(
             }
 
             1, 2 -> {
-                val pulseTransition = rememberInfiniteTransition(label = "gifPulse")
-                val pulseScale by pulseTransition.animateFloat(
-                    initialValue = 0.96f,
-                    targetValue = 1.07f,
-                    animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-                    label = "gifScale"
-                )
                 val itemsToShow = remember(filteredStickers, tab) {
                     if (tab == 1) filteredStickers else filteredStickers.reversed()
                 }
@@ -490,7 +481,11 @@ fun EmojiGifStickerPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    items(itemsToShow, key = { it.id }) { sticker ->
+                    items(
+                        items = itemsToShow,
+                        key = { it.id },
+                        contentType = { "gif_sticker" }
+                    ) { sticker ->
                         Box(
                             modifier = Modifier
                                 .height(78.dp)
@@ -505,8 +500,7 @@ fun EmojiGifStickerPanel(
                             ) {
                                 Text(
                                     text = sticker.emojiHero,
-                                    fontSize = 28.sp,
-                                    modifier = Modifier.scale(pulseScale)
+                                    fontSize = 28.sp
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column {
@@ -537,7 +531,11 @@ fun EmojiGifStickerPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    items(EmojiAndGifCatalog.kaomojiList) { (kaomoji, label) ->
+                    items(
+                        items = EmojiAndGifCatalog.kaomojiList,
+                        key = { it.first },
+                        contentType = { "kaomoji" }
+                    ) { (kaomoji, label) ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
@@ -635,7 +633,11 @@ fun EmojiGifStickerPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
-                        items(filteredClips, key = { it.id }) { clip ->
+                        items(
+                            items = filteredClips,
+                            key = { it.id },
+                            contentType = { "clipboard_card" }
+                        ) { clip ->
                             ClipboardGridCard(
                                 clip = clip,
                                 theme = theme,

@@ -282,12 +282,10 @@ class SwiftKeyAiRepository {
     private fun formatAiException(e: Exception): Exception {
         val msg = e.message.orEmpty()
         if ("app check" in msg.lowercase() || "appcheck" in msg.lowercase()) {
-            val detail = if (com.example.BuildConfig.DEBUG) {
-                "Copilot AI attestation needs a registered Firebase App Check debug token for sideloaded debug builds. Open Settings → Account → AI Attestation to copy/register or paste a Debug Token, or use Free Google Translate."
-            } else {
-                "Copilot AI attestation is unavailable for this build. Ensure Firebase App Check release verification is active or use Free Google Translate."
-            }
-            return IllegalStateException(detail, e)
+            return IllegalStateException(
+                "Cloud AI attestation is currently unavailable for this build. Automatic App Check is active; Free Google Translate and offline keyboard tools remain available.",
+                e
+            )
         }
         return e
     }

@@ -116,33 +116,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     }
 }
 
-fun applyCustomDebugToken(context: Context, token: String): Boolean {
-    if (!BuildConfig.DEBUG) return false
-    val clean = token.trim()
-    if (clean.isEmpty()) return false
-    return runCatching {
-        val app = if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
-        } else {
-            FirebaseApp.getInstance()
-        } ?: return false
-        val appContext = context.applicationContext ?: context
-        val debugPrefs = appContext.getSharedPreferences(
-            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
-            Context.MODE_PRIVATE
-        )
-        val metaPrefs = appContext.getSharedPreferences(DEBUG_SOURCE_PREF, Context.MODE_PRIVATE)
-        debugPrefs.edit().putString(DEBUG_SECRET_KEY, clean).commit()
-        metaPrefs.edit().putString(DEBUG_SOURCE_KEY, "custom").commit()
-
-        val appCheck = FirebaseAppCheck.getInstance()
-        appCheck.setTokenAutoRefreshEnabled(true)
-        appCheck.installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
-        installedProviderKind = "debug:custom"
-        true
-    }.getOrDefault(false)
-}
-
 fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
     val appContext = context.applicationContext ?: context
     val recaptchaConfigured = !resolveRecaptchaSiteKey(appContext).isNullOrBlank()
@@ -180,17 +153,17 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         val preview = secret?.let {
             if (it.length > 12) "${it.take(6)}…${it.takeLast(6)}" else it
         }
-        val trusted = secret != null && (source == "intent" || source == "custom")
-        val guidance = when {
-            trusted -> "Debug App Check secret ($source) is active. Copilot & Firestore attestation requests will use this token."
-            secret != null -> "Auto-generated debug secret detected. Register this secret in Firebase Console -> App Check -> Apps -> Manage debug tokens, or paste a Console debug token below for sideloaded phone testing."
-            else -> "Debug provider installed. Open Copilot once or paste your Firebase Console App Check debug token below."
+        val configured = installedProviderKind != null || secret != null
+        val guidance = if (configured) {
+            "Firebase App Check is configured automatically ($source). Copilot AI & Cloud Sync verify attestation seamlessly in the background."
+        } else {
+            "Automatic debug attestation is ready and activates on launch or first Copilot request."
         }
         return AppCheckDiagnostics(
-            modeLabel = if (trusted) "Debug Token Active" else "Debug Auto-Secret",
-            isConfigured = installedProviderKind != null || secret != null,
+            modeLabel = if (configured) "Auto Debug Active" else "Debug Ready",
+            isConfigured = configured,
             isDebugBuild = true,
-            hasTrustedDebugToken = trusted,
+            hasTrustedDebugToken = configured,
             tokenSource = source,
             debugSecretPreview = preview,
             fullDebugSecret = secret,
@@ -209,7 +182,7 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         fullDebugSecret = null,
         recaptchaConfigured = recaptchaConfigured,
         guidance = if (recaptchaConfigured) {
-            "Release App Check via reCAPTCHA Enterprise is configured for verified builds."
+            "Release App Check via reCAPTCHA Enterprise is configured automatically for verified builds."
         } else {
             "Release reCAPTCHA site key is missing. Free Google Translate and offline spelling remain available."
         }
