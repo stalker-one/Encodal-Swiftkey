@@ -26,6 +26,8 @@ class PredictionAndSwipeEngine(
     private val localRepo: SwiftKeyLocalRepository
 ) {
     @Volatile
+    private var isWarmedUp: Boolean = false
+    @Volatile
     private var cachedLearnedWords: List<String> = emptyList()
     @Volatile
     private var blockedWordsLower: Set<String> = emptySet()
@@ -36,6 +38,18 @@ class PredictionAndSwipeEngine(
     private val shortcutCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val bigramCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
     private val emojiAffinityCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val predictionResultCache = java.util.concurrent.ConcurrentHashMap<String, PredictionResult>()
+
+    fun isReady(): Boolean = isWarmedUp
+
+    fun hasCachedBigram(prevWord: String?): Boolean {
+        val clean = prevWord?.trim()?.lowercase().orEmpty()
+        return clean.length < 2 || bigramCache.containsKey(clean)
+    }
+
+    suspend fun warmUp() {
+        ensureCachesWarm()
+    }
 
     private val emojiKeywordMap: Map<String, String> by lazy {
         buildMap {
@@ -76,9 +90,10 @@ class PredictionAndSwipeEngine(
             "brother", "sister", "mother", "father", "mom", "dad", "baby", "kid", "child", "boss", "team",
             "whatsapp", "instagram", "google", "android", "mobile", "screen", "internet", "wifi", "battery", "charge",
             "received", "receive", "receiving", "went", "believe", "separate", "definitely", "until", "occurred", "weird",
-            "grammar", "sentence", "spelling", "address", "different", "important", "available", "recommend", "experience",
+            "grammar", "sentence", "spelling", "address", "different", "important", "imagine", "available", "recommend", "experience",
             "remember", "question", "answer", "through", "though", "thought", "enough", "almost", "they're", "cannot",
-            "didn't", "doesn't", "wasn't", "weren't", "messages", "received", "corrected", "explanation"
+            "didn't", "doesn't", "wasn't", "weren't", "isn't", "aren't", "don't", "can't", "won't", "i'm", "i've", "i'll",
+            "that's", "what's", "let's", "it's", "he's", "she's", "we're", "they've", "messages", "received", "corrected", "explanation"
         ).distinct(),
         "es" to listOf(
             "hola", "buenos", "días", "gracias", "por", "favor", "cómo", "estás", "bien", "que", "para",
@@ -122,6 +137,24 @@ class PredictionAndSwipeEngine(
         )
     )
 
+    private val prefix1ByLang: Map<String, Map<Char, List<String>>> by lazy {
+        coreWordsByLang.mapValues { (_, words) ->
+            words.groupBy { it.firstOrNull()?.lowercaseChar() ?: '\u0000' }
+        }
+    }
+
+    private val prefix2ByLang: Map<String, Map<String, List<String>>> by lazy {
+        coreWordsByLang.mapValues { (_, words) ->
+            words.filter { it.length >= 2 }.groupBy { it.substring(0, 2).lowercase() }
+        }
+    }
+
+    private val lengthBucketByLang: Map<String, Map<Int, List<String>>> by lazy {
+        coreWordsByLang.mapValues { (_, words) ->
+            words.groupBy { it.length }
+        }
+    }
+
     private val englishFrequencyRank: Map<String, Int> by lazy {
         coreWordsByLang["en"].orEmpty()
             .mapIndexed { idx, w -> w.lowercase() to idx }
@@ -131,6 +164,27 @@ class PredictionAndSwipeEngine(
     private val commonTypoCorrections: Map<String, String> = mapOf(
         "teh" to "the",
         "hte" to "the",
+        "im" to "I'm",
+        "ive" to "I've",
+        "dont" to "don't",
+        "cant" to "can't",
+        "wont" to "won't",
+        "didnt" to "didn't",
+        "doesnt" to "doesn't",
+        "isnt" to "isn't",
+        "arent" to "aren't",
+        "wasnt" to "wasn't",
+        "werent" to "weren't",
+        "youre" to "you're",
+        "youve" to "you've",
+        "youll" to "you'll",
+        "theyre" to "they're",
+        "thats" to "that's",
+        "whats" to "what's",
+        "lets" to "let's",
+        "bcz" to "because",
+        "plz" to "please",
+        "thx" to "thanks",
         "recieved" to "received",
         "recieve" to "receive",
         "recieving" to "receiving",
@@ -728,13 +782,18 @@ class PredictionAndSwipeEngine(
     }
 
     fun setBlockedWords(words: Set<String>) {
-        blockedWordsLower = words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val normalized = words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (normalized != blockedWordsLower) {
+            blockedWordsLower = normalized
+            predictionResultCache.clear()
+        }
     }
 
     fun blockWord(word: String) {
         val clean = word.trim().lowercase()
         if (clean.isEmpty()) return
         blockedWordsLower = blockedWordsLower + clean
+        predictionResultCache.clear()
         cachedLearnedWords = cachedLearnedWords.filterNot { it.equals(clean, ignoreCase = true) }
         bigramCache.forEach { (k, list) ->
             val filtered = list.filterNot { it.equals(clean, ignoreCase = true) }
@@ -752,6 +811,7 @@ class PredictionAndSwipeEngine(
     fun noteEmojiUsed(emoji: String, precedingWord: String?) {
         val trigger = precedingWord?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "_general_"
         emojiAffinityCache[trigger] = emoji
+        predictionResultCache.clear()
     }
 
     fun invalidateLearnedCache() {
@@ -759,10 +819,12 @@ class PredictionAndSwipeEngine(
         lastShortcutRefreshMs = 0L
         bigramCache.clear()
         emojiAffinityCache.clear()
+        predictionResultCache.clear()
     }
 
     fun invalidateShortcutsCache() {
         lastShortcutRefreshMs = 0L
+        predictionResultCache.clear()
     }
 
     fun noteLearnedWord(word: String, previousWord: String? = null) {
@@ -786,10 +848,12 @@ class PredictionAndSwipeEngine(
             val updated = (listOf(clean) + prevNext.filterNot { it.equals(clean, ignoreCase = true) }).take(4)
             bigramCache[prev] = updated
         }
+        predictionResultCache.clear()
     }
 
     private suspend fun ensureCachesWarm() {
         val now = System.currentTimeMillis()
+        var changed = false
         if (now - lastCacheRefreshMs > 15000L) {
             cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180)
                 .map { it.word }
@@ -800,13 +864,19 @@ class PredictionAndSwipeEngine(
                 emojiAffinityCache.putIfAbsent(entity.triggerWordLower, entity.emoji)
             }
             lastCacheRefreshMs = now
+            changed = true
         }
         if (now - lastShortcutRefreshMs > 15000L) {
             val shortcuts = localRepo.getAllTextShortcuts()
             shortcutCache.clear()
             shortcuts.forEach { shortcutCache[it.triggerLower] = it.expandedText }
             lastShortcutRefreshMs = now
+            changed = true
         }
+        if (changed) {
+            predictionResultCache.clear()
+        }
+        isWarmedUp = true
     }
 
     suspend fun predict(
@@ -817,82 +887,181 @@ class PredictionAndSwipeEngine(
         transliterationEnabled: Boolean = false,
         currentLanguageCode: String = activeLanguageCodes.firstOrNull() ?: "en_us"
     ): PredictionResult {
+        ensureCachesWarm()
         val token = currentToken.trim()
+        if (token.isEmpty()) {
+            val prev = previousWord?.trim()?.lowercase().orEmpty()
+            if (prev.length >= 2 && bigramCache[prev] == null) {
+                val dbNext = localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }
+                if (bigramCache.size > 160) bigramCache.clear()
+                bigramCache[prev] = dbNext
+            }
+        }
+        return predictFast(
+            currentToken = currentToken,
+            previousWord = previousWord,
+            activeLanguageCodes = activeLanguageCodes,
+            autoCorrectEnabled = autoCorrectEnabled,
+            transliterationEnabled = transliterationEnabled,
+            currentLanguageCode = currentLanguageCode
+        )
+    }
+
+    fun predictFast(
+        currentToken: String,
+        previousWord: String?,
+        activeLanguageCodes: List<String>,
+        autoCorrectEnabled: Boolean,
+        transliterationEnabled: Boolean = false,
+        currentLanguageCode: String = activeLanguageCodes.firstOrNull() ?: "en_us"
+    ): PredictionResult {
+        val token = currentToken.trim()
+        val prev = previousWord?.trim()?.lowercase().orEmpty()
+        val cacheKey = buildString(64) {
+            append(token).append('|').append(prev).append('|')
+            append(currentLanguageCode).append('|')
+            append(if (autoCorrectEnabled) '1' else '0')
+            append(if (transliterationEnabled) '1' else '0').append('|')
+            activeLanguageCodes.forEach { append(it).append(',') }
+        }
+        predictionResultCache[cacheKey]?.let { return it }
+
         val langPrefixes = activeLanguageCodes.map { it.substringBefore("_").lowercase() }.distinct()
         val primaryPrefix = currentLanguageCode.substringBefore("_").lowercase()
         val secondaryPrefixes = langPrefixes.filter { it != primaryPrefix }
 
-        val primaryLexicon = coreWordsByLang[primaryPrefix] ?: coreWordsByLang["en"].orEmpty()
-        val secondaryLexicon = if (secondaryPrefixes.isEmpty()) emptyList() else {
-            secondaryPrefixes.flatMap { coreWordsByLang[it].orEmpty() }
+        val result = if (token.isEmpty()) {
+            predictNextWordFast(prev, primaryPrefix, secondaryPrefixes)
+        } else {
+            predictActiveTokenFast(token, primaryPrefix, secondaryPrefixes, langPrefixes, autoCorrectEnabled, transliterationEnabled)
         }
 
-        ensureCachesWarm()
+        if (predictionResultCache.size > 320) {
+            predictionResultCache.clear()
+        }
+        predictionResultCache[cacheKey] = result
+        return result
+    }
 
-        if (token.isEmpty()) {
-            val prev = previousWord?.trim()?.lowercase().orEmpty()
-            val learnedNext = if (prev.length >= 2) {
-                bigramCache[prev] ?: localRepo.queryNextWords(prev, limit = 3).map { it.nextWord }.also {
-                    if (bigramCache.size > 120) bigramCache.clear()
-                    bigramCache[prev] = it
-                }
-            } else emptyList()
-            val starterNext = nextWordStarterMap[prev].orEmpty()
-            val secondaryStarter = secondaryPrefixes.mapNotNull { sec ->
-                when (sec) {
-                    "ur", "ar" -> "السلام"
-                    "hi" -> "नमस्ते"
-                    "es" -> "Hola"
-                    "fr" -> "Bonjour"
-                    "de" -> "Hallo"
-                    "tr" -> "Merhaba"
-                    "pt" -> "Olá"
-                    "it" -> "Ciao"
-                    "ru" -> "Привет"
-                    else -> coreWordsByLang[sec]?.firstOrNull()?.replaceFirstChar { it.uppercase() }
-                }
-            }.firstOrNull()
-            val primaryDefaults = when (primaryPrefix) {
-                "ur", "ar" -> listOf("السلام", "میں", "آپ")
-                "hi" -> listOf("नमस्ते", "मैं", "आप")
-                else -> listOf("I", "The", "Hey")
+    private fun predictNextWordFast(
+        prev: String,
+        primaryPrefix: String,
+        secondaryPrefixes: List<String>
+    ): PredictionResult {
+        val learnedNext = if (prev.length >= 2) bigramCache[prev].orEmpty() else emptyList()
+        val starterNext = nextWordStarterMap[prev].orEmpty()
+        val secondaryStarter = secondaryPrefixes.mapNotNull { sec ->
+            when (sec) {
+                "ur", "ar" -> "السلام"
+                "hi" -> "नमस्ते"
+                "es" -> "Hola"
+                "fr" -> "Bonjour"
+                "de" -> "Hallo"
+                "tr" -> "Merhaba"
+                "pt" -> "Olá"
+                "it" -> "Ciao"
+                "ru" -> "Привет"
+                else -> coreWordsByLang[sec]?.firstOrNull()?.replaceFirstChar { it.uppercase() }
             }
-            val merged = (learnedNext + starterNext + primaryDefaults)
-                .distinct()
-                .filterNot { isBlocked(it) }
-                .ifEmpty { listOf("I", "The", "Hey").filterNot { isBlocked(it) } }
-            val emojiHint = suggestEmoji(prev)
-            val rightSlot = if (secondaryStarter != null &&
-                !isBlocked(secondaryStarter) &&
-                !secondaryStarter.equals(merged.getOrElse(0) { "" }, ignoreCase = true) &&
-                !secondaryStarter.equals(merged.getOrElse(1) { "" }, ignoreCase = true)
-            ) {
-                secondaryStarter
-            } else {
-                merged.getOrElse(2) { "Hey" }
+        }.firstOrNull()
+        val primaryDefaults = when (primaryPrefix) {
+            "ur", "ar" -> listOf("السلام", "میں", "آپ")
+            "hi" -> listOf("नमस्ते", "मैं", "आप")
+            else -> listOf("I", "The", "Hey")
+        }
+        val merged = ArrayList<String>(8)
+        fun addUnique(list: List<String>) {
+            for (w in list) {
+                if (!isBlocked(w) && merged.none { it.equals(w, ignoreCase = true) }) {
+                    merged.add(w)
+                }
             }
-            return PredictionResult(
-                left = merged.getOrElse(1) { "The" },
-                center = merged.getOrElse(0) { "I" },
-                right = rightSlot,
-                emojiHint = emojiHint,
-                isAutocorrectCenter = false,
-                isActivelyTyping = false
-            )
+        }
+        addUnique(learnedNext)
+        addUnique(starterNext)
+        addUnique(primaryDefaults)
+        if (merged.isEmpty()) {
+            addUnique(listOf("I", "The", "Hey"))
         }
 
+        val emojiHint = suggestEmoji(prev)
+        val rightSlot = if (secondaryStarter != null &&
+            !isBlocked(secondaryStarter) &&
+            !secondaryStarter.equals(merged.getOrElse(0) { "" }, ignoreCase = true) &&
+            !secondaryStarter.equals(merged.getOrElse(1) { "" }, ignoreCase = true)
+        ) {
+            secondaryStarter
+        } else {
+            merged.getOrElse(2) { "Hey" }
+        }
+        return PredictionResult(
+            left = merged.getOrElse(1) { "The" },
+            center = merged.getOrElse(0) { "I" },
+            right = rightSlot,
+            emojiHint = emojiHint,
+            isAutocorrectCenter = false,
+            isActivelyTyping = false
+        )
+    }
+
+    private fun lookupPrefixMatches(lang: String, lower: String): List<String> {
+        val bucket = if (lower.length >= 2) {
+            prefix2ByLang[lang]?.get(lower.substring(0, 2)).orEmpty()
+        } else if (lower.length == 1) {
+            prefix1ByLang[lang]?.get(lower[0]).orEmpty()
+        } else emptyList()
+        if (bucket.isEmpty()) return emptyList()
+        val out = ArrayList<String>(minOf(bucket.size, 8))
+        for (w in bucket) {
+            if (w.startsWith(lower) && !isBlocked(w)) {
+                out.add(w)
+                if (out.size >= 8) break
+            }
+        }
+        return out
+    }
+
+    private fun predictActiveTokenFast(
+        token: String,
+        primaryPrefix: String,
+        secondaryPrefixes: List<String>,
+        langPrefixes: List<String>,
+        autoCorrectEnabled: Boolean,
+        transliterationEnabled: Boolean
+    ): PredictionResult {
         val lower = token.lowercase()
-        val learnedPrefixMatches = cachedLearnedWords
-            .filter { it.startsWith(lower, ignoreCase = true) && !isBlocked(it) }
-            .take(6)
-        val primaryPrefixMatches = primaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
-        val romanUrduPrefixMatches = if ("ur" in langPrefixes) {
+        val resolvedPrimaryLang = if (coreWordsByLang.containsKey(primaryPrefix)) primaryPrefix else "en"
+
+        val learnedPrefixMatches = ArrayList<String>(6)
+        for (w in cachedLearnedWords) {
+            if (w.startsWith(lower, ignoreCase = true) && !isBlocked(w)) {
+                learnedPrefixMatches.add(w)
+                if (learnedPrefixMatches.size >= 6) break
+            }
+        }
+
+        val primaryPrefixMatches = lookupPrefixMatches(resolvedPrimaryLang, lower)
+        val romanUrduPrefixMatches = if ("ur" in langPrefixes && lower.isNotEmpty()) {
             romanUrduWords.filter { it.startsWith(lower) && !isBlocked(it) }
         } else emptyList()
-        val secondaryPrefixMatches = secondaryLexicon.filter { it.startsWith(lower) && !isBlocked(it) }
-        val lexiconPrefixMatches = (primaryPrefixMatches + romanUrduPrefixMatches + secondaryPrefixMatches).distinct()
-        val exactPrimaryMatch = (learnedPrefixMatches + primaryPrefixMatches)
-            .firstOrNull { it.equals(lower, ignoreCase = true) }
+        val secondaryPrefixMatches = if (secondaryPrefixes.isEmpty()) emptyList() else {
+            secondaryPrefixes.flatMap { sec -> lookupPrefixMatches(sec, lower) }
+        }
+
+        val lexiconPrefixMatches = ArrayList<String>(12)
+        fun appendUnique(src: List<String>) {
+            for (item in src) {
+                if (lexiconPrefixMatches.none { it.equals(item, ignoreCase = true) }) {
+                    lexiconPrefixMatches.add(item)
+                }
+            }
+        }
+        appendUnique(primaryPrefixMatches)
+        appendUnique(romanUrduPrefixMatches)
+        appendUnique(secondaryPrefixMatches)
+
+        val exactPrimaryMatch = learnedPrefixMatches.firstOrNull { it.equals(lower, ignoreCase = true) }
+            ?: primaryPrefixMatches.firstOrNull { it.equals(lower, ignoreCase = true) }
         val exactMatch = exactPrimaryMatch
             ?: lexiconPrefixMatches.firstOrNull { it.equals(lower, ignoreCase = true) }
 
@@ -905,32 +1074,43 @@ class PredictionAndSwipeEngine(
         } else null
 
         val fuzzyMatches = if (exactMatch == null && lower.length >= 2 && (lexiconPrefixMatches.size < 3 || typoFix != null)) {
-            val lexicon = (primaryLexicon + romanUrduWords.takeIf { "ur" in langPrefixes }.orEmpty() + secondaryLexicon).distinct()
-            val scored = lexicon
-                .asSequence()
-                .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }
-                .map { candidate ->
-                    val dist = editDistance(lower, candidate)
-                    candidate to dist
+            val len = lower.length
+            val pool = ArrayList<String>(64)
+            val buckets = lengthBucketByLang[resolvedPrimaryLang].orEmpty()
+            for (dLen in (len - 2).coerceAtLeast(2)..(len + 2)) {
+                buckets[dLen]?.forEach { if (!isBlocked(it)) pool.add(it) }
+            }
+            if ("ur" in langPrefixes) {
+                for (w in romanUrduWords) {
+                    if (abs(w.length - len) <= 2 && !isBlocked(w)) pool.add(w)
                 }
-                .filter { (_, dist) -> dist <= 2 }
-                .sortedWith(
-                    compareBy<Pair<String, Int>>(
-                        { it.second },
-                        { if (it.first.firstOrNull() == lower.firstOrNull()) 0 else 1 },
-                        { if (it.first.lastOrNull() == lower.lastOrNull()) 0 else 1 },
-                        { abs(it.first.length - lower.length) },
-                        { englishFrequencyRank[it.first] ?: Int.MAX_VALUE }
-                    )
-                )
+            }
+            for (sec in secondaryPrefixes) {
+                val secBuckets = lengthBucketByLang[sec].orEmpty()
+                for (dLen in (len - 1).coerceAtLeast(2)..(len + 1)) {
+                    secBuckets[dLen]?.forEach { if (!isBlocked(it)) pool.add(it) }
+                }
+            }
+            val scored = pool
+                .asSequence()
+                .distinct()
+                .mapNotNull { candidate ->
+                    val dist = editDistance(lower, candidate)
+                    if (dist <= 2) {
+                        val proximity = keyboardProximityPenalty(lower, candidate)
+                        val firstMatch = if (candidate.firstOrNull() == lower.firstOrNull()) 0 else 1
+                        val lastMatch = if (candidate.lastOrNull() == lower.lastOrNull()) 0 else 1
+                        val lenDiff = abs(candidate.length - len)
+                        val freq = englishFrequencyRank[candidate] ?: 9999
+                        val total = dist * 1000 + proximity * 10 + firstMatch * 120 + lastMatch * 80 + lenDiff * 40 + (freq / 10)
+                        candidate to total
+                    } else null
+                }
+                .sortedBy { it.second }
                 .take(4)
                 .map { it.first }
                 .toList()
-            if (typoFix != null) {
-                (listOf(typoFix) + scored).distinct()
-            } else {
-                scored
-            }
+            if (typoFix != null) (listOf(typoFix) + scored).distinct() else scored
         } else if (typoFix != null) {
             listOf(typoFix)
         } else emptyList()
@@ -943,17 +1123,22 @@ class PredictionAndSwipeEngine(
             secondaryPrefixes = secondaryPrefixes
         ).filterNot { isBlocked(it) }
 
-        val candidates = (listOfNotNull(typoFix) + learnedPrefixMatches + lexiconPrefixMatches + fuzzyMatches)
-            .distinct()
-            .filterNot { isBlocked(it) }
+        val candidates = ArrayList<String>(14)
+        fun addCandidate(w: String?) {
+            if (w != null && !isBlocked(w) && candidates.none { it.equals(w, ignoreCase = true) }) {
+                candidates.add(w)
+            }
+        }
+        addCandidate(typoFix)
+        learnedPrefixMatches.forEach(::addCandidate)
+        lexiconPrefixMatches.forEach(::addCandidate)
+        fuzzyMatches.forEach(::addCandidate)
 
-        // If user is typing a real English/primary word (e.g., "Hello"), keep center as the primary word
-        // and surface Urdu / second-language translation directly in the suggestion bar!
-        // If user typed Roman transliteration (e.g., "salam", "shukriya"), keep transliteration in center.
         val preferTranslitCenter = translitCandidates.isNotEmpty() && exactPrimaryMatch == null
 
         val center = when {
             preferTranslitCenter -> translitCandidates.first()
+            typoFix != null && exactMatch == null && autoCorrectEnabled -> preserveCase(token, typoFix)
             exactMatch != null -> preserveCase(token, exactMatch)
             autoCorrectEnabled && candidates.isNotEmpty() -> preserveCase(token, candidates.first())
             else -> token
@@ -996,6 +1181,22 @@ class PredictionAndSwipeEngine(
             shortcutExpansion = matchedShortcut,
             isActivelyTyping = true
         )
+    }
+
+    private fun keyboardProximityPenalty(a: String, b: String): Int {
+        if (a.length != b.length) return 15
+        var penalty = 0
+        for (i in a.indices) {
+            if (a[i] != b[i]) {
+                val p1 = keyNormalizedPositions[a[i]]
+                val p2 = keyNormalizedPositions[b[i]]
+                penalty += if (p1 != null && p2 != null) {
+                    val dist = hypot((p1.x - p2.x).toDouble(), (p1.y - p2.y).toDouble())
+                    (dist * 30).toInt()
+                } else 12
+            }
+        }
+        return penalty
     }
 
     fun hasBilingualMatchForToken(token: String, secondaryPrefixes: List<String>, primaryPrefix: String): Boolean {

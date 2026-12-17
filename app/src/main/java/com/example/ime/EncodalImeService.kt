@@ -129,6 +129,9 @@ class EncodalImeService :
         localRepo = SwiftKeyLocalRepository(applicationContext)
         pinnedClipboardSyncManager = PinnedClipboardSyncManager(applicationContext, localRepo)
         predictionEngine = PredictionAndSwipeEngine(localRepo)
+        serviceScope.launch(Dispatchers.IO) {
+            predictionEngine.warmUp()
+        }
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
     }
 
@@ -855,21 +858,48 @@ class EncodalImeService :
         val currentLangCode = activePrefs.currentLanguageCode
         val autoCorrect = activePrefs.autoCorrectEnabled
         val translit = activePrefs.transliterationEnabled
-        predictionJob?.cancel()
-        predictionJob = serviceScope.launch {
-            val next = withContext(Dispatchers.Default) {
-                predictionEngine.predict(
-                    currentToken = token,
-                    previousWord = prev,
-                    activeLanguageCodes = activeLangs,
-                    autoCorrectEnabled = autoCorrect,
-                    transliterationEnabled = translit,
-                    currentLanguageCode = currentLangCode
-                )
-            }
-            predictionsState = next
 
-            if (token.length >= 2 && activeLangs.size > 1) {
+        predictionJob?.cancel()
+        val ready = predictionEngine.isReady()
+        val instant = if (ready) {
+            predictionEngine.predictFast(
+                currentToken = token,
+                previousWord = prev,
+                activeLanguageCodes = activeLangs,
+                autoCorrectEnabled = autoCorrect,
+                transliterationEnabled = translit,
+                currentLanguageCode = currentLangCode
+            )
+        } else null
+
+        if (instant != null) {
+            predictionsState = instant
+        }
+
+        val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
+        val needsRemoteBilingual = token.length >= 2 && activeLangs.size > 1
+
+        if (ready && !needsDbBigramLookup && !needsRemoteBilingual) {
+            return
+        }
+
+        predictionJob = serviceScope.launch {
+            val next = if (!ready || needsDbBigramLookup) {
+                withContext(Dispatchers.Default) {
+                    predictionEngine.predict(
+                        currentToken = token,
+                        previousWord = prev,
+                        activeLanguageCodes = activeLangs,
+                        autoCorrectEnabled = autoCorrect,
+                        transliterationEnabled = translit,
+                        currentLanguageCode = currentLangCode
+                    )
+                }.also { predictionsState = it }
+            } else {
+                instant!!
+            }
+
+            if (needsRemoteBilingual) {
                 val primaryPrefix = currentLangCode.substringBefore("_").lowercase()
                 val secondaryCode = activeLangs.firstOrNull {
                     it.substringBefore("_").lowercase() != primaryPrefix

@@ -1,8 +1,11 @@
 package com.example
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.example.keyboard.ui.KeyboardView
 import com.example.keyboard.ui.ShiftMode
@@ -22,7 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class KeyboardLayoutUiTest {
 
     @get:Rule
@@ -197,4 +203,79 @@ class KeyboardLayoutUiTest {
 
         assertEquals(listOf("a", "s"), typed)
     }
+
+    @Test
+    fun soundAndVibrationCard_updatesLongPressDelayViaPresetChips() {
+        var selectedDelay by mutableStateOf(300)
+        composeTestRule.setContent {
+            com.example.ui.theme.EncodalSwiftKeyTheme {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.screens.SoundAndVibrationSettingsCard(
+                        prefs = com.example.data.prefs.KeyboardPreferences(longPressDelayMs = selectedDelay),
+                        onToggleHaptic = {},
+                        onToggleSound = {},
+                        onHapticLevelChange = {},
+                        onSoundVolumeChange = {},
+                        onLongPressDelayChange = { selectedDelay = it }
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_long_press_preset_0")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(0, selectedDelay)
+
+        composeTestRule.onNodeWithTag("settings_long_press_preset_500")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(500, selectedDelay)
+    }
+
+    @Test
+    fun settingsScreen_supportsLiveSearchFilteringAndAccountDiagnostics() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ui.SwiftKeyViewModel(app)
+        composeTestRule.setContent {
+            com.example.ui.theme.EncodalSwiftKeyTheme {
+                com.example.ui.screens.SettingsScreen(
+                    viewModel = vm,
+                    cloudSyncViewModel = null,
+                    isFirebaseAvailable = true,
+                    userDisplayName = null,
+                    userEmail = null,
+                    onSignOut = {},
+                    onNavigateToThemes = {},
+                    onNavigateToLanguages = {},
+                    onOpenUpdateModal = {},
+                    onShowSnackbar = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_hub_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_hub_account").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_search_input").assertIsDisplayed()
+
+        // Search filters down to matching sections & quick toggles
+        composeTestRule.onNodeWithTag("settings_search_input").performTextInput("delay")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_hub_sound_vibration").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_hub_themes").assertDoesNotExist()
+
+        // Clear search and verify Account -> App Check diagnostics card opens
+        composeTestRule.onNodeWithTag("settings_search_input").performTextReplacement("")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_hub_account").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_app_check_card").assertIsDisplayed()
+    }
 }
+

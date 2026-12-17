@@ -33,7 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class KeyboardFeaturesRobolectricTest {
 
     private lateinit var context: Context
@@ -402,4 +402,46 @@ class KeyboardFeaturesRobolectricTest {
         assertEquals("I received the message", vm.applyOfflineSpellcheck("I recieved teh mesage"))
         assertNull(vm.applyOfflineSpellcheck("   "))
     }
+
+    @Test
+    fun predictFast_handlesWarmUpAndEverydayContractionsAtLowLatency() = runTest {
+        engine.warmUp()
+        assertTrue(engine.isReady())
+
+        val imResult = engine.predictFast(
+            currentToken = "im",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true
+        )
+        assertEquals("I'm", imResult.center)
+        assertTrue(imResult.isAutocorrectCenter)
+
+        val dontResult = engine.predictFast(
+            currentToken = "dont",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true
+        )
+        assertEquals("don't", dontResult.center)
+        assertTrue(dontResult.isAutocorrectCenter)
+    }
+
+    @Test
+    fun appCheckDiagnostics_reportsStatusAndPersistsCustomDebugToken() {
+        if (!BuildConfig.DEBUG) return
+        val before = com.example.ai.getAppCheckDiagnostics(context)
+        assertTrue(before.isDebugBuild)
+
+        val applied = com.example.ai.applyCustomDebugToken(context, "11111111-2222-3333-4444-555555555555")
+        assertTrue(applied)
+
+        val after = com.example.ai.getAppCheckDiagnostics(context)
+        assertTrue(after.isConfigured)
+        assertTrue(after.hasTrustedDebugToken)
+        assertEquals("custom", after.tokenSource)
+        assertEquals("11111111-2222-3333-4444-555555555555", after.fullDebugSecret)
+        assertEquals("Debug Token Active", after.modeLabel)
+    }
 }
+

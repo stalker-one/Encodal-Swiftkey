@@ -81,6 +81,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.keyboard.model.KeyboardThemeSpec
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -252,6 +253,7 @@ fun KeyboardView(
     onFeedback: () -> Unit = {}
 ) {
     var symbolPage by remember { mutableIntStateOf(0) } // 0 = letter rows, 1 = ?123, 2 = =\<
+    val sharedScope = rememberCoroutineScope()
 
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -316,18 +318,14 @@ fun KeyboardView(
                         popupBgColor = theme.barBg,
                         showBorder = showKeyBorders,
                         longPressDelayMs = longPressDelayMs,
+                        sharedScope = sharedScope,
                         modifier = Modifier
                             .weight(1f)
                             .height((keyRowHeight.value * 0.84f).dp)
                             .testTag("kb_key_$num"),
-                        onTap = {
-                            onFeedback()
-                            onKeyText(num)
-                        },
-                        onVariantSelected = { sym ->
-                            onFeedback()
-                            onKeyText(sym)
-                        },
+                        onPressDownFeedback = onFeedback,
+                        onTap = { onKeyText(num) },
+                        onVariantSelected = { sym -> onKeyText(sym) },
                         onLongPressFeedback = onFeedback
                     )
                 }
@@ -359,18 +357,14 @@ fun KeyboardView(
                         popupBgColor = theme.barBg,
                         showBorder = showKeyBorders,
                         longPressDelayMs = longPressDelayMs,
+                        sharedScope = sharedScope,
                         modifier = Modifier
                             .weight(1f)
                             .height((keyRowHeight.value * 0.78f).dp)
                             .testTag("kb_alt_sym_key_$sym"),
-                        onTap = {
-                            onFeedback()
-                            onKeyText(sym)
-                        },
-                        onVariantSelected = { chosen ->
-                            onFeedback()
-                            onKeyText(chosen)
-                        },
+                        onPressDownFeedback = onFeedback,
+                        onTap = { onKeyText(sym) },
+                        onVariantSelected = { chosen -> onKeyText(chosen) },
                         onLongPressFeedback = onFeedback
                     )
                 }
@@ -394,6 +388,7 @@ fun KeyboardView(
                     quickDeleteEnabled = quickDeleteEnabled,
                     keyRowHeight = keyRowHeight,
                     longPressDelayMs = longPressDelayMs,
+                    sharedScope = sharedScope,
                     keyBg = keyBg,
                     specialKeyBg = specialKeyBg,
                     popupBgColor = theme.barBg,
@@ -403,8 +398,8 @@ fun KeyboardView(
                     flowTrailColor = theme.flowTrail,
                     showBorders = showKeyBorders,
                     showHintSymbols = true,
+                    onPressDownFeedback = onFeedback,
                     onKeyTap = { ch ->
-                        onFeedback()
                         val committed = if (shiftMode != ShiftMode.OFF) ch.uppercase() else ch
                         onKeyText(committed)
                         if (shiftMode == ShiftMode.ONCE) {
@@ -412,7 +407,6 @@ fun KeyboardView(
                         }
                     },
                     onVariantSelected = { sym ->
-                        onFeedback()
                         val committed = if (shiftMode != ShiftMode.OFF && sym.length == 1 && sym[0].isLetter()) {
                             sym.uppercase()
                         } else {
@@ -424,7 +418,6 @@ fun KeyboardView(
                         }
                     },
                     onShiftTap = {
-                        onFeedback()
                         onShiftModeChange(
                             when (shiftMode) {
                                 ShiftMode.OFF -> ShiftMode.ONCE
@@ -434,15 +427,11 @@ fun KeyboardView(
                         )
                     },
                     onShiftLongPress = {
-                        onFeedback()
                         onShiftModeChange(
                             if (shiftMode == ShiftMode.CAPS_LOCK) ShiftMode.OFF else ShiftMode.CAPS_LOCK
                         )
                     },
-                    onBackspaceTap = {
-                        onFeedback()
-                        onBackspace()
-                    },
+                    onBackspaceTap = onBackspace,
                     onBackspaceWordRepeat = {
                         onFeedback()
                         onBackspaceWord()
@@ -458,6 +447,7 @@ fun KeyboardView(
                     page = targetPage,
                     keyRowHeight = keyRowHeight,
                     longPressDelayMs = longPressDelayMs,
+                    sharedScope = sharedScope,
                     keyBg = keyBg,
                     specialKeyBg = specialKeyBg,
                     popupBgColor = theme.barBg,
@@ -465,19 +455,11 @@ fun KeyboardView(
                     specialKeyText = theme.specialKeyText,
                     accent = theme.accent,
                     showBorders = showKeyBorders,
-                    onKeyTap = { sym ->
-                        onFeedback()
-                        onKeyText(sym)
-                    },
+                    onPressDownFeedback = onFeedback,
+                    onKeyTap = { sym -> onKeyText(sym) },
                     onLongPressFeedback = onFeedback,
-                    onTogglePage = {
-                        onFeedback()
-                        symbolPage = if (symbolPage == 1) 2 else 1
-                    },
-                    onBackspaceTap = {
-                        onFeedback()
-                        onBackspace()
-                    },
+                    onTogglePage = { symbolPage = if (symbolPage == 1) 2 else 1 },
+                    onBackspaceTap = onBackspace,
                     onBackspaceWordRepeat = {
                         onFeedback()
                         onBackspaceWord()
@@ -503,28 +485,26 @@ fun KeyboardView(
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
                 longPressDelayMs = longPressDelayMs,
+                sharedScope = sharedScope,
                 showPressPreviewPopup = false,
                 modifier = Modifier
                     .weight(1.35f)
                     .height(keyRowHeight)
                     .testTag("kb_key_symbols"),
-                onTap = {
-                    onFeedback()
-                    symbolPage = if (symbolPage == 0) 1 else 0
-                }
+                onPressDownFeedback = onFeedback,
+                onTap = { symbolPage = if (symbolPage == 0) 1 else 0 }
             )
 
             if (dedicatedEmojiKey) {
                 FastTapIconKey(
                     bgColor = specialKeyBg,
+                    sharedScope = sharedScope,
                     modifier = Modifier
                         .weight(0.95f)
                         .height(keyRowHeight)
                         .testTag("kb_key_emoji"),
-                    onTap = {
-                        onFeedback()
-                        onOpenEmojiPanel()
-                    }
+                    onPressDownFeedback = onFeedback,
+                    onTap = onOpenEmojiPanel
                 ) {
                     Icon(
                         imageVector = Icons.Default.EmojiEmotions,
@@ -546,18 +526,14 @@ fun KeyboardView(
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
                 longPressDelayMs = longPressDelayMs,
+                sharedScope = sharedScope,
                 modifier = Modifier
                     .weight(0.9f)
                     .height(keyRowHeight)
                     .testTag("kb_key_comma"),
-                onTap = {
-                    onFeedback()
-                    onKeyText(",")
-                },
-                onVariantSelected = { chosen ->
-                    onFeedback()
-                    onKeyText(chosen)
-                },
+                onPressDownFeedback = onFeedback,
+                onTap = { onKeyText(",") },
+                onVariantSelected = { chosen -> onKeyText(chosen) },
                 onLongPressFeedback = onFeedback
             )
 
@@ -576,8 +552,7 @@ fun KeyboardView(
                 modifier = Modifier
                     .weight(if (dedicatedEmojiKey) 3.8f else 4.75f)
                     .height(keyRowHeight)
-                    .clip(KEY_SHAPE)
-                    .background(if (isCursorScrubbing) theme.accent.copy(alpha = 0.24f) else keyBg)
+                    .background(if (isCursorScrubbing) theme.accent.copy(alpha = 0.24f) else keyBg, KEY_SHAPE)
                     .then(
                         if (showKeyBorders) {
                             Modifier.border(0.6.dp, theme.keyText.copy(alpha = 0.14f), KEY_SHAPE)
@@ -586,11 +561,12 @@ fun KeyboardView(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            latestFeedback()
                             var prevX = down.position.x
                             var totalDx = 0f
                             var stepAccumulator = 0f
                             var longPressActive = false
-                            val cursorJob = spaceScope.launch {
+                            val cursorJob = sharedScope.launch {
                                 delay(latestSpaceDelay.toLong().coerceIn(140L, 500L))
                                 if (latestCursorEnabled) {
                                     longPressActive = true
@@ -626,10 +602,8 @@ fun KeyboardView(
                                 isCursorScrubbing = false
                                 if (!wasCursor) {
                                     if (abs(totalDx) > 42f) {
-                                        latestFeedback()
                                         latestCycleLang()
                                     } else {
-                                        latestFeedback()
                                         latestSpaceTap()
                                     }
                                 }
@@ -703,22 +677,17 @@ fun KeyboardView(
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
                 longPressDelayMs = longPressDelayMs,
+                sharedScope = sharedScope,
                 modifier = Modifier
                     .weight(0.95f)
                     .height(keyRowHeight)
                     .testTag("kb_key_period"),
-                onTap = {
-                    onFeedback()
-                    onKeyText(".")
-                },
-                onVariantSelected = { chosen ->
-                    onFeedback()
-                    onKeyText(chosen)
-                },
+                onPressDownFeedback = onFeedback,
+                onTap = { onKeyText(".") },
+                onVariantSelected = { chosen -> onKeyText(chosen) },
                 onLongPressFeedback = onFeedback
             )
 
-            val enterScope = rememberCoroutineScope()
             val latestEmojiOnEnter by rememberUpdatedState(emojiOnEnterKey)
             val latestOpenEmoji by rememberUpdatedState(onOpenEmojiPanel)
             val latestOnEnter by rememberUpdatedState(onEnter)
@@ -734,15 +703,15 @@ fun KeyboardView(
                         scaleX = if (enterPressed) 0.94f else 1f
                         scaleY = if (enterPressed) 0.94f else 1f
                     }
-                    .clip(KEY_SHAPE)
-                    .background(if (enterPressed) theme.accent.copy(alpha = 0.82f) else theme.accent)
+                    .background(if (enterPressed) theme.accent.copy(alpha = 0.82f) else theme.accent, KEY_SHAPE)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             enterPressed = true
+                            latestEnterFeedback()
                             var emojiOpened = false
                             val longJob = if (latestEmojiOnEnter) {
-                                enterScope.launch {
+                                sharedScope.launch {
                                     delay(longPressDelayMs.toLong().coerceIn(140L, 500L))
                                     emojiOpened = true
                                     latestEnterFeedback()
@@ -760,7 +729,6 @@ fun KeyboardView(
                                 enterPressed = false
                             }
                             if (!emojiOpened) {
-                                latestEnterFeedback()
                                 latestOnEnter()
                             }
                         }
@@ -807,14 +775,13 @@ fun KeyboardView(
                 arrows.forEach { (icon, dir) ->
                     FastTapIconKey(
                         bgColor = specialKeyBg,
+                        sharedScope = sharedScope,
                         modifier = Modifier
                             .weight(1f)
                             .height(32.dp)
                             .testTag("kb_arrow_$dir"),
-                        onTap = {
-                            onFeedback()
-                            onArrowKey(dir)
-                        }
+                        onPressDownFeedback = onFeedback,
+                        onTap = { onArrowKey(dir) }
                     ) {
                         Icon(
                             imageVector = icon,
@@ -838,6 +805,7 @@ private fun QwertyRowsWithSwipeOverlay(
     quickDeleteEnabled: Boolean,
     keyRowHeight: Dp,
     longPressDelayMs: Int,
+    sharedScope: CoroutineScope,
     keyBg: Color,
     specialKeyBg: Color,
     popupBgColor: Color,
@@ -847,6 +815,7 @@ private fun QwertyRowsWithSwipeOverlay(
     flowTrailColor: Color,
     showBorders: Boolean,
     showHintSymbols: Boolean,
+    onPressDownFeedback: () -> Unit,
     onKeyTap: (String) -> Unit,
     onVariantSelected: (String) -> Unit,
     onShiftTap: () -> Unit,
@@ -860,7 +829,6 @@ private fun QwertyRowsWithSwipeOverlay(
     val fadingTrailPoints = remember { mutableStateListOf<Offset>() }
     val trailFadeAlpha = remember { Animatable(1f) }
     val trailPath = remember { Path() }
-    val trailScope = rememberCoroutineScope()
     var fadeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var areaSize by remember { mutableStateOf(IntSize(1, 1)) }
     val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
@@ -899,7 +867,7 @@ private fun QwertyRowsWithSwipeOverlay(
                                 fadingTrailPoints.addAll(swipePoints)
                                 swipePoints.clear()
                                 fadeJob?.cancel()
-                                fadeJob = trailScope.launch {
+                                fadeJob = sharedScope.launch {
                                     trailFadeAlpha.snapTo(1f)
                                     trailFadeAlpha.animateTo(0f, animationSpec = tween(durationMillis = 200))
                                     fadingTrailPoints.clear()
@@ -922,7 +890,7 @@ private fun QwertyRowsWithSwipeOverlay(
                                     isSwiping = true
                                     fadeJob?.cancel()
                                     fadingTrailPoints.clear()
-                                    trailScope.launch { trailFadeAlpha.snapTo(1f) }
+                                    sharedScope.launch { trailFadeAlpha.snapTo(1f) }
                                     swipePoints.clear()
                                     swipePoints.add(startPos)
                                     swipePoints.add(change.position)
@@ -964,6 +932,8 @@ private fun QwertyRowsWithSwipeOverlay(
                             },
                             borderColor = if (shiftMode == ShiftMode.CAPS_LOCK) accent else null,
                             longPressDelayMs = longPressDelayMs,
+                            sharedScope = sharedScope,
+                            onPressDownFeedback = onPressDownFeedback,
                             onLongPress = onShiftLongPress,
                             modifier = Modifier
                                 .weight(1.35f)
@@ -1021,10 +991,12 @@ private fun QwertyRowsWithSwipeOverlay(
                             popupBgColor = popupBgColor,
                             showBorder = showBorders,
                             longPressDelayMs = longPressDelayMs,
+                            sharedScope = sharedScope,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(keyRowHeight)
                                 .testTag("kb_key_letter_$lower"),
+                            onPressDownFeedback = onPressDownFeedback,
                             onTap = { onKeyTap(keyChar) },
                             onVariantSelected = onVariantSelected,
                             onLongPressFeedback = onLongPressFeedback
@@ -1040,6 +1012,8 @@ private fun QwertyRowsWithSwipeOverlay(
                             iconTint = specialKeyText,
                             longPressDelayMs = longPressDelayMs,
                             quickDeleteEnabled = quickDeleteEnabled,
+                            sharedScope = sharedScope,
+                            onPressDownFeedback = onPressDownFeedback,
                             onSingleDelete = onBackspaceTap,
                             onWordDeleteRepeat = onBackspaceWordRepeat,
                             modifier = Modifier
@@ -1116,6 +1090,7 @@ private fun SpecialSymbolsGrid(
     page: Int,
     keyRowHeight: Dp,
     longPressDelayMs: Int,
+    sharedScope: CoroutineScope,
     keyBg: Color,
     specialKeyBg: Color,
     popupBgColor: Color,
@@ -1123,6 +1098,7 @@ private fun SpecialSymbolsGrid(
     specialKeyText: Color,
     accent: Color,
     showBorders: Boolean,
+    onPressDownFeedback: () -> Unit,
     onKeyTap: (String) -> Unit,
     onLongPressFeedback: () -> Unit,
     onTogglePage: () -> Unit,
@@ -1151,11 +1127,13 @@ private fun SpecialSymbolsGrid(
                         popupBgColor = popupBgColor,
                         showBorder = showBorders,
                         longPressDelayMs = longPressDelayMs,
+                        sharedScope = sharedScope,
                         showPressPreviewPopup = false,
                         modifier = Modifier
                             .weight(1.4f)
                             .height(keyRowHeight)
                             .testTag("kb_key_symbol_page"),
+                        onPressDownFeedback = onPressDownFeedback,
                         onTap = onTogglePage
                     )
                 }
@@ -1176,10 +1154,12 @@ private fun SpecialSymbolsGrid(
                         popupBgColor = popupBgColor,
                         showBorder = showBorders,
                         longPressDelayMs = longPressDelayMs,
+                        sharedScope = sharedScope,
                         modifier = Modifier
                             .weight(1f)
                             .height(keyRowHeight)
                             .testTag("kb_sym_key_$sym"),
+                        onPressDownFeedback = onPressDownFeedback,
                         onTap = { onKeyTap(sym) },
                         onVariantSelected = onKeyTap,
                         onLongPressFeedback = onLongPressFeedback
@@ -1190,6 +1170,8 @@ private fun SpecialSymbolsGrid(
                         bgColor = specialKeyBg,
                         iconTint = specialKeyText,
                         longPressDelayMs = longPressDelayMs,
+                        sharedScope = sharedScope,
+                        onPressDownFeedback = onPressDownFeedback,
                         onSingleDelete = onBackspaceTap,
                         onWordDeleteRepeat = onBackspaceWordRepeat,
                         modifier = Modifier
@@ -1209,9 +1191,11 @@ private fun SpecialSymbolsGrid(
 @Composable
 private fun FastTapIconKey(
     bgColor: Color,
+    sharedScope: CoroutineScope,
     modifier: Modifier = Modifier,
     borderColor: Color? = null,
     longPressDelayMs: Int = 300,
+    onPressDownFeedback: () -> Unit = {},
     onLongPress: (() -> Unit)? = null,
     onTap: () -> Unit,
     content: @Composable () -> Unit
@@ -1219,8 +1203,8 @@ private fun FastTapIconKey(
     var isPressed by remember { mutableStateOf(false) }
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
+    val latestPressFeedback by rememberUpdatedState(onPressDownFeedback)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
-    val scope = rememberCoroutineScope()
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1229,8 +1213,7 @@ private fun FastTapIconKey(
                 scaleX = if (isPressed) 0.94f else 1f
                 scaleY = if (isPressed) 0.94f else 1f
             }
-            .clip(KEY_SHAPE)
-            .background(if (isPressed) bgColor.copy(alpha = 0.78f) else bgColor)
+            .background(if (isPressed) bgColor.copy(alpha = 0.78f) else bgColor, KEY_SHAPE)
             .then(
                 if (borderColor != null) {
                     Modifier.border(1.dp, borderColor.copy(alpha = 0.75f), KEY_SHAPE)
@@ -1240,9 +1223,10 @@ private fun FastTapIconKey(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     isPressed = true
+                    latestPressFeedback()
                     var longPressed = false
                     val longJob = if (latestOnLongPress != null) {
-                        scope.launch {
+                        sharedScope.launch {
                             delay(latestDelay.toLong().coerceIn(140L, 500L))
                             longPressed = true
                             latestOnLongPress?.invoke()
@@ -1286,6 +1270,8 @@ fun RepeatableBackspaceKey(
     iconTint: Color,
     longPressDelayMs: Int = 300,
     quickDeleteEnabled: Boolean = true,
+    sharedScope: CoroutineScope? = null,
+    onPressDownFeedback: () -> Unit = {},
     onSingleDelete: () -> Unit,
     onWordDeleteRepeat: () -> Unit,
     modifier: Modifier = Modifier
@@ -1294,9 +1280,10 @@ fun RepeatableBackspaceKey(
     var isQuickSliding by remember { mutableStateOf(false) }
     val latestSingleDelete by rememberUpdatedState(onSingleDelete)
     val latestWordDelete by rememberUpdatedState(onWordDeleteRepeat)
+    val latestPressFeedback by rememberUpdatedState(onPressDownFeedback)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
     val latestQuickDelete by rememberUpdatedState(quickDeleteEnabled)
-    val scope = rememberCoroutineScope()
+    val scope = sharedScope ?: rememberCoroutineScope()
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1305,19 +1292,20 @@ fun RepeatableBackspaceKey(
                 scaleX = if (isPressed) 0.93f else 1f
                 scaleY = if (isPressed) 0.93f else 1f
             }
-            .clip(KEY_SHAPE)
             .background(
                 when {
                     isQuickSliding -> Color(0xFFEF4444).copy(alpha = 0.28f)
                     isPressed -> bgColor.copy(alpha = 0.76f)
                     else -> bgColor
-                }
+                },
+                KEY_SHAPE
             )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
                     isPressed = true
+                    latestPressFeedback()
                     var longPressTriggered = false
                     var quickSlideUsed = false
                     var slideWordSteps = 0
@@ -1373,9 +1361,10 @@ fun RepeatableBackspaceKey(
 
 /**
  * Zero-latency keycap with:
- * - Immediate press highlight & optional key-anchored press preview popup
- * - Key-anchored long-press symbol/accent popup right above THIS key (never at the top of the keyboard)
- * - Horizontal slide-to-select while finger is still held -> inserts highlighted symbol on release
+ * - Instant touch-down haptic/audio feedback
+ * - GPU graphicsLayer press response without relayout or clip-layer overhead
+ * - Key-anchored long-press symbol/accent popup right above THIS key
+ * - 2D slide-to-select while finger is held -> commits symbol on release
  */
 @Composable
 private fun KeyboardKeyCap(
@@ -1389,8 +1378,10 @@ private fun KeyboardKeyCap(
     popupBgColor: Color,
     showBorder: Boolean,
     longPressDelayMs: Int = 300,
+    sharedScope: CoroutineScope? = null,
     showPressPreviewPopup: Boolean = true,
     modifier: Modifier = Modifier,
+    onPressDownFeedback: () -> Unit = {},
     onTap: () -> Unit,
     onVariantSelected: (String) -> Unit = {},
     onLongPressFeedback: () -> Unit = {}
@@ -1403,9 +1394,10 @@ private fun KeyboardKeyCap(
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnVariantSelected by rememberUpdatedState(onVariantSelected)
     val latestOnFeedback by rememberUpdatedState(onLongPressFeedback)
+    val latestPressFeedback by rememberUpdatedState(onPressDownFeedback)
     val latestVariants by rememberUpdatedState(variants)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
-    val scope = rememberCoroutineScope()
+    val scope = sharedScope ?: rememberCoroutineScope()
     val density = LocalDensity.current
 
     Box(
@@ -1416,8 +1408,7 @@ private fun KeyboardKeyCap(
                 scaleX = s
                 scaleY = s
             }
-            .clip(KEY_SHAPE)
-            .background(if (isPressed) accentColor.copy(alpha = 0.28f) else bgColor)
+            .background(if (isPressed) accentColor.copy(alpha = 0.28f) else bgColor, KEY_SHAPE)
             .then(
                 if (showBorder) {
                     Modifier.border(
@@ -1435,6 +1426,7 @@ private fun KeyboardKeyCap(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downPos = down.position
                     isPressed = true
+                    latestPressFeedback()
                     showVariantsPopup = false
                     selectedVariantIdx = 0
                     var abortedBySwipe = false

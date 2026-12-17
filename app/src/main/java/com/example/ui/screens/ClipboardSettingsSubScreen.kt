@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,32 +15,34 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +64,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.prefs.KeyboardPreferences
 import com.example.ui.SwiftKeyViewModel
+import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
+import com.example.ui.theme.SwiftKeyIndigo
 
 @Composable
 internal fun ClipboardSettingsSubScreen(
@@ -93,131 +96,127 @@ internal fun ClipboardSettingsSubScreen(
         else clipboardItems.filter { it.text.contains(q, ignoreCase = true) }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .testTag("settings_clipboard_screen")
-    ) {
+    SettingsBackdropContainer(modifier = Modifier.testTag("settings_clipboard_screen")) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(if (prefs.clipboardSingleColumn) 1 else 2),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 88.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .align(Alignment.TopCenter)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 92.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp)
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("clipboard_back_btn")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Settings")
+                ModernSubScreenTopBar(
+                    title = "Clipboard",
+                    subtitle = "${clipboardItems.size} clips • ${textShortcuts.size} shortcuts",
+                    backTestTag = "clipboard_back_btn",
+                    onBack = onBack,
+                    trailingAction = {
+                        IconButton(
+                            onClick = { showInfoDialog = true },
+                            modifier = Modifier.testTag("clipboard_info_btn")
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = "Clipboard info")
+                        }
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Clipboard",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.testTag("clipboard_info_btn")
-                    ) {
-                        Icon(Icons.Default.Info, contentDescription = "Clipboard info")
-                    }
-                }
+                )
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingSwitchDescriptionRow(
-                        title = "Remember copied items",
-                        subtitle = "All copied text will be saved in clipboard",
-                        checked = prefs.rememberCopiedItems,
-                        testTagName = "clip_remember_copied"
-                    ) { viewModel.updateClipboardSettings(rememberCopiedItems = it) }
-
-                    SettingSwitchDescriptionRow(
-                        title = "Remember screenshots",
-                        subtitle = "Screenshots will be saved in clipboard",
-                        checked = prefs.rememberScreenshots,
-                        testTagName = "clip_remember_screenshots"
-                    ) { viewModel.updateClipboardSettings(rememberScreenshots = it) }
-
-                    SettingSwitchDescriptionRow(
-                        title = "Single column view",
-                        subtitle = "Switch on for single column view",
-                        checked = prefs.clipboardSingleColumn,
-                        testTagName = "clip_single_column"
-                    ) { viewModel.updateClipboardSettings(clipboardSingleColumn = it) }
-
-                    SettingSwitchDescriptionRow(
-                        title = "Sync clipboard history",
-                        subtitle = "Copy and paste text across your signed-in devices. When this is on, pinned clips sync securely with your cloud account.",
-                        checked = prefs.syncClipboardHistory,
-                        testTagName = "clip_sync_history"
-                    ) { viewModel.updateClipboardSettings(syncClipboardHistory = it) }
-
-                    SettingSwitchDescriptionRow(
-                        title = "Show last copied item as quick paste option on prediction bar",
-                        subtitle = "When this is off, your last copied item will only be shown in your clipboard history",
-                        checked = prefs.showLastClipOnPredictionBar,
-                        testTagName = "clip_quick_paste_bar"
-                    ) { viewModel.updateClipboardSettings(showLastClipOnPredictionBar = it) }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    SettingsCategoryHeader("Clipboard Behavior")
+                    SettingsGroupSurface {
+                        ModernSettingSwitchRow(
+                            title = "Remember copied items",
+                            subtitle = "All copied text will be saved in clipboard",
+                            checked = prefs.rememberCopiedItems,
+                            icon = Icons.Default.ContentPaste,
+                            tintColor = SwiftKeyCobalt,
+                            testTagName = "clip_remember_copied"
+                        ) { viewModel.updateClipboardSettings(rememberCopiedItems = it) }
+                        SettingsGroupDivider()
+                        ModernSettingSwitchRow(
+                            title = "Remember screenshots",
+                            subtitle = "Screenshots will be saved in clipboard",
+                            checked = prefs.rememberScreenshots,
+                            icon = Icons.Default.PhotoLibrary,
+                            tintColor = SwiftKeyIndigo,
+                            testTagName = "clip_remember_screenshots"
+                        ) { viewModel.updateClipboardSettings(rememberScreenshots = it) }
+                        SettingsGroupDivider()
+                        ModernSettingSwitchRow(
+                            title = "Single column view",
+                            subtitle = "Switch on for single column view",
+                            checked = prefs.clipboardSingleColumn,
+                            icon = Icons.Default.ViewColumn,
+                            tintColor = SwiftKeyCobalt,
+                            testTagName = "clip_single_column"
+                        ) { viewModel.updateClipboardSettings(clipboardSingleColumn = it) }
+                        SettingsGroupDivider()
+                        ModernSettingSwitchRow(
+                            title = "Sync clipboard history",
+                            subtitle = "Copy and paste text across your signed-in devices. Pinned clips sync securely with your cloud account.",
+                            checked = prefs.syncClipboardHistory,
+                            icon = Icons.Default.CloudSync,
+                            tintColor = AccentEmerald,
+                            testTagName = "clip_sync_history"
+                        ) { viewModel.updateClipboardSettings(syncClipboardHistory = it) }
+                        SettingsGroupDivider()
+                        ModernSettingSwitchRow(
+                            title = "Show last copied item as quick paste option on prediction bar",
+                            subtitle = "When off, your last copied item will only be shown in clipboard history",
+                            checked = prefs.showLastClipOnPredictionBar,
+                            icon = Icons.Default.Bolt,
+                            tintColor = SwiftKeyIndigo,
+                            testTagName = "clip_quick_paste_bar"
+                        ) { viewModel.updateClipboardSettings(showLastClipOnPredictionBar = it) }
+                    }
 
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
                                 newClipText = ""
                                 pinNewClip = false
                                 showAddClipDialog = true
-                            }
-                            .padding(vertical = 12.dp)
-                            .testTag("clipboard_add_new_row")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = SwiftKeyCobalt,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Add a new clip",
-                            color = SwiftKeyCobalt,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Normal
-                        )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("clipboard_add_new_row")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add a new clip")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                shortcutTrigger = ""
+                                shortcutPhrase = ""
+                                showAddShortcutDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("clipboard_add_shortcut_btn")
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = "Add text shortcut", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Shortcut")
+                        }
                     }
 
-                    ElevatedCard(
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                    SettingsGroupSurface {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { showShortcutsList = !showShortcutsList }
+                                    .padding(vertical = 6.dp)
                                     .testTag("clipboard_shortcuts_toggle")
                             ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, tint = SwiftKeyCobalt, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
+                                SettingsTonalIconBadge(icon = Icons.Default.Bolt, tintColor = SwiftKeyCobalt)
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Text shortcuts (${textShortcuts.size})",
@@ -230,16 +229,6 @@ internal fun ClipboardSettingsSubScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        shortcutTrigger = ""
-                                        shortcutPhrase = ""
-                                        showAddShortcutDialog = true
-                                    },
-                                    modifier = Modifier.testTag("clipboard_add_shortcut_btn")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Add text shortcut", tint = SwiftKeyCobalt)
-                                }
                                 Icon(
                                     imageVector = if (showShortcutsList) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                     contentDescription = if (showShortcutsList) "Hide shortcuts" else "Show shortcuts"
@@ -250,15 +239,16 @@ internal fun ClipboardSettingsSubScreen(
                                 Spacer(Modifier.height(6.dp))
                                 if (textShortcuts.isEmpty()) {
                                     Text(
-                                        text = "No shortcuts yet. Tap + to create one.",
+                                        text = "No shortcuts yet. Tap Shortcut above to create one.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 4.dp)
                                     )
                                 } else {
                                     textShortcuts.forEach { item ->
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                                         ) {
                                             Text(
                                                 text = item.trigger,
@@ -276,11 +266,8 @@ internal fun ClipboardSettingsSubScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            IconButton(
-                                                onClick = { viewModel.deleteTextShortcut(item.id) },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Delete shortcut", modifier = Modifier.size(16.dp))
+                                            IconButton(onClick = { viewModel.deleteTextShortcut(item.id) }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete shortcut", modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
@@ -302,10 +289,9 @@ internal fun ClipboardSettingsSubScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 6.dp)
                             .testTag("clipboard_search_input")
                     )
                 }
@@ -345,17 +331,17 @@ internal fun ClipboardSettingsSubScreen(
             }
         }
 
-        FloatingActionButton(
+        ExtendedFloatingActionButton(
             onClick = onNavigateToPlayground,
             containerColor = SwiftKeyCobalt,
             contentColor = Color.White,
+            icon = { Icon(Icons.Default.Keyboard, contentDescription = null) },
+            text = { Text("Test Keyboard") },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("clipboard_try_keyboard_fab")
-        ) {
-            Icon(Icons.Default.Keyboard, contentDescription = "Open Keyboard Playground")
-        }
+        )
     }
 
     if (showAddClipDialog) {
@@ -465,9 +451,12 @@ private fun ClipboardManagerCard(
     onDelete: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (clip.isPinned) SwiftKeyCobalt.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onCopy)
@@ -475,7 +464,7 @@ private fun ClipboardManagerCard(
     ) {
         Row(
             verticalAlignment = Alignment.Top,
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
         ) {
             Text(
                 text = clip.text,
@@ -483,17 +472,12 @@ private fun ClipboardManagerCard(
                 lineHeight = 19.sp,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 6.dp)
             )
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(start = 4.dp)
-            ) {
-                IconButton(
-                    onClick = onTogglePin,
-                    modifier = Modifier.size(32.dp)
-                ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onTogglePin) {
                     Icon(
                         imageVector = Icons.Default.PushPin,
                         contentDescription = if (clip.isPinned) "Unpin clip" else "Pin clip",
@@ -501,15 +485,12 @@ private fun ClipboardManagerCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete clip",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(17.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,23 +25,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SpaceBar
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material3.Button
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -60,6 +68,9 @@ import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.keyboard.model.LanguageCatalog
+import com.example.ui.theme.AccentEmerald
+import com.example.ui.theme.SwiftKeyCobalt
+import com.example.ui.theme.SwiftKeyIndigo
 import kotlin.math.roundToInt
 
 @Composable
@@ -74,13 +85,13 @@ fun ThemeSelectionSettingsCard(
     }
     val featuredThemes = remember { KeyboardThemeCatalog.allThemes.take(14) }
 
-    ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+    SettingsGroupSurface {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
+                SettingsTonalIconBadge(icon = Icons.Default.Palette, tintColor = SwiftKeyCobalt)
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Theme Selections", style = MaterialTheme.typography.titleMedium)
+                    Text("Theme Selections", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = if (prefs.activeThemeId == "custom_photo") {
                             "Custom Photo Theme active"
@@ -97,7 +108,7 @@ fun ThemeSelectionSettingsCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(Brush.linearGradient(listOf(activeTheme.bgStart, activeTheme.bgEnd)))
                     .padding(10.dp)
             ) {
@@ -111,14 +122,14 @@ fun ThemeSelectionSettingsCard(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(24.dp)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .height(25.dp)
+                                    .clip(RoundedCornerShape(6.dp))
                                     .background(activeTheme.keyBg)
                                     .then(
                                         if (prefs.showKeyBorders) Modifier.border(
                                             0.5.dp,
                                             activeTheme.keyText.copy(alpha = 0.16f),
-                                            RoundedCornerShape(5.dp)
+                                            RoundedCornerShape(6.dp)
                                         ) else Modifier
                                     )
                             ) {
@@ -134,8 +145,8 @@ fun ThemeSelectionSettingsCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1.3f)
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .height(23.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(activeTheme.specialKeyBg)
                         ) {
                             Text("?123", color = activeTheme.specialKeyText, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
@@ -144,8 +155,8 @@ fun ThemeSelectionSettingsCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(3.5f)
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .height(23.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(activeTheme.keyBg)
                         ) {
                             Text("Encodal SwiftKey", color = activeTheme.keyText.copy(alpha = 0.72f), fontSize = 9.sp)
@@ -154,8 +165,8 @@ fun ThemeSelectionSettingsCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1.3f)
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .height(23.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(activeTheme.accent)
                         ) {
                             Text("↵", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -215,14 +226,18 @@ fun ThemeSelectionSettingsCard(
                 }
             }
 
-            SettingsToggleRow(
+            SettingsGroupDivider()
+
+            ModernSettingSwitchRow(
                 title = "Show Key Borders",
+                subtitle = "Define key edges cleanly on light, dark, and photo backgrounds",
                 checked = prefs.showKeyBorders,
                 onCheckedChange = onToggleKeyBorders
             )
 
             OutlinedButton(
                 onClick = onNavigateToThemes,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_browse_themes_btn")
@@ -250,22 +265,23 @@ fun SoundAndVibrationSettingsCard(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
-    ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Vibration, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text("Sound & Vibration Feedback", style = MaterialTheme.typography.titleMedium)
-            }
-
-            SettingsToggleRow(
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader("Touch & Haptics", badge = if (prefs.hapticOnKeypress) "Active" else "Off")
+        SettingsGroupSurface {
+            ModernSettingSwitchRow(
                 title = "Haptic Keypress Vibration",
+                subtitle = "Crisp instant tactile click on finger touch-down",
                 checked = prefs.hapticOnKeypress,
+                icon = Icons.Default.Vibration,
+                tintColor = SwiftKeyCobalt,
                 onCheckedChange = onToggleHaptic
             )
 
             AnimatedVisibility(visible = prefs.hapticOnKeypress) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                ) {
                     Text(
                         text = "Vibration Strength",
                         style = MaterialTheme.typography.labelLarge,
@@ -296,32 +312,43 @@ fun SoundAndVibrationSettingsCard(
                     }
                 }
             }
+        }
 
-            HorizontalDivider()
-
-            SettingsToggleRow(
+        SettingsCategoryHeader("Keypress Audio", badge = if (prefs.soundOnKeypress) "${(prefs.soundVolume * 100).roundToInt()}%" else "Muted")
+        SettingsGroupSurface {
+            ModernSettingSwitchRow(
                 title = "Keypress Sound Effects",
+                subtitle = "Low-latency mechanical tap audio on key press",
                 checked = prefs.soundOnKeypress,
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                tintColor = SwiftKeyIndigo,
                 onCheckedChange = onToggleSound
             )
 
             AnimatedVisibility(visible = prefs.soundOnKeypress) {
-                Column {
+                Column(modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)) {
                     Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Keypress Sound Volume: ${(prefs.soundVolume * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.bodyMedium
+                            text = "Keypress Sound Volume",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
                         )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "${(prefs.soundVolume * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     Slider(
                         value = prefs.soundVolume,
@@ -331,45 +358,93 @@ fun SoundAndVibrationSettingsCard(
                     )
                 }
             }
+        }
 
-            HorizontalDivider()
-
-            Text(
-                text = "Long-Press Symbol Delay: ${prefs.longPressDelayMs} ms",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Slider(
-                value = prefs.longPressDelayMs.coerceIn(0, 500).toFloat(),
-                onValueChange = { onLongPressDelayChange(it.roundToInt()) },
-                valueRange = 0f..500f,
-                modifier = Modifier.testTag("settings_long_press_slider")
-            )
-
-            Button(
-                onClick = {
-                    if (prefs.hapticOnKeypress) {
-                        val constant = when (prefs.hapticIntensityLevel) {
-                            1 -> HapticFeedbackConstants.CLOCK_TICK
-                            3 -> HapticFeedbackConstants.VIRTUAL_KEY
-                            else -> HapticFeedbackConstants.KEYBOARD_TAP
-                        }
-                        view.performHapticFeedback(constant)
+        SettingsCategoryHeader("Long-Press Timing", badge = "${prefs.longPressDelayMs} ms")
+        SettingsGroupSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SettingsTonalIconBadge(icon = Icons.Default.Timer, tintColor = AccentEmerald)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Long-Press Symbol Delay",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Set 0–500 ms for instant or deliberate accent & symbol popups",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    if (prefs.soundOnKeypress) {
-                        if (audioManager != null) {
-                            audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, prefs.soundVolume)
-                        } else {
-                            view.playSoundEffect(SoundEffectConstants.CLICK)
-                        }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = AccentEmerald.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "${prefs.longPressDelayMs} ms",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentEmerald,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_test_feedback_btn")
-            ) {
-                Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Tap to Test Key Feedback")
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    listOf(0, 150, 300, 500).forEach { presetMs ->
+                        FilterChip(
+                            selected = prefs.longPressDelayMs == presetMs,
+                            onClick = { onLongPressDelayChange(presetMs) },
+                            label = { Text("${presetMs}ms", maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_long_press_preset_$presetMs")
+                        )
+                    }
+                }
+
+                Slider(
+                    value = prefs.longPressDelayMs.coerceIn(0, 500).toFloat(),
+                    onValueChange = { onLongPressDelayChange(it.roundToInt()) },
+                    valueRange = 0f..500f,
+                    modifier = Modifier.testTag("settings_long_press_slider")
+                )
+
+                Button(
+                    onClick = {
+                        if (prefs.hapticOnKeypress) {
+                            val constant = when (prefs.hapticIntensityLevel) {
+                                1 -> HapticFeedbackConstants.CLOCK_TICK
+                                3 -> HapticFeedbackConstants.VIRTUAL_KEY
+                                else -> HapticFeedbackConstants.KEYBOARD_TAP
+                            }
+                            view.performHapticFeedback(constant)
+                        }
+                        if (prefs.soundOnKeypress) {
+                            if (audioManager != null) {
+                                audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, prefs.soundVolume)
+                            } else {
+                                view.playSoundEffect(SoundEffectConstants.CLICK)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_test_feedback_btn")
+                ) {
+                    Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tap to Test Key Feedback")
+                }
             }
         }
     }
@@ -401,148 +476,220 @@ fun KeyboardPreferencesSettingsCard(
         prefs.activeLanguageCodes.map { LanguageCatalog.getByCode(it).displayName }
     }
 
-    ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Keyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text("Layout & Keys", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader("Size & Ergonomics", badge = "${(prefs.heightScale * 100).toInt()}% H")
+        SettingsGroupSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    SettingsTonalIconBadge(icon = Icons.Default.AspectRatio, tintColor = SwiftKeyCobalt)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keyboard Sizing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Height ${(prefs.heightScale * 100).toInt()}% • Width ${(prefs.keyboardWidthScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = onResetSize) { Text("Reset") }
+                }
+
                 if (onLaunchInteractiveResize != null) {
                     OutlinedButton(
                         onClick = onLaunchInteractiveResize,
-                        modifier = Modifier.testTag("settings_select_size_btn")
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_select_size_btn")
                     ) {
-                        Text("Select size", fontSize = 12.sp)
+                        Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Select size interactively")
                     }
                 }
-            }
 
-            Spacer(Modifier.height(2.dp))
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Height: ${(prefs.heightScale * 100).toInt()}% • Width: ${(prefs.keyboardWidthScale * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium
+                Text("Height Scale", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(
+                    value = prefs.heightScale,
+                    onValueChange = onHeightScaleChange,
+                    valueRange = 0.78f..1.35f
                 )
-                Text(
-                    text = "Reset",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge,
+                Text("Width Scale", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(
+                    value = prefs.keyboardWidthScale,
+                    onValueChange = onWidthScaleChange,
+                    valueRange = 0.72f..1.0f
+                )
+            }
+        }
+
+        SettingsCategoryHeader("Key Arrangement & Rows")
+        SettingsGroupSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onResetSize)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-            Slider(
-                value = prefs.heightScale,
-                onValueChange = onHeightScaleChange,
-                valueRange = 0.78f..1.35f
-            )
-            Slider(
-                value = prefs.keyboardWidthScale,
-                onValueChange = onWidthScaleChange,
-                valueRange = 0.72f..1.0f
-            )
-
-            Text("Key Row Layout", style = MaterialTheme.typography.labelLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState())
-            ) {
-                KeyRowPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = prefs.keyRowPreset == preset,
-                        onClick = { onKeyRowPresetChange(preset) },
-                        label = { Text(preset.label) }
-                    )
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    val activeChips = buildList {
+                        add(prefs.layoutMode.label)
+                        add(prefs.keyRowPreset.label)
+                        if (prefs.showNumberRow) add("Number Row")
+                        if (prefs.showAlternateSymbolRow) add("Symbol Row")
+                        if (prefs.showArrowKeys) add("Arrow Keys")
+                    }
+                    activeChips.forEach { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
-            }
 
-            Text("Layout Mode", style = MaterialTheme.typography.labelLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState())
-            ) {
-                KeyboardLayoutMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = prefs.layoutMode == mode,
-                        onClick = { onLayoutModeChange(mode) },
-                        label = { Text(mode.label) }
-                    )
+                Text("Key Row Layout", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    KeyRowPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = prefs.keyRowPreset == preset,
+                            onClick = { onKeyRowPresetChange(preset) },
+                            label = { Text(preset.label) }
+                        )
+                    }
                 }
-            }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            SettingsToggleRow("Number Row", prefs.showNumberRow) {
-                onUpdateToggles(it, null, null, null, null, null, null, null)
-            }
-            SettingsToggleRow("Alternate Symbol Row", prefs.showAlternateSymbolRow) {
-                onToggleAlternateSymbolRow(it)
-            }
-            SettingsToggleRow("Quick Emoji Strip", prefs.showQuickEmojiStrip) {
-                onUpdateToggles(null, null, null, null, null, null, null, it)
-            }
-            SettingsToggleRow("Cursor Arrow Keys", prefs.showArrowKeys) {
-                onUpdateToggles(null, it, null, null, null, null, null, null)
-            }
-            SettingsToggleRow("Swipe-to-Type (Flow)", prefs.swipeToTypeEnabled) {
-                onUpdateToggles(null, null, it, null, null, null, null, null)
-            }
-            SettingsToggleRow("Smart Autocorrect", prefs.autoCorrectEnabled) {
-                onUpdateToggles(null, null, null, it, null, null, null, null)
-            }
-            SettingsToggleRow("Auto-Capitalize Sentences", prefs.autoCapitalizeEnabled) {
-                onUpdateToggles(null, null, null, null, it, null, null, null)
-            }
-            SettingsToggleRow("Double-Space Period", prefs.doubleSpacePeriod) {
-                onUpdateToggles(null, null, null, null, null, it, null, null)
-            }
-            SettingsToggleRow("Adaptive Emoji Predictions", prefs.emojiPredictionsEnabled) {
-                onUpdateToggles(null, null, null, null, null, null, it, null)
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Active Languages (${activeLanguageNames.size}/5)",
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState())
-            ) {
-                activeLanguageNames.forEach { langName ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = langName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                Text("Layout Mode", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    KeyboardLayoutMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = prefs.layoutMode == mode,
+                            onClick = { onLayoutModeChange(mode) },
+                            label = { Text(mode.label) }
                         )
                     }
                 }
             }
-            OutlinedButton(
-                onClick = onNavigateToLanguages,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_manage_languages_btn")
-            ) {
-                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Manage 700+ Multilingual Keyboards")
+        }
+
+        SettingsCategoryHeader("Extra Rows & Smart Behavior")
+        SettingsGroupSurface {
+            ModernSettingSwitchRow(
+                title = "Number Row",
+                subtitle = "Keep digits 1–0 pinned above letter keys",
+                checked = prefs.showNumberRow,
+                icon = Icons.Default.ViewWeek,
+                tintColor = SwiftKeyCobalt
+            ) { onUpdateToggles(it, null, null, null, null, null, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Alternate Symbol Row",
+                subtitle = "Quick-access row for @ # $ % & - + ( ) /",
+                checked = prefs.showAlternateSymbolRow,
+                icon = Icons.Default.Tune,
+                tintColor = SwiftKeyIndigo
+            ) { onToggleAlternateSymbolRow(it) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Quick Emoji Strip",
+                subtitle = "Pin favorite emojis directly above keys",
+                checked = prefs.showQuickEmojiStrip,
+                icon = Icons.Default.EmojiEmotions,
+                tintColor = AccentEmerald
+            ) { onUpdateToggles(null, null, null, null, null, null, null, it) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Cursor Arrow Keys",
+                subtitle = "Add directional cursor arrows below the spacebar",
+                checked = prefs.showArrowKeys,
+                icon = Icons.Default.Keyboard,
+                tintColor = SwiftKeyCobalt
+            ) { onUpdateToggles(null, it, null, null, null, null, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Swipe-to-Type (Flow)",
+                subtitle = "Glide continuously from key to key",
+                checked = prefs.swipeToTypeEnabled,
+                icon = Icons.Default.Gesture,
+                tintColor = SwiftKeyIndigo
+            ) { onUpdateToggles(null, null, it, null, null, null, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Smart Autocorrect",
+                subtitle = "Fix typos with proximity-aware predictions",
+                checked = prefs.autoCorrectEnabled,
+                icon = Icons.Default.AutoFixHigh,
+                tintColor = AccentEmerald
+            ) { onUpdateToggles(null, null, null, it, null, null, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Auto-Capitalize Sentences",
+                checked = prefs.autoCapitalizeEnabled,
+                icon = Icons.Default.TextFields,
+                tintColor = SwiftKeyCobalt
+            ) { onUpdateToggles(null, null, null, null, it, null, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Double-Space Period",
+                checked = prefs.doubleSpacePeriod,
+                icon = Icons.Default.SpaceBar,
+                tintColor = SwiftKeyIndigo
+            ) { onUpdateToggles(null, null, null, null, null, it, null, null) }
+            SettingsGroupDivider()
+            ModernSettingSwitchRow(
+                title = "Adaptive Emoji Predictions",
+                checked = prefs.emojiPredictionsEnabled,
+                icon = Icons.Default.EmojiEmotions,
+                tintColor = AccentEmerald
+            ) { onUpdateToggles(null, null, null, null, null, null, it, null) }
+        }
+
+        SettingsCategoryHeader("Multilingual Keyboards", badge = "${activeLanguageNames.size}/5 Active")
+        SettingsGroupSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    activeLanguageNames.forEach { langName ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = langName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onNavigateToLanguages,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_manage_languages_btn")
+                ) {
+                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Manage 700+ Multilingual Keyboards")
+                }
             }
         }
     }
@@ -554,13 +701,9 @@ internal fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    ModernSettingSwitchRow(
+        title = title,
+        checked = checked,
+        onCheckedChange = onCheckedChange
+    )
 }

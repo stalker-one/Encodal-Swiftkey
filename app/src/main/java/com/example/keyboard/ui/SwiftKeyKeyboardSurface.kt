@@ -85,6 +85,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
@@ -2042,12 +2043,13 @@ private fun SwiftKeyTopBar(
         ) {
             IconButton(
                 onClick = onToggleToolbar,
-                modifier = Modifier.size(34.dp).testTag("kb_toolbar_toggle")
+                modifier = Modifier.testTag("kb_toolbar_toggle")
             ) {
                 Icon(
                     imageVector = if (showToolbar) Icons.Default.KeyboardArrowDown else Icons.Default.ChevronRight,
                     contentDescription = "Toggle toolbar",
-                    tint = theme.accent
+                    tint = theme.accent,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -2170,7 +2172,8 @@ private fun SwiftKeyTopBar(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(32.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(theme.accent.copy(alpha = 0.18f))
                             .clickable { onEmojiHintClick(predictions.emojiHint) }
@@ -2187,7 +2190,7 @@ private fun SwiftKeyTopBar(
                         }
                         showQuickAddWordBar = !showQuickAddWordBar
                     },
-                    modifier = Modifier.size(32.dp).testTag("kb_pred_quick_add")
+                    modifier = Modifier.testTag("kb_pred_quick_add")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,

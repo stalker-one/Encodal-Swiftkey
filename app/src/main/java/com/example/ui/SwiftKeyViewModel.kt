@@ -217,6 +217,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private var pendingSavedKeysDelta = 0
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            predictionEngine.warmUp()
+        }
         viewModelScope.launch {
             prefsRepo.preferences.collect {
                 predictionEngine.setBlockedWords(it.blockedPredictionWords)
@@ -663,21 +666,48 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val token = extractCurrentToken(textBeforeCursor)
         val prev = extractPreviousWord(textBeforeCursor.dropLast(token.length))
         val p = prefs.value
-        predictionJob?.cancel()
-        predictionJob = viewModelScope.launch {
-            val next = withContext(Dispatchers.Default) {
-                predictionEngine.predict(
-                    currentToken = token,
-                    previousWord = prev,
-                    activeLanguageCodes = p.activeLanguageCodes,
-                    autoCorrectEnabled = p.autoCorrectEnabled,
-                    transliterationEnabled = p.transliterationEnabled,
-                    currentLanguageCode = p.currentLanguageCode
-                )
-            }
-            _predictions.value = next
 
-            if (token.length >= 2 && p.activeLanguageCodes.size > 1) {
+        predictionJob?.cancel()
+        val ready = predictionEngine.isReady()
+        val instant = if (ready) {
+            predictionEngine.predictFast(
+                currentToken = token,
+                previousWord = prev,
+                activeLanguageCodes = p.activeLanguageCodes,
+                autoCorrectEnabled = p.autoCorrectEnabled,
+                transliterationEnabled = p.transliterationEnabled,
+                currentLanguageCode = p.currentLanguageCode
+            )
+        } else null
+
+        if (instant != null) {
+            _predictions.value = instant
+        }
+
+        val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
+        val needsRemoteBilingual = token.length >= 2 && p.activeLanguageCodes.size > 1
+
+        if (ready && !needsDbBigramLookup && !needsRemoteBilingual) {
+            return
+        }
+
+        predictionJob = viewModelScope.launch {
+            val next = if (!ready || needsDbBigramLookup) {
+                withContext(Dispatchers.Default) {
+                    predictionEngine.predict(
+                        currentToken = token,
+                        previousWord = prev,
+                        activeLanguageCodes = p.activeLanguageCodes,
+                        autoCorrectEnabled = p.autoCorrectEnabled,
+                        transliterationEnabled = p.transliterationEnabled,
+                        currentLanguageCode = p.currentLanguageCode
+                    )
+                }.also { _predictions.value = it }
+            } else {
+                instant!!
+            }
+
+            if (needsRemoteBilingual) {
                 val primaryPrefix = p.currentLanguageCode.substringBefore("_").lowercase()
                 val secondaryCode = p.activeLanguageCodes.firstOrNull {
                     it.substringBefore("_").lowercase() != primaryPrefix
