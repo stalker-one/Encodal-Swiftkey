@@ -83,6 +83,8 @@ fun CopilotPopupMenu(
     multiToneOutputs: Map<RewriteTone, String> = emptyMap(),
     multiToneLoading: Boolean = false,
     onRewriteAllTones: (String) -> Unit = {},
+    onLocalSpellFix: ((String) -> String?)? = null,
+    onSwitchToFreeTranslator: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var mode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
@@ -96,6 +98,8 @@ fun CopilotPopupMenu(
     var promptInput by remember { mutableStateOf("") }
     var lastAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var localHint by remember { mutableStateOf<String?>(null) }
+    var localOfflineResult by remember { mutableStateOf<String?>(null) }
+    val effectiveOutput = localOfflineResult ?: aiOutput
 
     val popupShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
 
@@ -163,6 +167,7 @@ fun CopilotPopupMenu(
                                 .clickable {
                                     mode = idx
                                     localHint = null
+                                    localOfflineResult = null
                                     showMultiToneCompare = false
                                 }
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
@@ -278,9 +283,13 @@ fun CopilotPopupMenu(
                                             localHint = "Enter or type some text first."
                                         } else {
                                             localHint = null
+                                            localOfflineResult = null
                                             showMultiToneCompare = false
                                             selectedEnhancement = enhancement
-                                            val run = { onEnhanceText(src, enhancement) }
+                                            val run = {
+                                                localOfflineResult = null
+                                                onEnhanceText(src, enhancement)
+                                            }
                                             lastAction = run
                                             run()
                                         }
@@ -327,10 +336,14 @@ fun CopilotPopupMenu(
                                             localHint = "Enter or type some text first."
                                         } else {
                                             localHint = null
+                                            localOfflineResult = null
                                             showMultiToneCompare = false
                                             selectedEnhancement = null
                                             selectedTone = tone
-                                            val run = { onRewriteTone(src, tone) }
+                                            val run = {
+                                                localOfflineResult = null
+                                                onRewriteTone(src, tone)
+                                            }
                                             lastAction = run
                                             run()
                                         }
@@ -358,9 +371,13 @@ fun CopilotPopupMenu(
                                         localHint = "Enter or type some text first."
                                     } else {
                                         localHint = null
+                                        localOfflineResult = null
                                         selectedEnhancement = null
                                         showMultiToneCompare = true
-                                        val run = { onRewriteAllTones(src) }
+                                        val run = {
+                                            localOfflineResult = null
+                                            onRewriteAllTones(src)
+                                        }
                                         lastAction = run
                                         run()
                                     }
@@ -418,7 +435,11 @@ fun CopilotPopupMenu(
                                     localHint = "Enter a topic or note to compose."
                                 } else {
                                     localHint = null
-                                    val run = { onComposeDraft(topic, selectedTone, selectedFormat) }
+                                    localOfflineResult = null
+                                    val run = {
+                                        localOfflineResult = null
+                                        onComposeDraft(topic, selectedTone, selectedFormat)
+                                    }
                                     lastAction = run
                                     run()
                                 }
@@ -531,7 +552,11 @@ fun CopilotPopupMenu(
                                     localHint = "Type a question for Copilot."
                                 } else {
                                     localHint = null
-                                    val run = { onAskCopilot(q) }
+                                    localOfflineResult = null
+                                    val run = {
+                                        localOfflineResult = null
+                                        onAskCopilot(q)
+                                    }
                                     lastAction = run
                                     run()
                                 }
@@ -598,6 +623,55 @@ fun CopilotPopupMenu(
                             color = Color(0xFFFCA5A5),
                             fontSize = 11.sp
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            if (lastAction != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(theme.accent)
+                                        .clickable { lastAction?.invoke() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("kb_copilot_compare_retry")
+                                ) {
+                                    Text("Retry", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (onLocalSpellFix != null && effectiveSourceText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(theme.keyBg)
+                                        .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val fixed = onLocalSpellFix(effectiveSourceText)
+                                            if (!fixed.isNullOrBlank()) {
+                                                showMultiToneCompare = false
+                                                localOfflineResult = fixed
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("kb_copilot_free_spellcheck")
+                                ) {
+                                    Text("Free Offline Spellcheck", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (onSwitchToFreeTranslator != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(theme.keyBg)
+                                        .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .clickable { onSwitchToFreeTranslator() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("kb_copilot_free_translate")
+                                ) {
+                                    Text("Free Google Translate", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     } else {
                         RewriteTone.entries.forEach { tone ->
                             val rewritten = multiToneOutputs[tone]
@@ -655,7 +729,7 @@ fun CopilotPopupMenu(
                         }
                     }
                 }
-            } else if (isLoading || !errorMessage.isNullOrBlank() || aiOutput.isNotBlank()) {
+            } else if (isLoading || !errorMessage.isNullOrBlank() || effectiveOutput.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Column(
                     modifier = Modifier
@@ -665,7 +739,7 @@ fun CopilotPopupMenu(
                         .padding(8.dp)
                 ) {
                     when {
-                        isLoading && aiOutput.isBlank() -> {
+                        isLoading && effectiveOutput.isBlank() -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(vertical = 4.dp)
@@ -684,42 +758,82 @@ fun CopilotPopupMenu(
                             }
                         }
 
-                        !errorMessage.isNullOrBlank() && aiOutput.isBlank() -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    color = Color(0xFFFCA5A5),
-                                    fontSize = 11.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (lastAction != null) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(theme.accent)
-                                            .clickable { lastAction?.invoke() }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            .testTag("kb_copilot_popup_retry")
+                        !errorMessage.isNullOrBlank() && effectiveOutput.isBlank() -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = errorMessage.orEmpty(),
+                                        color = Color(0xFFFCA5A5),
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (lastAction != null) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(theme.accent)
+                                                .clickable { lastAction?.invoke() }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .testTag("kb_copilot_popup_retry")
+                                        ) {
+                                            Text("Retry", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                if ((onLocalSpellFix != null && effectiveSourceText.isNotBlank()) || onSwitchToFreeTranslator != null) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
                                     ) {
-                                        Text("Retry", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        if (onLocalSpellFix != null && effectiveSourceText.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(theme.keyBg)
+                                                    .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        val fixed = onLocalSpellFix(effectiveSourceText)
+                                                        if (!fixed.isNullOrBlank()) {
+                                                            localOfflineResult = fixed
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    .testTag("kb_copilot_free_spellcheck")
+                                            ) {
+                                                Text("Free Offline Spellcheck", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                        if (onSwitchToFreeTranslator != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(theme.keyBg)
+                                                    .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                                    .clickable { onSwitchToFreeTranslator() }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    .testTag("kb_copilot_free_translate")
+                                            ) {
+                                                Text("Free Google Translate", color = theme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        aiOutput.isNotBlank() -> {
+                        effectiveOutput.isNotBlank() -> {
                             val showProofreadDiff = mode == 0 &&
-                                selectedEnhancement == TextEnhancement.FIX_GRAMMAR &&
+                                (selectedEnhancement == TextEnhancement.FIX_GRAMMAR || localOfflineResult != null) &&
                                 effectiveSourceText.isNotBlank()
                             if (showProofreadDiff) {
                                 Text(
-                                    text = "Grammar & spelling check (meaning preserved)",
+                                    text = if (localOfflineResult != null) "Offline Spellcheck (Free)" else "Grammar & spelling check (meaning preserved)",
                                     color = Color(0xFF34D399),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -734,8 +848,8 @@ fun CopilotPopupMenu(
                             ) {
                                 if (showProofreadDiff) {
                                     Text(
-                                        text = remember(effectiveSourceText, aiOutput) {
-                                            buildProofreadDiffAnnotatedString(effectiveSourceText, aiOutput)
+                                        text = remember(effectiveSourceText, effectiveOutput) {
+                                            buildProofreadDiffAnnotatedString(effectiveSourceText, effectiveOutput)
                                         },
                                         color = theme.keyText,
                                         fontSize = 12.sp,
@@ -747,7 +861,7 @@ fun CopilotPopupMenu(
                                     )
                                 } else {
                                     Text(
-                                        text = aiOutput,
+                                        text = effectiveOutput,
                                         color = theme.keyText,
                                         fontSize = 12.sp,
                                         modifier = Modifier
@@ -787,7 +901,7 @@ fun CopilotPopupMenu(
                                     }
                                 }
                                 IconButton(
-                                    onClick = { onCopyOutput(aiOutput) },
+                                    onClick = { onCopyOutput(effectiveOutput) },
                                     modifier = Modifier.size(28.dp).testTag("kb_copilot_popup_copy")
                                 ) {
                                     Icon(
@@ -798,7 +912,7 @@ fun CopilotPopupMenu(
                                     )
                                 }
                                 Button(
-                                    onClick = { onInsertOutput(aiOutput) },
+                                    onClick = { onInsertOutput(effectiveOutput) },
                                     colors = ButtonDefaults.buttonColors(containerColor = theme.keyBg),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier.height(28.dp).testTag("kb_copilot_popup_insert")
@@ -808,7 +922,7 @@ fun CopilotPopupMenu(
                                     Text("Insert", color = theme.keyText, fontSize = 10.5.sp)
                                 }
                                 Button(
-                                    onClick = { onReplaceEditorText(aiOutput) },
+                                    onClick = { onReplaceEditorText(effectiveOutput) },
                                     colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier.height(28.dp).testTag("kb_copilot_popup_replace")

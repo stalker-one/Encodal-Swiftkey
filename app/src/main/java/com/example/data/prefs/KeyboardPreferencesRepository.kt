@@ -50,6 +50,7 @@ data class KeyboardPreferences(
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
     val keyRowPreset: KeyRowPreset = KeyRowPreset.AUTO,
     val showNumberRow: Boolean = true,
+    val showAlternateSymbolRow: Boolean = false,
     val showArrowKeys: Boolean = false,
     val showQuickEmojiStrip: Boolean = true,
     val dedicatedEmojiKey: Boolean = true,
@@ -139,6 +140,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val LAYOUT_MODE = stringPreferencesKey("layout_mode")
         val KEY_ROW_PRESET = stringPreferencesKey("key_row_preset")
         val SHOW_NUMBER_ROW = booleanPreferencesKey("show_number_row")
+        val SHOW_ALTERNATE_SYMBOL_ROW = booleanPreferencesKey("show_alternate_symbol_row")
         val SHOW_ARROW_KEYS = booleanPreferencesKey("show_arrow_keys")
         val SHOW_QUICK_EMOJI_STRIP = booleanPreferencesKey("show_quick_emoji_strip")
         val SHOW_KEY_BORDERS = booleanPreferencesKey("show_key_borders")
@@ -235,6 +237,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             layoutMode = layoutMode,
             keyRowPreset = keyRowPreset,
             showNumberRow = prefs[Keys.SHOW_NUMBER_ROW] ?: true,
+            showAlternateSymbolRow = prefs[Keys.SHOW_ALTERNATE_SYMBOL_ROW] ?: false,
             showArrowKeys = prefs[Keys.SHOW_ARROW_KEYS] ?: false,
             showQuickEmojiStrip = prefs[Keys.SHOW_QUICK_EMOJI_STRIP] ?: true,
             dedicatedEmojiKey = prefs[Keys.DEDICATED_EMOJI_KEY] ?: true,
@@ -258,7 +261,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
             hapticIntensityLevel = (prefs[Keys.HAPTIC_INTENSITY_LEVEL] ?: 2).coerceIn(1, 3),
             soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.65f).coerceIn(0.1f, 1.0f),
-            longPressDelayMs = (prefs[Keys.LONG_PRESS_DELAY_MS] ?: 300).coerceIn(180, 600),
+            longPressDelayMs = (prefs[Keys.LONG_PRESS_DELAY_MS] ?: 300).coerceIn(0, 500),
             emojiPredictionsEnabled = prefs[Keys.EMOJI_PREDICTIONS] ?: true,
             toolbarOrder = toolbarOrder,
             totalWordsTyped = prefs[Keys.TOTAL_WORDS_TYPED] ?: 0,
@@ -401,10 +404,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
         quickDeleteEnabled: Boolean? = null,
         showPredictionsAfterFlow: Boolean? = null,
         grammarCheckEnabled: Boolean? = null,
-        incognitoMode: Boolean? = null
+        incognitoMode: Boolean? = null,
+        showAlternateSymbolRow: Boolean? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             showNumberRow?.let { prefs[Keys.SHOW_NUMBER_ROW] = it }
+            showAlternateSymbolRow?.let { prefs[Keys.SHOW_ALTERNATE_SYMBOL_ROW] = it }
             showArrowKeys?.let { prefs[Keys.SHOW_ARROW_KEYS] = it }
             showKeyBorders?.let { prefs[Keys.SHOW_KEY_BORDERS] = it }
             swipeToTypeEnabled?.let { prefs[Keys.SWIPE_ENABLED] = it }
@@ -437,7 +442,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         context.swiftKeyDataStore.edit { prefs ->
             hapticIntensityLevel?.let { prefs[Keys.HAPTIC_INTENSITY_LEVEL] = it.coerceIn(1, 3) }
             soundVolume?.let { prefs[Keys.SOUND_VOLUME] = it.coerceIn(0.1f, 1.0f) }
-            longPressDelayMs?.let { prefs[Keys.LONG_PRESS_DELAY_MS] = it.coerceIn(180, 600) }
+            longPressDelayMs?.let { prefs[Keys.LONG_PRESS_DELAY_MS] = it.coerceIn(0, 500) }
         }
     }
 

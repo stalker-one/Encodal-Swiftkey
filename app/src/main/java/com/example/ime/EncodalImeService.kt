@@ -124,7 +124,6 @@ class EncodalImeService :
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        ensureAppCheckConfigured(applicationContext)
 
         prefsRepo = KeyboardPreferencesRepository(applicationContext)
         localRepo = SwiftKeyLocalRepository(applicationContext)
@@ -750,11 +749,20 @@ class EncodalImeService :
         onToggleNumberRow = {
             serviceScope.launch { prefsRepo.updateTypingToggles(showNumberRow = !latestPrefs.showNumberRow) }
         },
+        onToggleAlternateSymbolRow = {
+            serviceScope.launch { prefsRepo.updateTypingToggles(showAlternateSymbolRow = !latestPrefs.showAlternateSymbolRow) }
+        },
         onToggleArrows = {
             serviceScope.launch { prefsRepo.updateTypingToggles(showArrowKeys = !latestPrefs.showArrowKeys) }
         },
         onToggleQuickEmojiStrip = {
             serviceScope.launch { prefsRepo.updateTypingToggles(showQuickEmojiStrip = !latestPrefs.showQuickEmojiStrip) }
+        },
+        onLocalSpellFix = { text ->
+            val clean = text.trim()
+            if (clean.isEmpty()) null
+            else predictionEngine.applySpellCorrections(clean, latestPrefs.activeLanguageCodes)
+                .takeIf { it.isNotBlank() }
         },
         onToggleTransliteration = {
             serviceScope.launch {

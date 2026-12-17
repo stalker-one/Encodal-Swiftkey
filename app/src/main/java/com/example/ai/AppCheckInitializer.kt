@@ -21,8 +21,8 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private var installedProviderKind: String? = null
 
 /**
- * Ensures Firebase App Check is initialized once (or upgraded if a new Intent delivers a debug token).
- * Avoids redundant re-installation on every Copilot tap.
+ * Ensures Firebase App Check is initialized if no provider has been installed yet
+ * (or upgrades if a new Intent delivers a debug token).
  */
 fun ensureAppCheckConfigured(context: Context, intent: Intent? = null) {
     val hasIntentToken = !intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim().isNullOrEmpty()
@@ -59,17 +59,15 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .putString(DEBUG_SECRET_KEY, intentDebugToken)
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
-                if (installedProviderKind != "debug:$intentDebugToken") {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        DebugAppCheckProviderFactory.getInstance()
-                    )
-                    installedProviderKind = "debug:$intentDebugToken"
-                    Log.d(TAG, "DebugAppCheckProviderFactory installed with intent token.")
-                }
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                installedProviderKind = "debug:$intentDebugToken"
+                Log.d(TAG, "DebugAppCheckProviderFactory installed with intent token.")
                 return
             }
 
-            if (installedProviderKind?.startsWith("debug") != true) {
+            if (installedProviderKind == null) {
                 Log.w(TAG, "No debug token found in Intent extra; installing DebugAppCheckProviderFactory.")
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()

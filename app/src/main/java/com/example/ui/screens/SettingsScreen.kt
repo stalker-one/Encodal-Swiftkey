@@ -219,7 +219,8 @@ fun SettingsScreen(
                             showQuickEmojiStrip = quickEmojiStrip
                         )
                     },
-                    onNavigateToLanguages = onNavigateToLanguages
+                    onNavigateToLanguages = onNavigateToLanguages,
+                    onToggleAlternateSymbolRow = { viewModel.updateToggles(showAlternateSymbolRow = it) }
                 )
             }
             return

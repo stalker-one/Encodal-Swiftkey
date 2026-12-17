@@ -1218,7 +1218,8 @@ fun ResizeAndLayoutInlinePanel(
     onToggleArrows: () -> Unit,
     onToggleNumberRow: () -> Unit,
     onToggleQuickEmojiStrip: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onToggleAlternateSymbolRow: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1336,17 +1337,26 @@ fun ResizeAndLayoutInlinePanel(
             FilterChip(
                 selected = prefs.showNumberRow,
                 onClick = onToggleNumberRow,
-                label = { Text("Number Row", fontSize = 11.5.sp) }
+                label = { Text("Number Row", fontSize = 11.5.sp) },
+                modifier = Modifier.testTag("kb_toggle_number_row")
+            )
+            FilterChip(
+                selected = prefs.showAlternateSymbolRow,
+                onClick = onToggleAlternateSymbolRow,
+                label = { Text("Symbol Row", fontSize = 11.5.sp) },
+                modifier = Modifier.testTag("kb_toggle_alt_symbol_row")
             )
             FilterChip(
                 selected = prefs.showQuickEmojiStrip,
                 onClick = onToggleQuickEmojiStrip,
-                label = { Text("Emoji Strip", fontSize = 11.5.sp) }
+                label = { Text("Emoji Strip", fontSize = 11.5.sp) },
+                modifier = Modifier.testTag("kb_toggle_emoji_strip")
             )
             FilterChip(
                 selected = prefs.showArrowKeys,
                 onClick = onToggleArrows,
-                label = { Text("Arrow Keys", fontSize = 11.5.sp) }
+                label = { Text("Arrow Keys", fontSize = 11.5.sp) },
+                modifier = Modifier.testTag("kb_toggle_arrow_keys")
             )
         }
     }

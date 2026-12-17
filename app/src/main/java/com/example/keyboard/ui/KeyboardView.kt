@@ -1,5 +1,14 @@
 package com.example.keyboard.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -162,6 +171,7 @@ private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
 )
 
 private val NUMBER_KEY_SYMBOLS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+val ALTERNATE_SYMBOL_ROW: List<String> = listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/")
 private val NUMBER_ROW_VARIANTS: Map<String, List<String>> = mapOf(
     "1" to listOf("1", "¹", "½", "⅓", "¼", "!"),
     "2" to listOf("2", "²", "⅔", "@"),
@@ -173,6 +183,24 @@ private val NUMBER_ROW_VARIANTS: Map<String, List<String>> = mapOf(
     "8" to listOf("8", "⁸", "∞", "*"),
     "9" to listOf("9", "⁹", "("),
     "0" to listOf("0", "⁰", "°", "∅", ")")
+)
+private val SYMBOL_LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
+    "$" to listOf("$", "€", "£", "¥", "₹", "¢", "₩", "₿"),
+    "-" to listOf("-", "–", "—", "•", "_"),
+    "+" to listOf("+", "±", "×", "÷"),
+    "(" to listOf("(", "[", "{", "<"),
+    ")" to listOf(")", "]", "}", ">"),
+    "\"" to listOf("\"", "“", "”", "«", "»", "„"),
+    "'" to listOf("'", "‘", "’", "`"),
+    "?" to listOf("?", "¿", "؟"),
+    "!" to listOf("!", "¡", "‼"),
+    "*" to listOf("*", "†", "‡", "★"),
+    "/" to listOf("/", "\\", "|"),
+    "=" to listOf("=", "≠", "≈", "≤", "≥"),
+    "%" to listOf("%", "‰"),
+    "&" to listOf("&", "§"),
+    "€" to listOf("€", "$", "£", "¥"),
+    "£" to listOf("£", "$", "€", "¥")
 )
 private val KEY_SHAPE = RoundedCornerShape(8.dp)
 
@@ -197,6 +225,7 @@ fun KeyboardView(
     longPressDelayMs: Int = 300,
     layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
     showNumberRow: Boolean = true,
+    showAlternateSymbolRow: Boolean = false,
     showArrowKeys: Boolean = false,
     showQuickEmojiStrip: Boolean = false,
     quickEmojiList: List<String> = emptyList(),
@@ -230,8 +259,12 @@ fun KeyboardView(
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        // Quick Emoji Strip directly above Number Row
-        if (showQuickEmojiStrip && symbolPage == 0 && quickEmojiList.isNotEmpty()) {
+        // Quick Emoji Strip directly above Number Row with smooth vertical/fade transition
+        AnimatedVisibility(
+            visible = showQuickEmojiStrip && symbolPage == 0 && quickEmojiList.isNotEmpty(),
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -259,8 +292,12 @@ fun KeyboardView(
             }
         }
 
-        // Dedicated Number Row with key-anchored superscript/symbol long-press
-        if (showNumberRow && symbolPage == 0) {
+        // Dedicated toggleable Number Row with key-anchored superscript/symbol long-press
+        AnimatedVisibility(
+            visible = showNumberRow && symbolPage == 0,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+        ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
@@ -297,97 +334,156 @@ fun KeyboardView(
             }
         }
 
-        if (symbolPage == 0) {
-            QwertyRowsWithSwipeOverlay(
-                letterRows = letterRows,
-                shiftMode = shiftMode,
-                layoutMode = layoutMode,
-                swipeEnabled = swipeEnabled,
-                quickDeleteEnabled = quickDeleteEnabled,
-                keyRowHeight = keyRowHeight,
-                longPressDelayMs = longPressDelayMs,
-                keyBg = keyBg,
-                specialKeyBg = specialKeyBg,
-                popupBgColor = theme.barBg,
-                keyText = theme.keyText,
-                specialKeyText = theme.specialKeyText,
-                accent = theme.accent,
-                flowTrailColor = theme.flowTrail,
-                showBorders = showKeyBorders,
-                showHintSymbols = true,
-                onKeyTap = { ch ->
-                    onFeedback()
-                    val committed = if (shiftMode != ShiftMode.OFF) ch.uppercase() else ch
-                    onKeyText(committed)
-                    if (shiftMode == ShiftMode.ONCE) {
-                        onShiftModeChange(ShiftMode.OFF)
-                    }
-                },
-                onVariantSelected = { sym ->
-                    onFeedback()
-                    val committed = if (shiftMode != ShiftMode.OFF && sym.length == 1 && sym[0].isLetter()) {
-                        sym.uppercase()
-                    } else {
-                        sym
-                    }
-                    onKeyText(committed)
-                    if (shiftMode == ShiftMode.ONCE && sym.length == 1 && sym[0].isLetter()) {
-                        onShiftModeChange(ShiftMode.OFF)
-                    }
-                },
-                onShiftTap = {
-                    onFeedback()
-                    onShiftModeChange(
-                        when (shiftMode) {
-                            ShiftMode.OFF -> ShiftMode.ONCE
-                            ShiftMode.ONCE -> ShiftMode.CAPS_LOCK
-                            ShiftMode.CAPS_LOCK -> ShiftMode.OFF
-                        }
+        // Toggleable Alternate Symbol Row (@ # $ % & - + ( ) /)
+        AnimatedVisibility(
+            visible = showAlternateSymbolRow && symbolPage == 0,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("kb_alt_symbol_row")
+            ) {
+                ALTERNATE_SYMBOL_ROW.forEach { sym ->
+                    val symVariants = SYMBOL_LONG_PRESS_VARIANTS[sym].orEmpty()
+                    KeyboardKeyCap(
+                        label = sym,
+                        hintLabel = if (symVariants.size > 1) symVariants[1] else null,
+                        variants = symVariants,
+                        bgColor = specialKeyBg,
+                        textColor = theme.keyText,
+                        hintColor = theme.keyText.copy(alpha = 0.42f),
+                        accentColor = theme.accent,
+                        popupBgColor = theme.barBg,
+                        showBorder = showKeyBorders,
+                        longPressDelayMs = longPressDelayMs,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height((keyRowHeight.value * 0.78f).dp)
+                            .testTag("kb_alt_sym_key_$sym"),
+                        onTap = {
+                            onFeedback()
+                            onKeyText(sym)
+                        },
+                        onVariantSelected = { chosen ->
+                            onFeedback()
+                            onKeyText(chosen)
+                        },
+                        onLongPressFeedback = onFeedback
                     )
-                },
-                onBackspaceTap = {
-                    onFeedback()
-                    onBackspace()
-                },
-                onBackspaceWordRepeat = {
-                    onFeedback()
-                    onBackspaceWord()
-                },
-                onSwipeFinished = { points ->
-                    onFeedback()
-                    onSwipePathFinished(points)
-                },
-                onLongPressFeedback = onFeedback
-            )
-        } else {
-            SpecialSymbolsGrid(
-                page = symbolPage,
-                keyRowHeight = keyRowHeight,
-                longPressDelayMs = longPressDelayMs,
-                keyBg = keyBg,
-                specialKeyBg = specialKeyBg,
-                popupBgColor = theme.barBg,
-                keyText = theme.keyText,
-                specialKeyText = theme.specialKeyText,
-                accent = theme.accent,
-                showBorders = showKeyBorders,
-                onKeyTap = { sym ->
-                    onFeedback()
-                    onKeyText(sym)
-                },
-                onTogglePage = {
-                    onFeedback()
-                    symbolPage = if (symbolPage == 1) 2 else 1
-                },
-                onBackspaceTap = {
-                    onFeedback()
-                    onBackspace()
-                },
-                onBackspaceWordRepeat = {
-                    onFeedback()
-                    onBackspaceWord()
                 }
-            )
+            }
+        }
+
+        AnimatedContent(
+            targetState = symbolPage,
+            transitionSpec = {
+                (fadeIn(tween(150)) + expandVertically(tween(160))) togetherWith
+                    (fadeOut(tween(110)) + shrinkVertically(tween(140)))
+            },
+            label = "kb_symbol_page_transition"
+        ) { targetPage ->
+            if (targetPage == 0) {
+                QwertyRowsWithSwipeOverlay(
+                    letterRows = letterRows,
+                    shiftMode = shiftMode,
+                    layoutMode = layoutMode,
+                    swipeEnabled = swipeEnabled,
+                    quickDeleteEnabled = quickDeleteEnabled,
+                    keyRowHeight = keyRowHeight,
+                    longPressDelayMs = longPressDelayMs,
+                    keyBg = keyBg,
+                    specialKeyBg = specialKeyBg,
+                    popupBgColor = theme.barBg,
+                    keyText = theme.keyText,
+                    specialKeyText = theme.specialKeyText,
+                    accent = theme.accent,
+                    flowTrailColor = theme.flowTrail,
+                    showBorders = showKeyBorders,
+                    showHintSymbols = true,
+                    onKeyTap = { ch ->
+                        onFeedback()
+                        val committed = if (shiftMode != ShiftMode.OFF) ch.uppercase() else ch
+                        onKeyText(committed)
+                        if (shiftMode == ShiftMode.ONCE) {
+                            onShiftModeChange(ShiftMode.OFF)
+                        }
+                    },
+                    onVariantSelected = { sym ->
+                        onFeedback()
+                        val committed = if (shiftMode != ShiftMode.OFF && sym.length == 1 && sym[0].isLetter()) {
+                            sym.uppercase()
+                        } else {
+                            sym
+                        }
+                        onKeyText(committed)
+                        if (shiftMode == ShiftMode.ONCE && sym.length == 1 && sym[0].isLetter()) {
+                            onShiftModeChange(ShiftMode.OFF)
+                        }
+                    },
+                    onShiftTap = {
+                        onFeedback()
+                        onShiftModeChange(
+                            when (shiftMode) {
+                                ShiftMode.OFF -> ShiftMode.ONCE
+                                ShiftMode.ONCE -> ShiftMode.CAPS_LOCK
+                                ShiftMode.CAPS_LOCK -> ShiftMode.OFF
+                            }
+                        )
+                    },
+                    onShiftLongPress = {
+                        onFeedback()
+                        onShiftModeChange(
+                            if (shiftMode == ShiftMode.CAPS_LOCK) ShiftMode.OFF else ShiftMode.CAPS_LOCK
+                        )
+                    },
+                    onBackspaceTap = {
+                        onFeedback()
+                        onBackspace()
+                    },
+                    onBackspaceWordRepeat = {
+                        onFeedback()
+                        onBackspaceWord()
+                    },
+                    onSwipeFinished = { points ->
+                        onFeedback()
+                        onSwipePathFinished(points)
+                    },
+                    onLongPressFeedback = onFeedback
+                )
+            } else {
+                SpecialSymbolsGrid(
+                    page = targetPage,
+                    keyRowHeight = keyRowHeight,
+                    longPressDelayMs = longPressDelayMs,
+                    keyBg = keyBg,
+                    specialKeyBg = specialKeyBg,
+                    popupBgColor = theme.barBg,
+                    keyText = theme.keyText,
+                    specialKeyText = theme.specialKeyText,
+                    accent = theme.accent,
+                    showBorders = showKeyBorders,
+                    onKeyTap = { sym ->
+                        onFeedback()
+                        onKeyText(sym)
+                    },
+                    onLongPressFeedback = onFeedback,
+                    onTogglePage = {
+                        onFeedback()
+                        symbolPage = if (symbolPage == 1) 2 else 1
+                    },
+                    onBackspaceTap = {
+                        onFeedback()
+                        onBackspace()
+                    },
+                    onBackspaceWordRepeat = {
+                        onFeedback()
+                        onBackspaceWord()
+                    }
+                )
+            }
         }
 
         // Bottom Row: ?123/ABC | [Emoji] | , | Spacebar (Cursor Scrub / Language Swipe) | . | Enter
@@ -495,7 +591,7 @@ fun KeyboardView(
                             var stepAccumulator = 0f
                             var longPressActive = false
                             val cursorJob = spaceScope.launch {
-                                delay(latestSpaceDelay.toLong().coerceIn(220L, 520L))
+                                delay(latestSpaceDelay.toLong().coerceIn(140L, 500L))
                                 if (latestCursorEnabled) {
                                     longPressActive = true
                                     isCursorScrubbing = true
@@ -647,7 +743,7 @@ fun KeyboardView(
                             var emojiOpened = false
                             val longJob = if (latestEmojiOnEnter) {
                                 enterScope.launch {
-                                    delay(longPressDelayMs.toLong().coerceIn(220L, 550L))
+                                    delay(longPressDelayMs.toLong().coerceIn(140L, 500L))
                                     emojiOpened = true
                                     latestEnterFeedback()
                                     latestOpenEmoji()
@@ -691,7 +787,11 @@ fun KeyboardView(
         }
 
         // Optional Cursor Arrow Keys Row
-        if (showArrowKeys) {
+        AnimatedVisibility(
+            visible = showArrowKeys,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+        ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -750,12 +850,18 @@ private fun QwertyRowsWithSwipeOverlay(
     onKeyTap: (String) -> Unit,
     onVariantSelected: (String) -> Unit,
     onShiftTap: () -> Unit,
+    onShiftLongPress: () -> Unit,
     onBackspaceTap: () -> Unit,
     onBackspaceWordRepeat: () -> Unit,
     onSwipeFinished: (List<Offset>) -> Unit,
     onLongPressFeedback: () -> Unit
 ) {
     val swipePoints = remember { mutableStateListOf<Offset>() }
+    val fadingTrailPoints = remember { mutableStateListOf<Offset>() }
+    val trailFadeAlpha = remember { Animatable(1f) }
+    val trailPath = remember { Path() }
+    val trailScope = rememberCoroutineScope()
+    var fadeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var areaSize by remember { mutableStateOf(IntSize(1, 1)) }
     val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
     val latestOnSwipeFinished by rememberUpdatedState(onSwipeFinished)
@@ -788,7 +894,19 @@ private fun QwertyRowsWithSwipeOverlay(
                                 }
                                 latestOnSwipeFinished(normalized)
                             }
-                            swipePoints.clear()
+                            if (isSwiping && swipePoints.size >= 2) {
+                                fadingTrailPoints.clear()
+                                fadingTrailPoints.addAll(swipePoints)
+                                swipePoints.clear()
+                                fadeJob?.cancel()
+                                fadeJob = trailScope.launch {
+                                    trailFadeAlpha.snapTo(1f)
+                                    trailFadeAlpha.animateTo(0f, animationSpec = tween(durationMillis = 200))
+                                    fadingTrailPoints.clear()
+                                }
+                            } else {
+                                swipePoints.clear()
+                            }
                             trackingActive = false
                         } else if (latestSwipeEnabled) {
                             // If a second finger touches down (multi-thumb rapid typing), abort swipe tracking cleanly
@@ -802,6 +920,9 @@ private fun QwertyRowsWithSwipeOverlay(
                                 ).toFloat()
                                 if (!isSwiping && dist > swipeThreshold) {
                                     isSwiping = true
+                                    fadeJob?.cancel()
+                                    fadingTrailPoints.clear()
+                                    trailScope.launch { trailFadeAlpha.snapTo(1f) }
                                     swipePoints.clear()
                                     swipePoints.add(startPos)
                                     swipePoints.add(change.position)
@@ -836,19 +957,45 @@ private fun QwertyRowsWithSwipeOverlay(
                     }
                     if (rowIdx == 2) {
                         FastTapIconKey(
-                            bgColor = if (shiftMode != ShiftMode.OFF) accent.copy(alpha = 0.24f) else specialKeyBg,
+                            bgColor = when (shiftMode) {
+                                ShiftMode.CAPS_LOCK -> accent.copy(alpha = 0.34f)
+                                ShiftMode.ONCE -> accent.copy(alpha = 0.22f)
+                                ShiftMode.OFF -> specialKeyBg
+                            },
+                            borderColor = if (shiftMode == ShiftMode.CAPS_LOCK) accent else null,
+                            longPressDelayMs = longPressDelayMs,
+                            onLongPress = onShiftLongPress,
                             modifier = Modifier
                                 .weight(1.35f)
                                 .height(keyRowHeight)
                                 .testTag("kb_key_shift"),
                             onTap = onShiftTap
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardCapslock,
-                                contentDescription = "Shift",
-                                tint = if (shiftMode == ShiftMode.CAPS_LOCK) accent else if (shiftMode == ShiftMode.ONCE) keyText else specialKeyText,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardCapslock,
+                                    contentDescription = when (shiftMode) {
+                                        ShiftMode.OFF -> "Shift off"
+                                        ShiftMode.ONCE -> "Shift on"
+                                        ShiftMode.CAPS_LOCK -> "Caps lock active"
+                                    },
+                                    tint = when (shiftMode) {
+                                        ShiftMode.CAPS_LOCK -> accent
+                                        ShiftMode.ONCE -> keyText
+                                        ShiftMode.OFF -> specialKeyText
+                                    },
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                if (shiftMode == ShiftMode.CAPS_LOCK) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .size(width = 14.dp, height = 2.5.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -876,7 +1023,8 @@ private fun QwertyRowsWithSwipeOverlay(
                             longPressDelayMs = longPressDelayMs,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(keyRowHeight),
+                                .height(keyRowHeight)
+                                .testTag("kb_key_letter_$lower"),
                             onTap = { onKeyTap(keyChar) },
                             onVariantSelected = onVariantSelected,
                             onLongPressFeedback = onLongPressFeedback
@@ -904,25 +1052,60 @@ private fun QwertyRowsWithSwipeOverlay(
             }
         }
 
-        // Glowing SwiftKey Flow Swipe Trail
-        if (swipePoints.size >= 2) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val path = Path().apply {
-                    moveTo(swipePoints.first().x, swipePoints.first().y)
-                    for (i in 1 until swipePoints.size) {
-                        lineTo(swipePoints[i].x, swipePoints[i].y)
-                    }
+        // Smooth Quadratic-Bezier Tapered Flow Swipe Trail with Fade-Out & Fingertip Glow
+        val activeTrail = if (swipePoints.size >= 2) swipePoints else fadingTrailPoints
+        val activeAlpha = if (swipePoints.size >= 2) 1f else trailFadeAlpha.value
+        if (activeTrail.size >= 2 && activeAlpha > 0.01f) {
+            val isLiveDrag = swipePoints.size >= 2
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .testTag("kb_swipe_trail_canvas")
+            ) {
+                trailPath.reset()
+                trailPath.moveTo(activeTrail.first().x, activeTrail.first().y)
+                for (i in 1 until activeTrail.size - 1) {
+                    val p0 = activeTrail[i]
+                    val p1 = activeTrail[i + 1]
+                    trailPath.quadraticTo(p0.x, p0.y, (p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
                 }
+                val lastPt = activeTrail.last()
+                trailPath.lineTo(lastPt.x, lastPt.y)
+
                 drawPath(
-                    path = path,
-                    color = flowTrailColor.copy(alpha = 0.35f),
+                    path = trailPath,
+                    color = flowTrailColor.copy(alpha = 0.24f * activeAlpha),
                     style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
-                drawPath(
-                    path = path,
-                    color = flowTrailColor,
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+
+                val n = activeTrail.size
+                val startIndex = (n - 36).coerceAtLeast(1)
+                val span = (n - startIndex).coerceAtLeast(1).toFloat()
+                for (i in startIndex until n) {
+                    val progress = ((i - startIndex + 1) / span).coerceIn(0f, 1f)
+                    val segAlpha = (0.18f + 0.82f * progress) * activeAlpha
+                    val segWidth = (2.2f + 5.2f * progress).dp.toPx()
+                    drawLine(
+                        color = flowTrailColor.copy(alpha = segAlpha),
+                        start = activeTrail[i - 1],
+                        end = activeTrail[i],
+                        strokeWidth = segWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                if (isLiveDrag) {
+                    drawCircle(
+                        color = flowTrailColor.copy(alpha = 0.32f),
+                        radius = 11.dp.toPx(),
+                        center = lastPt
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.9f),
+                        radius = 4.dp.toPx(),
+                        center = lastPt
+                    )
+                }
             }
         }
     }
@@ -941,13 +1124,19 @@ private fun SpecialSymbolsGrid(
     accent: Color,
     showBorders: Boolean,
     onKeyTap: (String) -> Unit,
+    onLongPressFeedback: () -> Unit,
     onTogglePage: () -> Unit,
     onBackspaceTap: () -> Unit,
     onBackspaceWordRepeat: () -> Unit
 ) {
     val rows = if (page == 1) PRIMARY_SYMBOL_ROWS else EXTENDED_SYMBOL_ROWS
 
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("kb_symbols_grid")
+    ) {
         rows.forEachIndexed { idx, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 if (idx == 2) {
@@ -971,21 +1160,29 @@ private fun SpecialSymbolsGrid(
                     )
                 }
                 row.forEach { sym ->
+                    val variants = remember(sym) {
+                        SYMBOL_LONG_PRESS_VARIANTS[sym]
+                            ?: NUMBER_ROW_VARIANTS[sym]
+                            ?: emptyList()
+                    }
                     KeyboardKeyCap(
                         label = sym,
-                        hintLabel = null,
-                        variants = emptyList(),
+                        hintLabel = if (variants.size > 1) variants[1] else null,
+                        variants = variants,
                         bgColor = keyBg,
                         textColor = keyText,
-                        hintColor = Color.Transparent,
+                        hintColor = keyText.copy(alpha = 0.42f),
                         accentColor = accent,
                         popupBgColor = popupBgColor,
                         showBorder = showBorders,
                         longPressDelayMs = longPressDelayMs,
                         modifier = Modifier
                             .weight(1f)
-                            .height(keyRowHeight),
-                        onTap = { onKeyTap(sym) }
+                            .height(keyRowHeight)
+                            .testTag("kb_sym_key_$sym"),
+                        onTap = { onKeyTap(sym) },
+                        onVariantSelected = onKeyTap,
+                        onLongPressFeedback = onLongPressFeedback
                     )
                 }
                 if (idx == 2) {
@@ -1013,11 +1210,17 @@ private fun SpecialSymbolsGrid(
 private fun FastTapIconKey(
     bgColor: Color,
     modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    longPressDelayMs: Int = 300,
+    onLongPress: (() -> Unit)? = null,
     onTap: () -> Unit,
     content: @Composable () -> Unit
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
+    val latestDelay by rememberUpdatedState(longPressDelayMs)
+    val scope = rememberCoroutineScope()
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1028,23 +1231,40 @@ private fun FastTapIconKey(
             }
             .clip(KEY_SHAPE)
             .background(if (isPressed) bgColor.copy(alpha = 0.78f) else bgColor)
+            .then(
+                if (borderColor != null) {
+                    Modifier.border(1.dp, borderColor.copy(alpha = 0.75f), KEY_SHAPE)
+                } else Modifier
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     isPressed = true
-                    var liftedInside = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) {
-                            liftedInside = change != null &&
-                                change.position.x in -12f..(size.width + 12f) &&
-                                change.position.y in -12f..(size.height + 12f)
-                            break
+                    var longPressed = false
+                    val longJob = if (latestOnLongPress != null) {
+                        scope.launch {
+                            delay(latestDelay.toLong().coerceIn(140L, 500L))
+                            longPressed = true
+                            latestOnLongPress?.invoke()
                         }
+                    } else null
+                    var liftedInside = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                liftedInside = change != null &&
+                                    change.position.x in -12f..(size.width + 12f) &&
+                                    change.position.y in -12f..(size.height + 12f)
+                                break
+                            }
+                        }
+                    } finally {
+                        longJob?.cancel()
+                        isPressed = false
                     }
-                    isPressed = false
-                    if (liftedInside) {
+                    if (!longPressed && liftedInside) {
                         latestOnTap()
                     }
                 }
@@ -1103,7 +1323,7 @@ fun RepeatableBackspaceKey(
                     var slideWordSteps = 0
 
                     val repeatJob = scope.launch {
-                        delay(latestDelay.toLong().coerceIn(220L, 550L))
+                        delay(latestDelay.toLong().coerceIn(140L, 500L))
                         if (!quickSlideUsed) {
                             longPressTriggered = true
                             while (true) {
@@ -1221,7 +1441,7 @@ private fun KeyboardKeyCap(
 
                     val longPressJob = if (latestVariants.isNotEmpty()) {
                         scope.launch {
-                            delay(latestDelay.toLong().coerceIn(180L, 600L))
+                            delay(latestDelay.toLong().coerceIn(40L, 500L))
                             if (!abortedBySwipe) {
                                 latestOnFeedback()
                                 selectedVariantIdx = 0

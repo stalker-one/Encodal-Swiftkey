@@ -968,6 +968,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun applyOfflineSpellcheck(text: String): String? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        return predictionEngine.applySpellCorrections(clean, prefs.value.activeLanguageCodes)
+            .takeIf { it.isNotBlank() }
+    }
+
     fun dismissSmartFix() {
         _smartFixResult.value = null
         _smartFixError.value = null
@@ -1183,7 +1190,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         quickDeleteEnabled: Boolean? = null,
         showPredictionsAfterFlow: Boolean? = null,
         grammarCheckEnabled: Boolean? = null,
-        incognitoMode: Boolean? = null
+        incognitoMode: Boolean? = null,
+        showAlternateSymbolRow: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateTypingToggles(
@@ -1193,7 +1201,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 dedicatedEmojiKey, emojiOnEnterKey, transliterationEnabled,
                 undoAutocorrectOnBackspace, quickPredictionInsert, autoSpaceAfterPunctuation,
                 spacebarCursorControl, quickDeleteEnabled, showPredictionsAfterFlow,
-                grammarCheckEnabled, incognitoMode
+                grammarCheckEnabled, incognitoMode, showAlternateSymbolRow
             )
             refreshPredictions()
         }

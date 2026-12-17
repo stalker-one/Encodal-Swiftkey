@@ -645,12 +645,16 @@ fun HomeScreen(
                 onToggleNumberRow = {
                     viewModel.updateToggles(showNumberRow = !viewModel.prefs.value.showNumberRow)
                 },
+                onToggleAlternateSymbolRow = {
+                    viewModel.updateToggles(showAlternateSymbolRow = !viewModel.prefs.value.showAlternateSymbolRow)
+                },
                 onToggleArrows = {
                     viewModel.updateToggles(showArrowKeys = !viewModel.prefs.value.showArrowKeys)
                 },
                 onToggleQuickEmojiStrip = {
                     viewModel.updateToggles(showQuickEmojiStrip = !viewModel.prefs.value.showQuickEmojiStrip)
                 },
+                onLocalSpellFix = viewModel::applyOfflineSpellcheck,
                 onResizeDimensions = viewModel::setKeyboardSizeAndPosition,
                 onResetResizeDimensions = viewModel::resetKeyboardSizeAndPosition,
                 onToggleTransliteration = {

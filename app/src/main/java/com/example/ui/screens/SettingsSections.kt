@@ -339,9 +339,9 @@ fun SoundAndVibrationSettingsCard(
                 style = MaterialTheme.typography.bodyMedium
             )
             Slider(
-                value = prefs.longPressDelayMs.toFloat(),
+                value = prefs.longPressDelayMs.coerceIn(0, 500).toFloat(),
                 onValueChange = { onLongPressDelayChange(it.roundToInt()) },
-                valueRange = 180f..600f,
+                valueRange = 0f..500f,
                 modifier = Modifier.testTag("settings_long_press_slider")
             )
 
@@ -394,7 +394,8 @@ fun KeyboardPreferencesSettingsCard(
         emojiPredictions: Boolean?,
         quickEmojiStrip: Boolean?
     ) -> Unit,
-    onNavigateToLanguages: () -> Unit
+    onNavigateToLanguages: () -> Unit,
+    onToggleAlternateSymbolRow: (Boolean) -> Unit = {}
 ) {
     val activeLanguageNames = remember(prefs.activeLanguageCodes) {
         prefs.activeLanguageCodes.map { LanguageCatalog.getByCode(it).displayName }
@@ -479,6 +480,9 @@ fun KeyboardPreferencesSettingsCard(
 
             SettingsToggleRow("Number Row", prefs.showNumberRow) {
                 onUpdateToggles(it, null, null, null, null, null, null, null)
+            }
+            SettingsToggleRow("Alternate Symbol Row", prefs.showAlternateSymbolRow) {
+                onToggleAlternateSymbolRow(it)
             }
             SettingsToggleRow("Quick Emoji Strip", prefs.showQuickEmojiStrip) {
                 onUpdateToggles(null, null, null, null, null, null, null, it)

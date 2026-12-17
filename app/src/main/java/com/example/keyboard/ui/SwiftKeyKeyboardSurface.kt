@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -90,6 +92,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -112,6 +115,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -191,6 +196,7 @@ data class KeyboardCallbacks(
     val onLayoutChange: (KeyboardLayoutMode) -> Unit,
     val onKeyRowPresetChange: (KeyRowPreset) -> Unit,
     val onToggleNumberRow: () -> Unit,
+    val onToggleAlternateSymbolRow: () -> Unit = {},
     val onToggleArrows: () -> Unit,
     val onToggleQuickEmojiStrip: () -> Unit,
     val onResizeDimensions: (heightScale: Float?, widthScale: Float?, offsetRatio: Float?) -> Unit = { _, _, _ -> },
@@ -202,6 +208,7 @@ data class KeyboardCallbacks(
     val onRemovePrediction: (String) -> Unit = {},
     val onTranslatorLanguagesChange: (sourceLang: String?, targetLang: String?) -> Unit = { _, _ -> },
     val onRewriteAllTones: (String) -> Unit = {},
+    val onLocalSpellFix: (String) -> String? = { null },
     val onOpenSettings: () -> Unit = {},
     val onOpenLanguages: () -> Unit = {},
     val onOpenAccount: () -> Unit = onOpenSettings,
@@ -262,6 +269,24 @@ fun SwiftKeyKeyboardSurface(
     var emojiPanelInitialTab by remember { mutableIntStateOf(0) }
     var floatingOffset by remember { mutableStateOf(Offset.Zero) }
     var isInteractiveResizeActive by remember { mutableStateOf(false) }
+    var isResizingDrag by remember { mutableStateOf(false) }
+    var draftHeightScale by remember { mutableFloatStateOf(prefs.heightScale) }
+    var draftWidthScale by remember { mutableFloatStateOf(prefs.keyboardWidthScale) }
+    var draftOffsetRatio by remember { mutableFloatStateOf(prefs.keyboardHorizontalOffsetRatio) }
+
+    LaunchedEffect(
+        prefs.heightScale,
+        prefs.keyboardWidthScale,
+        prefs.keyboardHorizontalOffsetRatio,
+        isResizingDrag,
+        isInteractiveResizeActive
+    ) {
+        if (!isResizingDrag) {
+            draftHeightScale = prefs.heightScale
+            draftWidthScale = prefs.keyboardWidthScale
+            draftOffsetRatio = prefs.keyboardHorizontalOffsetRatio
+        }
+    }
 
     LaunchedEffect(externalResizeTrigger) {
         if (externalResizeTrigger > 0) {
@@ -360,7 +385,11 @@ fun SwiftKeyKeyboardSurface(
         theme.specialKeyBg.copy(alpha = (prefs.customPhotoKeyOpacity - 0.1f).coerceIn(0.25f, 0.95f))
     } else theme.specialKeyBg
 
-    val keyRowHeight = (44f * prefs.heightScale).dp
+    val activeHeightScale = if (isInteractiveResizeActive) draftHeightScale else prefs.heightScale
+    val activeWidthScale = if (isInteractiveResizeActive) draftWidthScale else prefs.keyboardWidthScale
+    val activeOffsetRatio = if (isInteractiveResizeActive) draftOffsetRatio else prefs.keyboardHorizontalOffsetRatio
+
+    val keyRowHeight = (44f * activeHeightScale).dp
     val outerModifier = when (prefs.layoutMode) {
         KeyboardLayoutMode.FLOATING -> modifier
             .offset { IntOffset(floatingOffset.x.roundToInt(), floatingOffset.y.roundToInt()) }
@@ -376,14 +405,14 @@ fun SwiftKeyKeyboardSurface(
             prefs.layoutMode == KeyboardLayoutMode.ONE_HANDED_RIGHT
         val widthFraction = when (prefs.layoutMode) {
             KeyboardLayoutMode.ONE_HANDED_LEFT, KeyboardLayoutMode.ONE_HANDED_RIGHT ->
-                (0.84f * prefs.keyboardWidthScale).coerceIn(0.68f, 0.92f)
-            else -> prefs.keyboardWidthScale.coerceIn(0.72f, 1.0f)
+                (0.84f * activeWidthScale).coerceIn(0.68f, 0.92f)
+            else -> activeWidthScale.coerceIn(0.72f, 1.0f)
         }
         val maxHorizontalShiftPx = ((1f - widthFraction) * availableWidthPx) / 2f
         val horizontalShiftPx = when (prefs.layoutMode) {
             KeyboardLayoutMode.ONE_HANDED_LEFT -> -maxHorizontalShiftPx
             KeyboardLayoutMode.ONE_HANDED_RIGHT -> maxHorizontalShiftPx
-            else -> prefs.keyboardHorizontalOffsetRatio.coerceIn(-1f, 1f) * maxHorizontalShiftPx
+            else -> activeOffsetRatio.coerceIn(-1f, 1f) * maxHorizontalShiftPx
         }
         val containerAlignment = when (prefs.layoutMode) {
             KeyboardLayoutMode.ONE_HANDED_LEFT -> Alignment.CenterStart
@@ -500,6 +529,12 @@ fun SwiftKeyKeyboardSurface(
                             multiToneLoading = multiToneLoading,
                             onRewriteTone = callbacks.onRewriteTone,
                             onRewriteAllTones = callbacks.onRewriteAllTones,
+                            onLocalSpellFix = callbacks.onLocalSpellFix,
+                            onSwitchToFreeTranslator = {
+                                showCopilotPopup = false
+                                translatorPreferFreeGoogle = true
+                                liveTranslateBarEnabled = true
+                            },
                             onEnhanceText = callbacks.onEnhanceText,
                             onComposeDraft = callbacks.onComposeDraftWithFormat,
                             onAskCopilot = callbacks.onAskCopilot,
@@ -886,6 +921,7 @@ fun SwiftKeyKeyboardSurface(
                             onKeyRowPresetChange = callbacks.onKeyRowPresetChange,
                             onToggleArrows = callbacks.onToggleArrows,
                             onToggleNumberRow = callbacks.onToggleNumberRow,
+                            onToggleAlternateSymbolRow = callbacks.onToggleAlternateSymbolRow,
                             onToggleQuickEmojiStrip = callbacks.onToggleQuickEmojiStrip,
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
@@ -968,6 +1004,7 @@ fun SwiftKeyKeyboardSurface(
                                 longPressDelayMs = prefs.longPressDelayMs,
                                 layoutMode = prefs.layoutMode,
                                 showNumberRow = prefs.showNumberRow,
+                                showAlternateSymbolRow = prefs.showAlternateSymbolRow,
                                 showArrowKeys = prefs.showArrowKeys,
                                 showQuickEmojiStrip = prefs.showQuickEmojiStrip && !isSensitiveField,
                                 quickEmojiList = quickEmojiList,
@@ -1024,15 +1061,34 @@ fun SwiftKeyKeyboardSurface(
                     }
                 }
 
-                // Interactive "Select your size" Bounding-Box Overlay matching Screenshot 1
+                // Interactive "Select your size" Bounding-Box Overlay
                 if (isInteractiveResizeActive && activePanel == KeyboardInlinePanel.NONE) {
                     KeyboardSizeOverlay(
-                        heightScale = prefs.heightScale,
-                        widthScale = prefs.keyboardWidthScale,
-                        horizontalOffsetRatio = prefs.keyboardHorizontalOffsetRatio,
-                        onUpdateDimensions = callbacks.onResizeDimensions,
-                        onReset = callbacks.onResetResizeDimensions,
-                        onConfirm = { isInteractiveResizeActive = false },
+                        heightScale = draftHeightScale,
+                        widthScale = draftWidthScale,
+                        horizontalOffsetRatio = draftOffsetRatio,
+                        onDragPreview = { h, w, offset ->
+                            isResizingDrag = true
+                            h?.let { draftHeightScale = it.coerceIn(0.78f, 1.35f) }
+                            w?.let { draftWidthScale = it.coerceIn(0.72f, 1.0f) }
+                            offset?.let { draftOffsetRatio = it.coerceIn(-1f, 1f) }
+                        },
+                        onDragCommit = {
+                            isResizingDrag = false
+                            callbacks.onResizeDimensions(draftHeightScale, draftWidthScale, draftOffsetRatio)
+                        },
+                        onReset = {
+                            isResizingDrag = false
+                            draftHeightScale = 1.0f
+                            draftWidthScale = 1.0f
+                            draftOffsetRatio = 0f
+                            callbacks.onResetResizeDimensions()
+                        },
+                        onConfirm = {
+                            isResizingDrag = false
+                            callbacks.onResizeDimensions(draftHeightScale, draftWidthScale, draftOffsetRatio)
+                            isInteractiveResizeActive = false
+                        },
                         modifier = Modifier.matchParentSize()
                     )
                 }
@@ -1046,7 +1102,8 @@ private fun KeyboardSizeOverlay(
     heightScale: Float,
     widthScale: Float,
     horizontalOffsetRatio: Float,
-    onUpdateDimensions: (heightScale: Float?, widthScale: Float?, offsetRatio: Float?) -> Unit,
+    onDragPreview: (heightScale: Float?, widthScale: Float?, offsetRatio: Float?) -> Unit,
+    onDragCommit: () -> Unit,
     onReset: () -> Unit,
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier
@@ -1055,7 +1112,14 @@ private fun KeyboardSizeOverlay(
     val latestHeight by rememberUpdatedState(heightScale)
     val latestWidth by rememberUpdatedState(widthScale)
     val latestOffset by rememberUpdatedState(horizontalOffsetRatio)
-    val latestUpdate by rememberUpdatedState(onUpdateDimensions)
+    val latestDragPreview by rememberUpdatedState(onDragPreview)
+    val latestDragCommit by rememberUpdatedState(onDragCommit)
+
+    var topHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var bottomHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var leftHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var rightHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var moveHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     Box(
         modifier = modifier
@@ -1063,7 +1127,7 @@ private fun KeyboardSizeOverlay(
             .border(2.5.dp, accentBlue)
             .testTag("kb_resize_bounding_overlay")
     ) {
-        // Top Height Handle (=)
+        // Top Height Handle (=) — tracked in window coordinates so box resizing cannot cause feedback oscillation
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -1071,11 +1135,31 @@ private fun KeyboardSizeOverlay(
                 .padding(top = 2.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(accentBlue)
+                .onGloballyPositioned { topHandleCoords = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nextH = (latestHeight - dragAmount.y / 280f).coerceIn(0.78f, 1.35f)
-                        latestUpdate(nextH, null, null)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val startWindowY = topHandleCoords
+                            ?.takeIf { it.isAttached }
+                            ?.localToWindow(down.position)?.y ?: down.position.y
+                        val startH = latestHeight
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val currWindowY = topHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(change.position)?.y ?: change.position.y
+                                val totalDy = currWindowY - startWindowY
+                                val nextH = (startH - totalDy / 280f).coerceIn(0.78f, 1.35f)
+                                latestDragPreview(nextH, null, null)
+                            }
+                        } finally {
+                            latestDragCommit()
+                        }
                     }
                 }
                 .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1092,11 +1176,31 @@ private fun KeyboardSizeOverlay(
                 .padding(bottom = 2.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(accentBlue)
+                .onGloballyPositioned { bottomHandleCoords = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nextH = (latestHeight + dragAmount.y / 280f).coerceIn(0.78f, 1.35f)
-                        latestUpdate(nextH, null, null)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val startWindowY = bottomHandleCoords
+                            ?.takeIf { it.isAttached }
+                            ?.localToWindow(down.position)?.y ?: down.position.y
+                        val startH = latestHeight
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val currWindowY = bottomHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(change.position)?.y ?: change.position.y
+                                val totalDy = currWindowY - startWindowY
+                                val nextH = (startH + totalDy / 280f).coerceIn(0.78f, 1.35f)
+                                latestDragPreview(nextH, null, null)
+                            }
+                        } finally {
+                            latestDragCommit()
+                        }
                     }
                 }
                 .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1112,11 +1216,31 @@ private fun KeyboardSizeOverlay(
                 .align(Alignment.CenterStart)
                 .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
                 .background(accentBlue)
+                .onGloballyPositioned { leftHandleCoords = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nextW = (latestWidth - dragAmount.x / 540f).coerceIn(0.72f, 1.0f)
-                        latestUpdate(null, nextW, null)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val startWindowX = leftHandleCoords
+                            ?.takeIf { it.isAttached }
+                            ?.localToWindow(down.position)?.x ?: down.position.x
+                        val startW = latestWidth
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val currWindowX = leftHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(change.position)?.x ?: change.position.x
+                                val totalDx = currWindowX - startWindowX
+                                val nextW = (startW - totalDx / 540f).coerceIn(0.72f, 1.0f)
+                                latestDragPreview(null, nextW, null)
+                            }
+                        } finally {
+                            latestDragCommit()
+                        }
                     }
                 }
                 .padding(horizontal = 5.dp, vertical = 14.dp)
@@ -1132,11 +1256,31 @@ private fun KeyboardSizeOverlay(
                 .align(Alignment.CenterEnd)
                 .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
                 .background(accentBlue)
+                .onGloballyPositioned { rightHandleCoords = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nextW = (latestWidth + dragAmount.x / 540f).coerceIn(0.72f, 1.0f)
-                        latestUpdate(null, nextW, null)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val startWindowX = rightHandleCoords
+                            ?.takeIf { it.isAttached }
+                            ?.localToWindow(down.position)?.x ?: down.position.x
+                        val startW = latestWidth
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val currWindowX = rightHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(change.position)?.x ?: change.position.x
+                                val totalDx = currWindowX - startWindowX
+                                val nextW = (startW + totalDx / 540f).coerceIn(0.72f, 1.0f)
+                                latestDragPreview(null, nextW, null)
+                            }
+                        } finally {
+                            latestDragCommit()
+                        }
                     }
                 }
                 .padding(horizontal = 5.dp, vertical = 14.dp)
@@ -1154,12 +1298,34 @@ private fun KeyboardSizeOverlay(
                 .shadow(6.dp, CircleShape)
                 .clip(CircleShape)
                 .background(accentBlue)
+                .onGloballyPositioned { moveHandleCoords = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val nextOffset = (latestOffset + dragAmount.x / 180f).coerceIn(-1f, 1f)
-                        val nextH = (latestHeight - dragAmount.y / 360f).coerceIn(0.78f, 1.35f)
-                        latestUpdate(nextH, null, nextOffset)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val startWin = moveHandleCoords
+                            ?.takeIf { it.isAttached }
+                            ?.localToWindow(down.position) ?: down.position
+                        val startH = latestHeight
+                        val startOffset = latestOffset
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val currWin = moveHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(change.position) ?: change.position
+                                val totalDx = currWin.x - startWin.x
+                                val totalDy = currWin.y - startWin.y
+                                val nextOffset = (startOffset + totalDx / 180f).coerceIn(-1f, 1f)
+                                val nextH = (startH - totalDy / 360f).coerceIn(0.78f, 1.35f)
+                                latestDragPreview(nextH, null, nextOffset)
+                            }
+                        } finally {
+                            latestDragCommit()
+                        }
                     }
                 }
                 .testTag("kb_resize_handle_move")
@@ -1167,7 +1333,7 @@ private fun KeyboardSizeOverlay(
             Icon(Icons.Default.OpenWith, contentDescription = "Drag to reposition keyboard", tint = Color.White, modifier = Modifier.size(24.dp))
         }
 
-        // Floating Reset + OK Pill Buttons matching Screenshot 1
+        // Floating Reset + OK Pill Buttons
         Row(
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically,

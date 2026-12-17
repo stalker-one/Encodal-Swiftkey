@@ -118,9 +118,9 @@ fun AiStudioScreen(
                 .align(Alignment.CenterHorizontally)
         ) {
             when (selectedTab) {
-                0 -> CopilotChatTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
+                0 -> CopilotChatTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar, onOpenFreeTranslate = { selectedTab = 1 })
                 1 -> TranslateStudioTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
-                2 -> ToneRewriteTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
+                2 -> ToneRewriteTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar, onOpenFreeTranslate = { selectedTab = 1 })
                 3 -> ComposeDraftTab(viewModel, onInsertToSandboxAndGoHome, onShowSnackbar)
                 4 -> MemeAndImageTab(viewModel, onShowSnackbar)
             }
@@ -132,7 +132,8 @@ fun AiStudioScreen(
 private fun CopilotChatTab(
     viewModel: SwiftKeyViewModel,
     onInsert: (String) -> Unit,
-    onShowSnackbar: (String) -> Unit
+    onShowSnackbar: (String) -> Unit,
+    onOpenFreeTranslate: () -> Unit = {}
 ) {
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
@@ -250,7 +251,17 @@ private fun CopilotChatTab(
                     }
                 }
                 is AiStreamState.Error -> item {
-                    Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(
+                            onClick = onOpenFreeTranslate,
+                            modifier = Modifier.testTag("ai_error_free_translate_btn")
+                        ) {
+                            Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Use Free Google Translate")
+                        }
+                    }
                 }
                 else -> {}
             }
@@ -508,7 +519,8 @@ private fun TranslateStudioTab(
 private fun ToneRewriteTab(
     viewModel: SwiftKeyViewModel,
     onInsert: (String) -> Unit,
-    onShowSnackbar: (String) -> Unit
+    onShowSnackbar: (String) -> Unit,
+    onOpenFreeTranslate: () -> Unit = {}
 ) {
     val sandboxText by viewModel.sandboxText.collectAsStateWithLifecycle()
     val rewriteState by viewModel.rewriteState.collectAsStateWithLifecycle()
@@ -587,11 +599,31 @@ private fun ToneRewriteTab(
         )
 
         if (!multiToneError.isNullOrBlank()) {
-            Text(
-                text = multiToneError.orEmpty(),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = multiToneError.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(
+                    onClick = {
+                        val fixed = viewModel.applyOfflineSpellcheck(draft)
+                        if (!fixed.isNullOrBlank()) {
+                            onInsert(fixed)
+                            onShowSnackbar("Applied offline spellcheck")
+                        }
+                    },
+                    modifier = Modifier.testTag("tone_error_offline_spellcheck_btn")
+                ) {
+                    Text("Run Free Offline Spellcheck")
+                }
+                OutlinedButton(
+                    onClick = onOpenFreeTranslate,
+                    modifier = Modifier.testTag("tone_error_free_translate_btn")
+                ) {
+                    Text("Use Free Google Translate")
+                }
+            }
         }
 
         if (multiToneResult.isNotEmpty()) {

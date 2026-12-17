@@ -1,16 +1,10 @@
 package com.example
 
 import android.app.Application
-import com.example.ai.ensureAppCheckConfigured
 
 /**
- * Custom Application class that initializes Firebase App Check early across both the
- * companion app process and the IME service process (installing DebugAppCheckProviderFactory
- * in debug builds to prevent "Firebase App Check token is invalid" errors).
+ * Custom Application class for Encodal SwiftKey.
+ * Note: Firebase App Check is configured in MainActivity.onCreate(savedInstanceState)
+ * with the launch Intent so FIREBASE_APPCHECK_DEBUG_TOKEN extras are captured first.
  */
-class EncodalApplication : Application() {
-    override fun onCreate() {
-        super.onCreate()
-        ensureAppCheckConfigured(this)
-    }
-}
+class EncodalApplication : Application()

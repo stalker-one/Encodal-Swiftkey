@@ -12,12 +12,14 @@ import com.example.ai.TextEnhancement
 import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardPreferences
+import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.ime.RichContentCommitHelper
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.model.KeyboardLayoutScript
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.keyboard.model.LanguageCatalog
 import com.example.ui.SwiftKeyViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -370,5 +372,34 @@ class KeyboardFeaturesRobolectricTest {
         }
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
         assertTrue("Expected 50 predictions under 1500ms, took ${elapsedMs}ms", elapsedMs < 1500L)
+    }
+
+    @Test
+    fun preferencesRepository_clampsLongPressDelayToZeroThrough500AndPersistsAltSymbolRow() = runTest {
+        val prefsRepo = KeyboardPreferencesRepository(context)
+        assertFalse(prefsRepo.preferences.first().showAlternateSymbolRow)
+
+        prefsRepo.setFeedbackTuning(longPressDelayMs = 0)
+        assertEquals(0, prefsRepo.preferences.first().longPressDelayMs)
+
+        prefsRepo.setFeedbackTuning(longPressDelayMs = 500)
+        assertEquals(500, prefsRepo.preferences.first().longPressDelayMs)
+
+        prefsRepo.setFeedbackTuning(longPressDelayMs = 900)
+        assertEquals(500, prefsRepo.preferences.first().longPressDelayMs)
+
+        prefsRepo.setFeedbackTuning(longPressDelayMs = -50)
+        assertEquals(0, prefsRepo.preferences.first().longPressDelayMs)
+
+        prefsRepo.updateTypingToggles(showAlternateSymbolRow = true)
+        assertTrue(prefsRepo.preferences.first().showAlternateSymbolRow)
+    }
+
+    @Test
+    fun viewModel_applyOfflineSpellcheckFixesCommonTypos() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = SwiftKeyViewModel(app)
+        assertEquals("I received the message", vm.applyOfflineSpellcheck("I recieved teh mesage"))
+        assertNull(vm.applyOfflineSpellcheck("   "))
     }
 }

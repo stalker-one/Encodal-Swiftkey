@@ -1,0 +1,200 @@
+package com.example
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.example.keyboard.ui.KeyboardView
+import com.example.keyboard.ui.ShiftMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class KeyboardLayoutUiTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    @Test
+    fun keyboardView_supportsNumbersAndSymbolPages() {
+        val typed = mutableListOf<String>()
+        composeTestRule.setContent {
+            KeyboardView(
+                showNumberRow = true,
+                onKeyText = { typed.add(it) }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_number_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_key_5").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("5"), typed)
+
+        // Open primary symbols (?123)
+        composeTestRule.onNodeWithTag("kb_key_symbols").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_symbols_grid").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_sym_key_@").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("5", "@"), typed)
+
+        // Switch to extended symbols (=\<)
+        composeTestRule.onNodeWithTag("kb_key_symbol_page").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_sym_key_€").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("5", "@", "€"), typed)
+
+        // Return to ABC letters
+        composeTestRule.onNodeWithTag("kb_key_symbols").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_key_rows").assertIsDisplayed()
+    }
+
+    @Test
+    fun keyboardView_handlesShiftOffOnceAndCapsLockStates() {
+        val typed = mutableListOf<String>()
+        var shiftState by mutableStateOf(ShiftMode.OFF)
+
+        composeTestRule.setContent {
+            KeyboardView(
+                shiftMode = shiftState,
+                onShiftModeChange = { shiftState = it },
+                onKeyText = { typed.add(it) }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        // OFF -> lowercase 'a'
+        composeTestRule.onNodeWithContentDescription("Shift off").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_key_letter_a").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("a"), typed)
+
+        // Tap Shift -> ONCE -> uppercase 'A' then auto-reverts to OFF -> lowercase 'b'
+        composeTestRule.onNodeWithTag("kb_key_shift").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ShiftMode.ONCE, shiftState)
+        composeTestRule.onNodeWithContentDescription("Shift on").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_key_letter_a").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ShiftMode.OFF, shiftState)
+        composeTestRule.onNodeWithTag("kb_key_letter_b").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("a", "A", "b"), typed)
+
+        // Tap Shift twice -> CAPS_LOCK -> stays uppercase for multiple letters
+        composeTestRule.onNodeWithTag("kb_key_shift").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_key_shift").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ShiftMode.CAPS_LOCK, shiftState)
+        composeTestRule.onNodeWithContentDescription("Caps lock active").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_key_letter_b").performClick()
+        composeTestRule.onNodeWithTag("kb_key_letter_c").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ShiftMode.CAPS_LOCK, shiftState)
+        assertEquals(listOf("a", "A", "b", "B", "C"), typed)
+        composeTestRule.onNodeWithText("C").assertIsDisplayed()
+    }
+
+    @Test
+    fun keyboardView_emitsSwipePathAndRendersVisualTrail() {
+        val capturedSwipes = mutableListOf<List<Offset>>()
+
+        composeTestRule.setContent {
+            KeyboardView(
+                swipeEnabled = true,
+                onSwipePathFinished = { capturedSwipes.add(it) }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_key_rows").performTouchInput {
+            down(Offset(width * 0.15f, height * 0.25f))
+            moveBy(Offset(width * 0.22f, height * 0.10f))
+            moveBy(Offset(width * 0.22f, -height * 0.05f))
+            moveBy(Offset(width * 0.22f, height * 0.15f))
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_swipe_trail_canvas").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("kb_key_rows").performTouchInput {
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, capturedSwipes.size)
+        assertTrue(capturedSwipes.first().size >= 4)
+        assertTrue(capturedSwipes.first().all { it.x in 0f..1f && it.y in 0f..1f })
+    }
+
+    @Test
+    fun keyboardView_togglesNumberAndAlternateSymbolRowsSmoothly() {
+        val typed = mutableListOf<String>()
+        var showNumbers by mutableStateOf(false)
+        var showAltSymbols by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            KeyboardView(
+                showNumberRow = showNumbers,
+                showAlternateSymbolRow = showAltSymbols,
+                onKeyText = { typed.add(it) }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_number_row").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("kb_alt_symbol_row").assertDoesNotExist()
+
+        showNumbers = true
+        showAltSymbols = true
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_number_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_alt_symbol_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_alt_sym_key_@").performClick()
+        composeTestRule.onNodeWithTag("kb_key_7").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("@", "7"), typed)
+    }
+
+    @Test
+    fun keyboardView_supportsZeroAndFiveHundredMsLongPressDelaysForFastTaps() {
+        val typed = mutableListOf<String>()
+        var delayMs by mutableStateOf(0)
+
+        composeTestRule.setContent {
+            KeyboardView(
+                longPressDelayMs = delayMs,
+                shiftMode = ShiftMode.OFF,
+                onKeyText = { typed.add(it) }
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_key_letter_a").performClick()
+        composeTestRule.waitForIdle()
+
+        delayMs = 500
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_key_letter_s").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf("a", "s"), typed)
+    }
+}
