@@ -81,20 +81,33 @@ class CloudSyncViewModel(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    fun syncLocalToCloud() {
+    fun syncLocalToCloud(isWifiConnected: Boolean = true) {
         viewModelScope.launch {
             _isSyncing.value = true
             _syncMessage.value = null
             try {
                 val prefs = prefsRepo.preferences.first()
-                val localWords = localRepo.learnedWords.first().take(100)
-                val localClips = localRepo.clipboardItems.first().take(50)
+                if (prefs.backupWifiOnly && !isWifiConnected) {
+                    _syncMessage.value = "Wi-Fi only is enabled. Connect to Wi-Fi or turn it off to back up."
+                    return@launch
+                }
+                val localWords = if (prefs.syncPredictionsBackup) {
+                    localRepo.learnedWords.first().take(100)
+                } else emptyList()
+                val allClips = localRepo.clipboardItems.first()
+                val localClips = when {
+                    prefs.syncClipboardHistory && prefs.syncPinnedAndShortcutsBackup -> allClips.take(50)
+                    prefs.syncPinnedAndShortcutsBackup -> allClips.filter { it.isPinned }.take(50)
+                    prefs.syncClipboardHistory -> allClips.filterNot { it.isPinned }.take(50)
+                    else -> emptyList()
+                }
                 val res = cloudRepo.syncAllBatch(prefs, localWords, localClips)
                 if (res.isFailure) {
                     _syncMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed"
                     return@launch
                 }
-                _syncMessage.value = "Synced settings, ${localWords.size} words & ${localClips.size} clips to cloud."
+                prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
+                _syncMessage.value = "Backed up settings, ${localWords.size} words & ${localClips.size} clips."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

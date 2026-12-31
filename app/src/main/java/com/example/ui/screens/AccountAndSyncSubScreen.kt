@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,15 +28,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +77,7 @@ import com.example.ai.ensureAppCheckConfigured
 import com.example.ai.getAppCheckDiagnostics
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.remote.CloudLearnedWord
+import com.example.ui.BackupTransferState
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.theme.AccentAmber
@@ -70,12 +85,58 @@ import com.example.ui.theme.AccentCoral
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
 
+private const val MAX_PREVIEW_CLOUD_ITEMS = 50
+
+private fun isWifiConnected(context: Context): Boolean {
+    return runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching true
+        val activeNetwork = cm.activeNetwork ?: return@runCatching false
+        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(true)
+}
+
+private fun formatBackupTimestamp(timestampMs: Long): String {
+    if (timestampMs <= 0L) return "Not backed up yet"
+    val now = System.currentTimeMillis()
+    val relative = DateUtils.getRelativeTimeSpanString(
+        timestampMs,
+        now,
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE
+    ).toString()
+    return "Backed up $relative"
+}
+
 @Composable
 internal fun AccountAndSyncSubScreen(
     cloudSyncViewModel: CloudSyncViewModel?,
     isFirebaseAvailable: Boolean,
     userDisplayName: String?,
     userEmail: String?,
+    learnedWordsCount: Int = 0,
+    pinnedClipsCount: Int = 0,
+    totalClipsCount: Int = 0,
+    shortcutsCount: Int = 0,
+    syncPredictionsBackup: Boolean = true,
+    syncPinnedAndShortcutsBackup: Boolean = true,
+    backupWifiOnly: Boolean = false,
+    syncClipboardHistory: Boolean = true,
+    lastBackupTimestampMs: Long = 0L,
+    backupTransferState: BackupTransferState = BackupTransferState.Idle,
+    onTogglePredictionsBackup: (Boolean) -> Unit = {},
+    onTogglePinnedAndShortcutsBackup: (Boolean) -> Unit = {},
+    onToggleWifiOnly: (Boolean) -> Unit = {},
+    onToggleClipboardSync: (Boolean) -> Unit = {},
+    onImportVocabularyUri: (Uri) -> Unit = {},
+    onImportClipboardUri: (Uri) -> Unit = {},
+    onExportVocabularyUri: (Uri) -> Unit = {},
+    onExportClipboardUri: (Uri) -> Unit = {},
+    onClearBackupTransferState: () -> Unit = {},
+    onClearLocalDictionary: () -> Unit = {},
+    onClearUnpinnedClips: () -> Unit = {},
     onSignOut: () -> Unit,
     onRequestSignIn: () -> Unit,
     onShowSnackbar: (String) -> Unit,
@@ -83,11 +144,109 @@ internal fun AccountAndSyncSubScreen(
 ) {
     val context = LocalContext.current
     var diagnosticsTick by remember { mutableIntStateOf(0) }
+    var showManageDataDialog by remember { mutableStateOf(false) }
     val diagnostics = remember(context, diagnosticsTick) {
         getAppCheckDiagnostics(context)
     }
 
+    val vocabImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportVocabularyUri(uri)
+    }
+
+    val clipImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportClipboardUri(uri)
+    }
+
+    val vocabExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) onExportVocabularyUri(uri)
+    }
+
+    val clipExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportClipboardUri(uri)
+    }
+
+    LaunchedEffect(backupTransferState) {
+        when (backupTransferState) {
+            is BackupTransferState.Success -> onShowSnackbar(backupTransferState.message)
+            is BackupTransferState.Error -> onShowSnackbar(backupTransferState.message)
+            else -> Unit
+        }
+    }
+
+    val cloudSyncState = cloudSyncViewModel?.syncState?.collectAsStateWithLifecycle()?.value
+    val cloudSyncMessage = cloudSyncViewModel?.syncMessage?.collectAsStateWithLifecycle()?.value
+    val isSyncing = cloudSyncViewModel?.isSyncing?.collectAsStateWithLifecycle()?.value ?: false
+    val cloudSnapshot = (cloudSyncState as? CloudUiState.Success)?.data
+
+    LaunchedEffect(cloudSyncMessage) {
+        if (!cloudSyncMessage.isNullOrBlank()) {
+            onShowSnackbar(cloudSyncMessage)
+        }
+    }
+
     BackHandler(onBack = onBack)
+
+    if (showManageDataDialog) {
+        AlertDialog(
+            onDismissRequest = { showManageDataDialog = false },
+            title = { Text("Manage Backup Data") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "On this device: $learnedWordsCount learnt words, $pinnedClipsCount pinned clips ($totalClipsCount total), and $shortcutsCount shortcuts.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (cloudSnapshot != null) {
+                        Text(
+                            text = "In cloud backup: ${cloudSnapshot.cloudWords.size} words and ${cloudSnapshot.cloudClips.size} clips.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    OutlinedButton(
+                        onClick = {
+                            onClearUnpinnedClips()
+                            showManageDataDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manage_data_clear_unpinned_btn")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Clear Unpinned Clipboard")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onClearLocalDictionary()
+                            showManageDataDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manage_data_clear_dictionary_btn")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Clear Personal Dictionary")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showManageDataDialog = false }) {
+                    Text("Done")
+                }
+            }
+        )
+    }
 
     SettingsBackdropContainer {
         Column(
@@ -98,16 +257,12 @@ internal fun AccountAndSyncSubScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             ModernSubScreenTopBar(
-                title = "Account & Cloud Sync",
-                subtitle = "Google backup & AI Copilot attestation",
+                title = "Account & Sync",
+                subtitle = "Backups, OneDrive files & App Check",
                 onBack = onBack
             )
 
-            SettingsCategoryHeader(
-                title = "Account & Backup",
-                badge = if (cloudSyncViewModel != null) "Signed In" else "Guest Mode"
-            )
-
+            // 1. Account header card
             if (cloudSyncViewModel == null) {
                 val scope = rememberCoroutineScope()
                 val credentialManager = remember(context) {
@@ -144,22 +299,12 @@ internal fun AccountAndSyncSubScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "700+ languages, themes & local clips work offline",
+                                    text = "Sign in to sync across devices or import OneDrive backup files below",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-
-                        Text(
-                            text = if (isFirebaseAvailable) {
-                                "Sign in with Google to synchronize your learned vocabulary, pinned clipboard items, and keyboard theme preferences across devices."
-                            } else {
-                                "Google Sign-In and Cloud Sync require Firebase configuration in this build. All on-device keyboard features remain active."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
 
                         if (!signInError.isNullOrBlank()) {
                             Surface(
@@ -227,82 +372,431 @@ internal fun AccountAndSyncSubScreen(
                                     enabled = !signInLoading,
                                     modifier = Modifier.testTag("settings_guest_auth_screen_btn")
                                 ) {
-                                    Text("Login Screen", fontSize = 12.sp)
+                                    Text("Login", fontSize = 12.sp)
                                 }
                             }
                         }
                     }
                 }
             } else {
-                val syncState by cloudSyncViewModel.syncState.collectAsStateWithLifecycle()
-                val syncMessage by cloudSyncViewModel.syncMessage.collectAsStateWithLifecycle()
-                val isSyncing by cloudSyncViewModel.isSyncing.collectAsStateWithLifecycle()
-
-                LaunchedEffect(syncMessage) {
-                    if (!syncMessage.isNullOrBlank()) {
-                        onShowSnackbar(syncMessage.orEmpty())
+                SettingsGroupSurface {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(SwiftKeyCobalt.copy(alpha = 0.14f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "Signed in account",
+                                tint = SwiftKeyCobalt,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!userEmail.isNullOrBlank()) {
+                                Text(
+                                    text = userEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("sign_out_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Sign out",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sign Out", fontSize = 12.sp)
+                        }
                     }
                 }
+            }
+
+            // 2. Backups card (modeled cleanly after SwiftKey's OneDrive backups layout)
+            val lastBackupLabel = remember(lastBackupTimestampMs) {
+                formatBackupTimestamp(lastBackupTimestampMs)
+            }
+            SettingsGroupSurface(
+                modifier = Modifier.testTag("account_backups_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Backups",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = lastBackupLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                ModernSettingSwitchRow(
+                    title = "Typing & word predictions",
+                    subtitle = "Sync your personalized predictions and $learnedWordsCount learnt words",
+                    checked = syncPredictionsBackup,
+                    testTagName = "backup_predictions_toggle",
+                    onCheckedChange = onTogglePredictionsBackup
+                )
+
+                SettingsGroupDivider()
+
+                ModernSettingSwitchRow(
+                    title = "Pinned clips and shortcuts",
+                    subtitle = "Sync $pinnedClipsCount pinned clips and $shortcutsCount shortcuts",
+                    checked = syncPinnedAndShortcutsBackup,
+                    testTagName = "backup_pinned_clips_toggle",
+                    onCheckedChange = onTogglePinnedAndShortcutsBackup
+                )
+
+                SettingsGroupDivider()
+
+                ModernSettingSwitchRow(
+                    title = "Wi-Fi only",
+                    subtitle = "Only back up when connected to Wi-Fi",
+                    checked = backupWifiOnly,
+                    testTagName = "backup_wifi_only_toggle",
+                    onCheckedChange = onToggleWifiOnly
+                )
+
+                SettingsGroupDivider()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isSyncing) {
+                            if (cloudSyncViewModel == null) {
+                                onShowSnackbar("Sign in with Google to back up to cloud, or export backup files below.")
+                            } else {
+                                cloudSyncViewModel.syncLocalToCloud(isWifiConnected = isWifiConnected(context))
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("backup_now_row")
+                ) {
+                    Text(
+                        text = if (isSyncing) "Backing up..." else "Back up now",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = if (cloudSyncViewModel != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.CloudUpload,
+                            contentDescription = "Back up now",
+                            tint = if (cloudSyncViewModel != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                SettingsGroupDivider()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showManageDataDialog = true }
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("view_manage_data_row")
+                ) {
+                    Text(
+                        text = "View and manage data",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "View and manage data",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // 3. Copy between devices card
+            SettingsGroupSurface(
+                modifier = Modifier.testTag("copy_between_devices_card")
+            ) {
+                Text(
+                    text = "Copy between devices",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                )
+                ModernSettingSwitchRow(
+                    title = "Clipboard sync",
+                    subtitle = "Instantly share what you copy with your other devices",
+                    checked = syncClipboardHistory,
+                    testTagName = "clipboard_sync_toggle",
+                    onCheckedChange = onToggleClipboardSync
+                )
+            }
+
+            // 4. SwiftKey OneDrive Backup File Import / Export card (zero-permission SAF)
+            SettingsCategoryHeader(
+                title = "SwiftKey OneDrive Backup Files",
+                badge = "Private Import"
+            )
+
+            SettingsGroupSurface(
+                modifier = Modifier.testTag("swiftkey_file_backup_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SettingsTonalIconBadge(
+                            icon = Icons.Default.Description,
+                            tintColor = SwiftKeyCobalt
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Import or export backup files",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Supports SwiftKey's vocabulary.txt & clipboard_sync.json locally with no storage permission.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                onClearBackupTransferState()
+                                vocabImportLauncher.launch(arrayOf("text/plain", "text/*", "*/*"))
+                            },
+                            enabled = backupTransferState !is BackupTransferState.Working,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("backup_import_vocab_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import words", fontSize = 12.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                onClearBackupTransferState()
+                                clipImportLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                            },
+                            enabled = backupTransferState !is BackupTransferState.Working,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("backup_import_clips_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import clips", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onClearBackupTransferState()
+                                vocabExportLauncher.launch("vocabulary.txt")
+                            },
+                            enabled = backupTransferState !is BackupTransferState.Working,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("backup_export_vocab_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export words", fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onClearBackupTransferState()
+                                clipExportLauncher.launch("clipboard_sync.json")
+                            },
+                            enabled = backupTransferState !is BackupTransferState.Working,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("backup_export_clips_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export clips", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+
+                    when (backupTransferState) {
+                        is BackupTransferState.Working -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SwiftKeyCobalt.copy(alpha = 0.1f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("backup_transfer_status")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = backupTransferState.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+
+                        is BackupTransferState.Success -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AccentEmerald.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("backup_transfer_status")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = AccentEmerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = backupTransferState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        is BackupTransferState.Error -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("backup_transfer_status")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = backupTransferState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        BackupTransferState.Idle -> Unit
+                    }
+                }
+            }
+
+            // 5. Cloud Sync snapshot controls when signed in
+            if (cloudSyncViewModel != null) {
+                SettingsCategoryHeader(
+                    title = "Cloud Snapshot",
+                    badge = if (cloudSnapshot?.profile != null) "Synced" else "Ready"
+                )
 
                 SettingsGroupSurface {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(vertical = 6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(SwiftKeyCobalt.copy(alpha = 0.14f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = "Signed in account",
-                                    tint = SwiftKeyCobalt
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (!userEmail.isNullOrBlank()) {
-                                    Text(
-                                        text = userEmail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier.testTag("sign_out_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = "Sign out",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sign Out", fontSize = 12.sp)
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-                        when (val state = syncState) {
-                            is CloudUiState.Loading -> {
+                        when (val state = cloudSyncState) {
+                            is CloudUiState.Loading, null -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(10.dp))
@@ -338,6 +832,12 @@ internal fun AccountAndSyncSubScreen(
                                             .thenBy { it.word.lowercase() }
                                     )
                                 }
+                                val previewWords = remember(sortedCloudWords) {
+                                    sortedCloudWords.take(MAX_PREVIEW_CLOUD_ITEMS)
+                                }
+                                val previewClips = remember(snapshot.cloudClips) {
+                                    snapshot.cloudClips.take(MAX_PREVIEW_CLOUD_ITEMS)
+                                }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
@@ -362,7 +862,11 @@ internal fun AccountAndSyncSubScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Button(
-                                        onClick = { cloudSyncViewModel.syncLocalToCloud() },
+                                        onClick = {
+                                            cloudSyncViewModel.syncLocalToCloud(
+                                                isWifiConnected = isWifiConnected(context)
+                                            )
+                                        },
                                         enabled = !isSyncing,
                                         modifier = Modifier
                                             .weight(1f)
@@ -401,7 +905,7 @@ internal fun AccountAndSyncSubScreen(
                                     }
                                 }
 
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                SettingsGroupDivider()
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -439,14 +943,14 @@ internal fun AccountAndSyncSubScreen(
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
                                             .testTag("cloud_words_list")
                                     ) {
-                                        if (sortedCloudWords.isEmpty()) {
+                                        if (previewWords.isEmpty()) {
                                             Text(
-                                                text = "No cloud words synced yet. Type words and tap Sync to Cloud.",
+                                                text = "No cloud words synced yet. Type words and tap Back up now.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         } else {
-                                            sortedCloudWords.forEach { cw ->
+                                            previewWords.forEach { cw ->
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     modifier = Modifier.fillMaxWidth()
@@ -475,11 +979,19 @@ internal fun AccountAndSyncSubScreen(
                                                     }
                                                 }
                                             }
+                                            if (sortedCloudWords.size > MAX_PREVIEW_CLOUD_ITEMS) {
+                                                Text(
+                                                    text = "Showing top $MAX_PREVIEW_CLOUD_ITEMS of ${sortedCloudWords.size} words",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                SettingsGroupDivider()
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -517,14 +1029,14 @@ internal fun AccountAndSyncSubScreen(
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
                                             .testTag("cloud_clips_list")
                                     ) {
-                                        if (snapshot.cloudClips.isEmpty()) {
+                                        if (previewClips.isEmpty()) {
                                             Text(
                                                 text = "No cloud clips synced yet.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         } else {
-                                            snapshot.cloudClips.forEach { cc ->
+                                            previewClips.forEach { cc ->
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     modifier = Modifier.fillMaxWidth()
@@ -547,6 +1059,14 @@ internal fun AccountAndSyncSubScreen(
                                                     }
                                                 }
                                             }
+                                            if (snapshot.cloudClips.size > MAX_PREVIEW_CLOUD_ITEMS) {
+                                                Text(
+                                                    text = "Showing top $MAX_PREVIEW_CLOUD_ITEMS of ${snapshot.cloudClips.size} clips",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -556,6 +1076,7 @@ internal fun AccountAndSyncSubScreen(
                 }
             }
 
+            // 6. Automatic Firebase App Check card
             SettingsCategoryHeader(
                 title = "Copilot & AI Attestation",
                 badge = diagnostics.modeLabel

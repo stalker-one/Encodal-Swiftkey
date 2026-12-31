@@ -270,12 +270,23 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("settings_hub_sound_vibration").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_hub_themes").assertDoesNotExist()
 
-        // Clear search and verify Account -> App Check diagnostics card opens with automatic controls only
+        // Clear search and verify Account -> Backup & Sync controls + App Check diagnostics card
         composeTestRule.onNodeWithTag("settings_search_input").performTextReplacement("")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_hub_account").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_app_check_card").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("account_backups_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("backup_predictions_toggle").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("backup_pinned_clips_toggle").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("backup_wifi_only_toggle").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("copy_between_devices_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("clipboard_sync_toggle").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("swiftkey_file_backup_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("backup_import_vocab_btn").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("backup_import_clips_btn").performScrollTo().assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_app_check_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_refresh_app_check_btn")
             .performScrollTo()
             .assertIsDisplayed()

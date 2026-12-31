@@ -30,6 +30,10 @@ class PredictionAndSwipeEngine(
     @Volatile
     private var cachedLearnedWords: List<String> = emptyList()
     @Volatile
+    private var learnedPrefix1: Map<Char, List<String>> = emptyMap()
+    @Volatile
+    private var learnedPrefix2: Map<String, List<String>> = emptyMap()
+    @Volatile
     private var blockedWordsLower: Set<String> = emptySet()
     @Volatile
     private var lastCacheRefreshMs: Long = 0L
@@ -827,20 +831,59 @@ class PredictionAndSwipeEngine(
         predictionResultCache.clear()
     }
 
+    suspend fun notifyBulkVocabularyImported() {
+        invalidateLearnedCache()
+        ensureCachesWarm()
+    }
+
+    private fun rebuildLearnedIndexes(words: List<String>) {
+        if (words.isEmpty()) {
+            learnedPrefix1 = emptyMap()
+            learnedPrefix2 = emptyMap()
+            return
+        }
+        val p1 = HashMap<Char, MutableList<String>>(64)
+        val p2 = HashMap<String, MutableList<String>>(512)
+        for (w in words) {
+            val lower = w.lowercase()
+            if (lower.isEmpty()) continue
+            val firstList = p1.getOrPut(lower[0]) { ArrayList(12) }
+            if (firstList.size < 40) firstList.add(w)
+            if (lower.length >= 2) {
+                val two = lower.substring(0, 2)
+                val secondList = p2.getOrPut(two) { ArrayList(8) }
+                if (secondList.size < 24) secondList.add(w)
+            }
+        }
+        learnedPrefix1 = p1
+        learnedPrefix2 = p2
+    }
+
     fun noteLearnedWord(word: String, previousWord: String? = null) {
         val clean = word.trim()
         if (clean.length < 2 || isBlocked(clean)) return
         val existing = cachedLearnedWords
         if (existing.isEmpty() || !existing.first().equals(clean, ignoreCase = false)) {
-            val next = ArrayList<String>(minOf(existing.size + 1, 200))
+            val next = ArrayList<String>(minOf(existing.size + 1, 2000))
             next.add(clean)
             for (item in existing) {
                 if (!item.equals(clean, ignoreCase = true)) {
                     next.add(item)
-                    if (next.size >= 200) break
+                    if (next.size >= 2000) break
                 }
             }
             cachedLearnedWords = next
+            val lower = clean.lowercase()
+            val p1Copy = HashMap(learnedPrefix1)
+            val c1 = lower[0]
+            p1Copy[c1] = (listOf(clean) + p1Copy[c1].orEmpty().filterNot { it.equals(clean, ignoreCase = true) }).take(40)
+            learnedPrefix1 = p1Copy
+            if (lower.length >= 2) {
+                val p2Copy = HashMap(learnedPrefix2)
+                val key2 = lower.substring(0, 2)
+                p2Copy[key2] = (listOf(clean) + p2Copy[key2].orEmpty().filterNot { it.equals(clean, ignoreCase = true) }).take(24)
+                learnedPrefix2 = p2Copy
+            }
         }
         val prev = previousWord?.trim()?.lowercase()
         if (!prev.isNullOrBlank() && prev.length >= 2) {
@@ -863,9 +906,11 @@ class PredictionAndSwipeEngine(
         val now = System.currentTimeMillis()
         var changed = false
         if (now - lastCacheRefreshMs > 15000L) {
-            cachedLearnedWords = localRepo.queryLearnedPrefix("", limit = 180)
+            val loadedWords = localRepo.queryLearnedPrefix("", limit = 10_000)
                 .map { it.word }
                 .filterNot { isBlocked(it) }
+            cachedLearnedWords = loadedWords
+            rebuildLearnedIndexes(loadedWords)
             val emojiRows = localRepo.getAllEmojiAffinities()
             emojiAffinityCache.clear()
             emojiRows.forEach { entity ->
@@ -1040,8 +1085,13 @@ class PredictionAndSwipeEngine(
         val lower = token.lowercase()
         val resolvedPrimaryLang = if (coreWordsByLang.containsKey(primaryPrefix)) primaryPrefix else "en"
 
+        val learnedBucket = if (lower.length >= 2) {
+            learnedPrefix2[lower.substring(0, 2)].orEmpty()
+        } else if (lower.length == 1) {
+            learnedPrefix1[lower[0]].orEmpty()
+        } else emptyList()
         val learnedPrefixMatches = ArrayList<String>(6)
-        for (w in cachedLearnedWords) {
+        for (w in learnedBucket) {
             if (w.startsWith(lower, ignoreCase = true) && !isBlocked(w)) {
                 learnedPrefixMatches.add(w)
                 if (learnedPrefixMatches.size >= 6) break

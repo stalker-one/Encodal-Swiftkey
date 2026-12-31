@@ -30,6 +30,7 @@ import com.example.ai.ensureAppCheckConfigured
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SavedAiCreationEntity
+import com.example.data.local.SwiftKeyBackupCodec
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.local.TextShortcutEntity
 import com.example.data.prefs.KeyRowPreset
@@ -85,6 +86,13 @@ data class ImeSystemStatus(
     val isEnabledInSystem: Boolean = false,
     val isSelectedDefault: Boolean = false
 )
+
+sealed interface BackupTransferState {
+    data object Idle : BackupTransferState
+    data class Working(val label: String) : BackupTransferState
+    data class Success(val message: String) : BackupTransferState
+    data class Error(val message: String) : BackupTransferState
+}
 
 class SwiftKeyViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -200,6 +208,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
     private val _showUpdateModal = MutableStateFlow(false)
     val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
+
+    private val _backupTransferState = MutableStateFlow<BackupTransferState>(BackupTransferState.Idle)
+    val backupTransferState: StateFlow<BackupTransferState> = _backupTransferState.asStateFlow()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastAutocorrectOriginal: String? = null
@@ -1347,6 +1358,132 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 syncClipboardHistory = syncClipboardHistory,
                 showLastClipOnPredictionBar = showLastClipOnPredictionBar
             )
+        }
+    }
+
+    fun updateBackupSettings(
+        syncPredictionsBackup: Boolean? = null,
+        syncPinnedAndShortcutsBackup: Boolean? = null,
+        backupWifiOnly: Boolean? = null,
+        syncClipboardHistory: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateBackupSettings(
+                syncPredictionsBackup = syncPredictionsBackup,
+                syncPinnedAndShortcutsBackup = syncPinnedAndShortcutsBackup,
+                backupWifiOnly = backupWifiOnly,
+                syncClipboardHistory = syncClipboardHistory
+            )
+        }
+    }
+
+    fun clearBackupTransferState() {
+        _backupTransferState.value = BackupTransferState.Idle
+    }
+
+    fun importSwiftKeyVocabulary(uri: Uri) {
+        viewModelScope.launch {
+            _backupTransferState.value = BackupTransferState.Working("Importing vocabulary.txt...")
+            try {
+                val (imported, skipped) = withContext(Dispatchers.IO) {
+                    val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("Could not open selected vocabulary file.")
+                    val parsedWords = SwiftKeyBackupCodec.parseVocabularyTxt(raw)
+                    if (parsedWords.isEmpty()) {
+                        return@withContext 0 to 0
+                    }
+                    val result = localRepo.importVocabularyWords(
+                        words = parsedWords,
+                        defaultLanguageCode = prefs.value.currentLanguageCode
+                    )
+                    predictionEngine.notifyBulkVocabularyImported()
+                    result
+                }
+                refreshPredictions()
+                val msg = if (imported == 0 && skipped == 0) {
+                    "No valid words found in selected file."
+                } else {
+                    "Imported $imported words" + if (skipped > 0) " ($skipped already saved or skipped)" else ""
+                }
+                _backupTransferState.value = BackupTransferState.Success(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Vocabulary import failed", e)
+                _backupTransferState.value = BackupTransferState.Error(e.localizedMessage ?: "Failed to import vocabulary.txt")
+            }
+        }
+    }
+
+    fun importSwiftKeyClipboard(uri: Uri) {
+        viewModelScope.launch {
+            _backupTransferState.value = BackupTransferState.Working("Importing clipboard_sync.json...")
+            try {
+                val (imported, updated) = withContext(Dispatchers.IO) {
+                    val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("Could not open selected clipboard JSON file.")
+                    val parsedClips = SwiftKeyBackupCodec.parseClipboardSyncJson(raw)
+                    if (parsedClips.isEmpty()) {
+                        return@withContext 0 to 0
+                    }
+                    localRepo.importClipboardClips(parsedClips)
+                }
+                val msg = when {
+                    imported == 0 && updated == 0 -> "No new clipboard items found in selected file."
+                    updated > 0 -> "Imported $imported clips ($updated pinned)"
+                    else -> "Imported $imported clipboard clips"
+                }
+                _backupTransferState.value = BackupTransferState.Success(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Clipboard import failed", e)
+                _backupTransferState.value = BackupTransferState.Error(e.localizedMessage ?: "Failed to import clipboard_sync.json")
+            }
+        }
+    }
+
+    fun exportSwiftKeyVocabulary(uri: Uri) {
+        viewModelScope.launch {
+            _backupTransferState.value = BackupTransferState.Working("Exporting vocabulary.txt...")
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val words = localRepo.getAllLearnedWordsOnce()
+                    val encoded = SwiftKeyBackupCodec.encodeVocabularyTxt(words)
+                    appContext.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        writer.write(encoded)
+                    } ?: throw IllegalStateException("Could not write to selected destination.")
+                    words.size
+                }
+                _backupTransferState.value = BackupTransferState.Success("Exported $count words to vocabulary.txt")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Vocabulary export failed", e)
+                _backupTransferState.value = BackupTransferState.Error(e.localizedMessage ?: "Failed to export vocabulary.txt")
+            }
+        }
+    }
+
+    fun exportSwiftKeyClipboard(uri: Uri) {
+        viewModelScope.launch {
+            _backupTransferState.value = BackupTransferState.Working("Exporting clipboard_sync.json...")
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val clips = localRepo.getAllClipboardItemsOnce()
+                    val encoded = SwiftKeyBackupCodec.encodeClipboardSyncJson(clips)
+                    appContext.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        writer.write(encoded)
+                    } ?: throw IllegalStateException("Could not write to selected destination.")
+                    clips.size
+                }
+                _backupTransferState.value = BackupTransferState.Success("Exported $count clips to clipboard_sync.json")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Clipboard export failed", e)
+                _backupTransferState.value = BackupTransferState.Error(e.localizedMessage ?: "Failed to export clipboard_sync.json")
+            }
         }
     }
 

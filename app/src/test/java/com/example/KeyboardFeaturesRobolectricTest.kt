@@ -456,5 +456,93 @@ class KeyboardFeaturesRobolectricTest {
         assertFalse(diag.guidance.contains("Console", ignoreCase = true))
         assertFalse(diag.guidance.contains("paste", ignoreCase = true))
     }
+
+    @Test
+    fun swiftKeyBackupCodec_parsesVocabularyTxtSkippingHeadersAndDeduplicating() {
+        val sample = """
+            # Your SwiftKey vocabulary
+            # Learn more: https://example.com
+            #
+            Shukriya
+            shukriya
+            آپ
+            #viral
+            a
+            ...
+            Encodal
+        """.trimIndent()
+
+        val parsed = com.example.data.local.SwiftKeyBackupCodec.parseVocabularyTxt(sample)
+        assertEquals(listOf("Shukriya", "آپ", "#viral", "Encodal"), parsed)
+    }
+
+    @Test
+    fun swiftKeyBackupCodec_parsesAndEncodesClipboardSyncJson() {
+        val rawJson = """
+            {
+              "saved_text_clips": [
+                { "id": "c1", "text": "Hello team", "pinned": false, "time": 1000 },
+                { "id": "c2", "text": "Hello team", "pinned": true, "time": 2000, "pinned_at": 3000 },
+                { "id": "c3", "text": "   ", "pinned": true, "time": 4000 },
+                { "id": "c4", "text": "السلام علیکم", "pinned": true, "time": 5000 }
+              ],
+              "deleted_items": []
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.local.SwiftKeyBackupCodec.parseClipboardSyncJson(rawJson)
+        assertEquals(2, parsed.size)
+        val first = parsed.first { it.text == "Hello team" }
+        assertTrue(first.isPinned)
+        assertEquals(3000L, first.createdAt)
+        assertTrue(parsed.any { it.text == "السلام علیکم" && it.isPinned })
+
+        val reEncoded = com.example.data.local.SwiftKeyBackupCodec.encodeClipboardSyncJson(
+            parsed.mapIndexed { idx, clip ->
+                com.example.data.local.ClipboardItemEntity(
+                    id = idx + 1L,
+                    text = clip.text,
+                    isPinned = clip.isPinned,
+                    createdAt = clip.createdAt
+                )
+            }
+        )
+        val roundTripped = com.example.data.local.SwiftKeyBackupCodec.parseClipboardSyncJson(reEncoded)
+        assertEquals(2, roundTripped.size)
+        assertTrue(roundTripped.all { it.isPinned })
+    }
+
+    @Test
+    fun localRepoAndEngine_importVocabularyAndPredictViaPrefixIndex() = runTest {
+        val (imported, skipped) = localRepo.importVocabularyWords(
+            listOf("Zabarfastword", "zabarfastword", "خوشخبریاں", "x")
+        )
+        assertEquals(2, imported)
+        assertEquals(2, skipped)
+
+        engine.notifyBulkVocabularyImported()
+        val result = engine.predictFast(
+            currentToken = "zabarf",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us", "ur_pk"),
+            autoCorrectEnabled = true
+        )
+        val suggestions = listOf(result.left, result.center, result.right)
+        assertTrue("Expected Zabarfastword in $suggestions", suggestions.any { it.equals("Zabarfastword", ignoreCase = true) })
+
+        val (clipAdded, clipUpdated) = localRepo.importClipboardClips(
+            listOf(
+                com.example.data.local.SwiftKeyClipboardClip("id1", "Pinned sample note", true, 5000L),
+                com.example.data.local.SwiftKeyClipboardClip("id2", "Regular sample note", false, 4000L)
+            )
+        )
+        assertEquals(2, clipAdded)
+        assertEquals(0, clipUpdated)
+
+        val (_, clipPinUpgraded) = localRepo.importClipboardClips(
+            listOf(com.example.data.local.SwiftKeyClipboardClip("id2", "Regular sample note", true, 6000L))
+        )
+        assertEquals(1, clipPinUpgraded)
+    }
 }
 

@@ -131,6 +131,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
+    val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
+    val textShortcuts by viewModel.textShortcuts.collectAsStateWithLifecycle()
+    val backupTransferState by viewModel.backupTransferState.collectAsStateWithLifecycle()
 
     var currentSection by remember { mutableStateOf(SettingsSection.HUB) }
     LaunchedEffect(initialSection) {
@@ -387,11 +390,39 @@ fun SettingsScreen(
         }
 
         SettingsSection.ACCOUNT -> {
+            val pinnedCount = remember(clipboardItems) { clipboardItems.count { it.isPinned } }
             AccountAndSyncSubScreen(
                 cloudSyncViewModel = cloudSyncViewModel,
                 isFirebaseAvailable = isFirebaseAvailable,
                 userDisplayName = userDisplayName,
                 userEmail = userEmail,
+                learnedWordsCount = learnedWords.size,
+                pinnedClipsCount = pinnedCount,
+                totalClipsCount = clipboardItems.size,
+                shortcutsCount = textShortcuts.size,
+                syncPredictionsBackup = prefs.syncPredictionsBackup,
+                syncPinnedAndShortcutsBackup = prefs.syncPinnedAndShortcutsBackup,
+                backupWifiOnly = prefs.backupWifiOnly,
+                syncClipboardHistory = prefs.syncClipboardHistory,
+                lastBackupTimestampMs = prefs.lastBackupTimestampMs,
+                backupTransferState = backupTransferState,
+                onTogglePredictionsBackup = { viewModel.updateBackupSettings(syncPredictionsBackup = it) },
+                onTogglePinnedAndShortcutsBackup = { viewModel.updateBackupSettings(syncPinnedAndShortcutsBackup = it) },
+                onToggleWifiOnly = { viewModel.updateBackupSettings(backupWifiOnly = it) },
+                onToggleClipboardSync = { viewModel.updateBackupSettings(syncClipboardHistory = it) },
+                onImportVocabularyUri = { viewModel.importSwiftKeyVocabulary(it) },
+                onImportClipboardUri = { viewModel.importSwiftKeyClipboard(it) },
+                onExportVocabularyUri = { viewModel.exportSwiftKeyVocabulary(it) },
+                onExportClipboardUri = { viewModel.exportSwiftKeyClipboard(it) },
+                onClearBackupTransferState = { viewModel.clearBackupTransferState() },
+                onClearLocalDictionary = {
+                    viewModel.clearPersonalDictionary()
+                    onShowSnackbar("Personal dictionary cleared")
+                },
+                onClearUnpinnedClips = {
+                    viewModel.clearUnpinnedClipboard()
+                    onShowSnackbar("Unpinned clipboard items cleared")
+                },
                 onSignOut = onSignOut,
                 onRequestSignIn = onRequestSignIn,
                 onShowSnackbar = onShowSnackbar,

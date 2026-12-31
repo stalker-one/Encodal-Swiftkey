@@ -213,6 +213,96 @@ class SwiftKeyLocalRepository(
         dao.clearUnpinnedClipboard()
     }
 
+    suspend fun getAllLearnedWordsOnce(): List<LearnedWordEntity> = withContext(Dispatchers.IO) {
+        dao.getAllLearnedWordsOnce()
+    }
+
+    suspend fun getAllClipboardItemsOnce(): List<ClipboardItemEntity> = withContext(Dispatchers.IO) {
+        dao.getAllClipboardItemsOnce()
+    }
+
+    suspend fun importVocabularyWords(
+        words: List<String>,
+        defaultLanguageCode: String = "en_us"
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (words.isEmpty()) return@withContext 0 to 0
+        val existingLower = dao.getAllLearnedWordsOnce()
+            .mapTo(HashSet()) { it.wordLower }
+        val now = System.currentTimeMillis()
+        val toInsert = ArrayList<LearnedWordEntity>(words.size)
+        var skipped = 0
+
+        for (raw in words) {
+            val clean = raw.trim()
+            if (clean.length !in 2..80) {
+                skipped++
+                continue
+            }
+            val lower = clean.lowercase()
+            if (!existingLower.add(lower)) {
+                skipped++
+                continue
+            }
+            val detectedLang = if (clean.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' }) {
+                "ur_pk"
+            } else {
+                defaultLanguageCode
+            }
+            toInsert.add(
+                LearnedWordEntity(
+                    word = clean,
+                    wordLower = lower,
+                    languageCode = detectedLang,
+                    frequency = 2,
+                    lastUsedAt = now,
+                    isSlangOrNickname = false
+                )
+            )
+        }
+
+        toInsert.chunked(500).forEach { chunk ->
+            dao.insertLearnedWordsIgnore(chunk)
+        }
+        toInsert.size to skipped
+    }
+
+    suspend fun importClipboardClips(
+        clips: List<SwiftKeyClipboardClip>
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (clips.isEmpty()) return@withContext 0 to 0
+        val existingByText = dao.getAllClipboardItemsOnce()
+            .associateBy { it.text.trim() }
+            .toMutableMap()
+        val toInsert = ArrayList<ClipboardItemEntity>(clips.size)
+        var updated = 0
+
+        for (clip in clips) {
+            val cleanText = clip.text.trim()
+            if (cleanText.isEmpty()) continue
+            val existing = existingByText[cleanText]
+            if (existing != null) {
+                if (clip.isPinned && !existing.isPinned) {
+                    dao.setClipboardPinned(existing.id, true)
+                    existingByText[cleanText] = existing.copy(isPinned = true)
+                    updated++
+                }
+            } else {
+                val entity = ClipboardItemEntity(
+                    text = cleanText,
+                    isPinned = clip.isPinned,
+                    createdAt = clip.createdAt
+                )
+                toInsert.add(entity)
+                existingByText[cleanText] = entity
+            }
+        }
+
+        toInsert.chunked(200).forEach { chunk ->
+            dao.insertClipboardItems(chunk)
+        }
+        toInsert.size to updated
+    }
+
     suspend fun saveAiBitmap(
         bitmap: Bitmap,
         prompt: String,

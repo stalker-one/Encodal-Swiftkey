@@ -306,6 +306,7 @@ fun KeyboardView(
                     .fillMaxWidth()
                     .testTag("kb_number_row")
             ) {
+                val numHintColor = remember(theme.keyText) { theme.keyText.copy(alpha = 0.72f) }
                 NUMBER_KEY_SYMBOLS.forEach { num ->
                     KeyboardKeyCap(
                         label = num,
@@ -313,7 +314,7 @@ fun KeyboardView(
                         variants = NUMBER_ROW_VARIANTS[num].orEmpty(),
                         bgColor = keyBg,
                         textColor = theme.keyText,
-                        hintColor = theme.keyText.copy(alpha = 0.45f),
+                        hintColor = numHintColor,
                         accentColor = theme.accent,
                         popupBgColor = theme.barBg,
                         showBorder = showKeyBorders,
@@ -344,6 +345,7 @@ fun KeyboardView(
                     .fillMaxWidth()
                     .testTag("kb_alt_symbol_row")
             ) {
+                val altHintColor = remember(theme.keyText) { theme.keyText.copy(alpha = 0.72f) }
                 ALTERNATE_SYMBOL_ROW.forEach { sym ->
                     val symVariants = SYMBOL_LONG_PRESS_VARIANTS[sym].orEmpty()
                     KeyboardKeyCap(
@@ -352,7 +354,7 @@ fun KeyboardView(
                         variants = symVariants,
                         bgColor = specialKeyBg,
                         textColor = theme.keyText,
-                        hintColor = theme.keyText.copy(alpha = 0.42f),
+                        hintColor = altHintColor,
                         accentColor = theme.accent,
                         popupBgColor = theme.barBg,
                         showBorder = showKeyBorders,
@@ -538,7 +540,6 @@ fun KeyboardView(
             )
 
             // Spacebar with active bilingual label, long-press cursor control & quick swipe language switch
-            val spaceScope = rememberCoroutineScope()
             val latestCursorEnabled by rememberUpdatedState(spacebarCursorControl)
             val latestSpaceDelay by rememberUpdatedState(longPressDelayMs)
             val latestArrow by rememberUpdatedState(onArrowKey)
@@ -672,7 +673,7 @@ fun KeyboardView(
                 variants = LONG_PRESS_VARIANTS["."].orEmpty(),
                 bgColor = specialKeyBg,
                 textColor = theme.keyText,
-                hintColor = theme.keyText.copy(alpha = 0.45f),
+                hintColor = theme.keyText.copy(alpha = 0.72f),
                 accentColor = theme.accent,
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
@@ -744,11 +745,12 @@ fun KeyboardView(
                 if (emojiOnEnterKey) {
                     Text(
                         text = "☺",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 9.sp,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        lineHeight = 12.sp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 4.dp)
+                            .padding(top = 1.dp, end = 3.dp)
                     )
                 }
             }
@@ -971,6 +973,7 @@ private fun QwertyRowsWithSwipeOverlay(
                     }
 
                     val splitIndex = rowKeys.size / 2
+                    val letterHintColor = remember(keyText) { keyText.copy(alpha = 0.72f) }
                     rowKeys.forEachIndexed { colIdx, keyChar ->
                         if (layoutMode == KeyboardLayoutMode.SPLIT_THUMB && colIdx == splitIndex) {
                             Spacer(Modifier.weight(1.2f))
@@ -988,7 +991,7 @@ private fun QwertyRowsWithSwipeOverlay(
                             variants = variants,
                             bgColor = keyBg,
                             textColor = keyText,
-                            hintColor = keyText.copy(alpha = 0.42f),
+                            hintColor = letterHintColor,
                             accentColor = accent,
                             popupBgColor = popupBgColor,
                             showBorder = showBorders,
@@ -1140,6 +1143,7 @@ private fun SpecialSymbolsGrid(
                         onTap = onTogglePage
                     )
                 }
+                val symbolHintColor = remember(keyText) { keyText.copy(alpha = 0.72f) }
                 row.forEach { sym ->
                     val variants = remember(sym) {
                         SYMBOL_LONG_PRESS_VARIANTS[sym]
@@ -1153,7 +1157,7 @@ private fun SpecialSymbolsGrid(
                         variants = variants,
                         bgColor = keyBg,
                         textColor = keyText,
-                        hintColor = keyText.copy(alpha = 0.42f),
+                        hintColor = symbolHintColor,
                         accentColor = accent,
                         popupBgColor = popupBgColor,
                         showBorder = showBorders,
@@ -1503,11 +1507,13 @@ private fun KeyboardKeyCap(
             Text(
                 text = hintLabel,
                 color = hintColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 4.dp)
+                    .padding(top = 1.dp, end = 3.dp)
             )
         }
         Text(
@@ -1516,7 +1522,9 @@ private fun KeyboardKeyCap(
             fontSize = if (label.length > 1) 13.sp else 18.sp,
             fontWeight = if (label.length > 1) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier
+                .align(Alignment.Center)
+                .then(if (!hintLabel.isNullOrBlank()) Modifier.padding(top = 5.dp) else Modifier)
         )
 
         // Note: Single-tap feedback uses zero-latency in-key highlight (above) instead of creating

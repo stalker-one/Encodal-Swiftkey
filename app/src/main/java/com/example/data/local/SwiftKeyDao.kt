@@ -18,8 +18,14 @@ interface SwiftKeyDao {
     @Query("SELECT * FROM learned_words WHERE wordLower LIKE :prefix || '%' ORDER BY frequency DESC LIMIT :limit")
     suspend fun searchLearnedWords(prefix: String, limit: Int = 10): List<LearnedWordEntity>
 
+    @Query("SELECT * FROM learned_words ORDER BY frequency DESC, lastUsedAt DESC")
+    suspend fun getAllLearnedWordsOnce(): List<LearnedWordEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLearnedWord(entity: LearnedWordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLearnedWordsIgnore(entities: List<LearnedWordEntity>)
 
     @Query("DELETE FROM learned_words WHERE id = :id")
     suspend fun deleteLearnedWord(id: Long)
@@ -63,8 +69,11 @@ interface SwiftKeyDao {
     suspend fun upsertEmojiAffinity(entity: EmojiAffinityEntity)
 
     // Clipboard
-    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 60")
+    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 200")
     fun observeClipboardItems(): Flow<List<ClipboardItemEntity>>
+
+    @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC")
+    suspend fun getAllClipboardItemsOnce(): List<ClipboardItemEntity>
 
     @Query("SELECT * FROM clipboard_items WHERE id = :id LIMIT 1")
     suspend fun getClipboardItemById(id: Long): ClipboardItemEntity?
@@ -77,6 +86,9 @@ interface SwiftKeyDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertClipboardItem(item: ClipboardItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClipboardItems(items: List<ClipboardItemEntity>)
 
     @Query("UPDATE clipboard_items SET isPinned = :pinned WHERE id = :id")
     suspend fun setClipboardPinned(id: Long, pinned: Boolean)

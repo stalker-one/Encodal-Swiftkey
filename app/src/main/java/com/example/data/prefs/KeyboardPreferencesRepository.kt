@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -86,6 +87,10 @@ data class KeyboardPreferences(
     val rememberScreenshots: Boolean = false,
     val clipboardSingleColumn: Boolean = false,
     val syncClipboardHistory: Boolean = true,
+    val syncPredictionsBackup: Boolean = true,
+    val syncPinnedAndShortcutsBackup: Boolean = true,
+    val backupWifiOnly: Boolean = false,
+    val lastBackupTimestampMs: Long = 0L,
     val showLastClipOnPredictionBar: Boolean = true,
     val spacebarBehavior: SpacebarBehavior = SpacebarBehavior.AUTOCORRECT,
     val translateSourceLanguage: String = "Auto-Detect",
@@ -178,6 +183,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val REMEMBER_SCREENSHOTS = booleanPreferencesKey("remember_screenshots")
         val CLIPBOARD_SINGLE_COLUMN = booleanPreferencesKey("clipboard_single_column")
         val SYNC_CLIPBOARD_HISTORY = booleanPreferencesKey("sync_clipboard_history")
+        val SYNC_PREDICTIONS_BACKUP = booleanPreferencesKey("sync_predictions_backup")
+        val SYNC_PINNED_AND_SHORTCUTS_BACKUP = booleanPreferencesKey("sync_pinned_and_shortcuts_backup")
+        val BACKUP_WIFI_ONLY = booleanPreferencesKey("backup_wifi_only")
+        val LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
         val SHOW_LAST_CLIP_ON_PREDICTION_BAR = booleanPreferencesKey("show_last_clip_on_prediction_bar")
         val SPACEBAR_BEHAVIOR = stringPreferencesKey("spacebar_behavior")
         val TRANSLATE_SOURCE_LANG = stringPreferencesKey("translate_source_lang")
@@ -273,6 +282,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
             rememberScreenshots = prefs[Keys.REMEMBER_SCREENSHOTS] ?: false,
             clipboardSingleColumn = prefs[Keys.CLIPBOARD_SINGLE_COLUMN] ?: false,
             syncClipboardHistory = prefs[Keys.SYNC_CLIPBOARD_HISTORY] ?: true,
+            syncPredictionsBackup = prefs[Keys.SYNC_PREDICTIONS_BACKUP] ?: true,
+            syncPinnedAndShortcutsBackup = prefs[Keys.SYNC_PINNED_AND_SHORTCUTS_BACKUP] ?: true,
+            backupWifiOnly = prefs[Keys.BACKUP_WIFI_ONLY] ?: false,
+            lastBackupTimestampMs = prefs[Keys.LAST_BACKUP_TIMESTAMP_MS] ?: 0L,
             showLastClipOnPredictionBar = prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] ?: true,
             spacebarBehavior = spacebarBehavior,
             translateSourceLanguage = prefs[Keys.TRANSLATE_SOURCE_LANG]?.takeIf { it.isNotBlank() } ?: "Auto-Detect",
@@ -512,6 +525,26 @@ class KeyboardPreferencesRepository(private val context: Context) {
             clipboardSingleColumn?.let { prefs[Keys.CLIPBOARD_SINGLE_COLUMN] = it }
             syncClipboardHistory?.let { prefs[Keys.SYNC_CLIPBOARD_HISTORY] = it }
             showLastClipOnPredictionBar?.let { prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] = it }
+        }
+    }
+
+    suspend fun updateBackupSettings(
+        syncPredictionsBackup: Boolean? = null,
+        syncPinnedAndShortcutsBackup: Boolean? = null,
+        backupWifiOnly: Boolean? = null,
+        syncClipboardHistory: Boolean? = null
+    ) {
+        context.swiftKeyDataStore.edit { prefs ->
+            syncPredictionsBackup?.let { prefs[Keys.SYNC_PREDICTIONS_BACKUP] = it }
+            syncPinnedAndShortcutsBackup?.let { prefs[Keys.SYNC_PINNED_AND_SHORTCUTS_BACKUP] = it }
+            backupWifiOnly?.let { prefs[Keys.BACKUP_WIFI_ONLY] = it }
+            syncClipboardHistory?.let { prefs[Keys.SYNC_CLIPBOARD_HISTORY] = it }
+        }
+    }
+
+    suspend fun setLastBackupTimestamp(timestampMs: Long) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.LAST_BACKUP_TIMESTAMP_MS] = timestampMs
         }
     }
 
