@@ -637,6 +637,71 @@ class KeyboardFeaturesRobolectricTest {
         )
         cachedApk.delete()
     }
+
+    @Test
+    fun fancyFontCatalog_hasOver100UniqueStylesAndTransformsText() {
+        val styles = com.example.keyboard.model.FancyFontCatalog.styles
+        assertTrue("Expected 100+ font styles, found ${styles.size}", styles.size >= 100)
+        assertEquals(styles.size, styles.map { it.id }.distinct().size)
+        assertEquals("Hello 123", com.example.keyboard.model.FancyFontCatalog.transform("normal", "Hello 123"))
+
+        // Non-normal styles across categories transform ASCII while preserving Urdu script untouched
+        com.example.keyboard.model.FancyFontCategory.entries
+            .filter { it != com.example.keyboard.model.FancyFontCategory.ALL }
+            .forEach { cat ->
+                val catStyles = com.example.keyboard.model.FancyFontCatalog.byCategory(cat)
+                assertTrue("Category ${cat.name} should have styles", catStyles.isNotEmpty())
+                val sample = catStyles.firstOrNull { it.id != "normal" } ?: return@forEach
+                val out = sample.transform("Hello")
+                assertTrue("Style ${sample.id} should transform Hello", out.isNotBlank() && out != "Hello")
+                val urduOut = sample.transform("سلام")
+                if (cat == com.example.keyboard.model.FancyFontCategory.SYMBOLS) {
+                    assertTrue("Framed style ${sample.id} should preserve Urdu text", urduOut.contains("سلام"))
+                } else {
+                    assertEquals("Style ${sample.id} must not mutate Urdu characters", "سلام", urduOut)
+                }
+            }
+    }
+
+    @Test
+    fun emojiCatalog_hasNoDuplicateKeysAndIncludesWorldFlags() {
+        val emojis = com.example.keyboard.model.EmojiAndGifCatalog.emojis
+        assertTrue("Expected >= 450 emojis, found ${emojis.size}", emojis.size >= 450)
+        assertEquals(
+            "Duplicate emojis would crash LazyVerticalGrid key uniqueness",
+            emojis.size,
+            emojis.map { it.emoji }.distinct().size
+        )
+        assertTrue(emojis.any { it.emoji == "🇵🇰" })
+        assertTrue(emojis.any { it.emoji == "🇺🇸" })
+        assertTrue(emojis.any { it.emoji == "🇯🇵" })
+        assertTrue(emojis.any { it.emoji == "🫓" })
+        assertTrue(emojis.any { it.emoji == "🕋" })
+    }
+
+    @Test
+    fun emojiKitchenEngine_rendersAllStylesAndSavesNonEmptyPng() {
+        com.example.keyboard.emoji.EmojiMixStyle.entries.forEach { style ->
+            val bmp = com.example.keyboard.emoji.EmojiKitchenEngine.renderStickerBitmap(
+                leftEmoji = "😂",
+                rightEmoji = "🔥",
+                style = style,
+                sizePx = 512
+            )
+            assertEquals(512, bmp.width)
+            assertEquals(512, bmp.height)
+            bmp.recycle()
+        }
+
+        val saved = com.example.keyboard.emoji.EmojiKitchenEngine.saveStickerToFile(
+            context = context,
+            leftEmoji = "😍",
+            rightEmoji = "👑",
+            style = com.example.keyboard.emoji.EmojiMixStyle.ROYAL_CROWN
+        )
+        assertTrue(saved.exists() && saved.length() > 0L)
+        saved.delete()
+    }
 }
 
 

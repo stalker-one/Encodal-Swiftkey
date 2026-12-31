@@ -96,7 +96,8 @@ data class KeyboardPreferences(
     val spacebarBehavior: SpacebarBehavior = SpacebarBehavior.AUTOCORRECT,
     val translateSourceLanguage: String = "Auto-Detect",
     val translateTargetLanguage: String = "Urdu",
-    val blockedPredictionWords: Set<String> = emptySet()
+    val blockedPredictionWords: Set<String> = emptySet(),
+    val activeFontStyleId: String = "normal"
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -111,6 +112,8 @@ data class KeyboardPreferences(
             "stickers",
             "clipboard",
             "voice",
+            "fonts",
+            "kitchen",
             "autocorrect",
             "theme",
             "resize"
@@ -120,6 +123,7 @@ data class KeyboardPreferences(
             "translate",
             "edit",
             "emoji",
+            "fonts",
             "translit",
             "clipboard",
             "voice",
@@ -127,6 +131,7 @@ data class KeyboardPreferences(
             "compose",
             "gif",
             "stickers",
+            "kitchen",
             "theme",
             "resize"
         )
@@ -194,6 +199,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val TRANSLATE_SOURCE_LANG = stringPreferencesKey("translate_source_lang")
         val TRANSLATE_TARGET_LANG = stringPreferencesKey("translate_target_lang")
         val BLOCKED_PREDICTION_WORDS = stringPreferencesKey("blocked_prediction_words")
+        val ACTIVE_FONT_STYLE_ID = stringPreferencesKey("active_font_style_id")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -221,6 +227,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
             if ("translit" !in saved && saved.contains("edit")) {
                 val editIdx = saved.indexOf("edit")
                 saved.add((editIdx + 1).coerceAtMost(saved.size), "translit")
+            }
+            if ("fonts" !in saved && saved.contains("emoji")) {
+                val emojiIdx = saved.indexOf("emoji")
+                saved.add((emojiIdx + 1).coerceAtMost(saved.size), "fonts")
             }
             saved
         }
@@ -297,7 +307,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
                 .split("\n")
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
-                .toSet()
+                .toSet(),
+            activeFontStyleId = prefs[Keys.ACTIVE_FONT_STYLE_ID]?.takeIf { it.isNotBlank() } ?: "normal"
         )
     }
 
@@ -596,6 +607,13 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun clearBlockedPredictionWords() {
         context.swiftKeyDataStore.edit { prefs ->
             prefs.remove(Keys.BLOCKED_PREDICTION_WORDS)
+        }
+    }
+
+    suspend fun setActiveFontStyle(styleId: String) {
+        val clean = styleId.trim().ifEmpty { "normal" }
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_FONT_STYLE_ID] = clean
         }
     }
 }

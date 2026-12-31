@@ -1,6 +1,7 @@
 package com.example.keyboard.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.view.HapticFeedbackConstants
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -120,6 +123,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -145,11 +149,13 @@ import com.example.keyboard.audio.KeySoundProfile
 import com.example.keyboard.audio.KeySoundType
 import com.example.keyboard.audio.MechanicalKeyFeedbackEngine
 import com.example.keyboard.engine.PredictionResult
+import com.example.keyboard.model.FancyFontCatalog
 import com.example.keyboard.model.KeyboardLayoutScript
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.keyboard.model.KeyboardThemeSpec
 import com.example.keyboard.model.LanguageCatalog
 import com.example.keyboard.model.ReactionGifSticker
+import java.io.File
 import kotlin.math.roundToInt
 
 enum class ShiftMode { OFF, ONCE, CAPS_LOCK }
@@ -217,7 +223,9 @@ data class KeyboardCallbacks(
     val onOpenSettings: () -> Unit = {},
     val onOpenLanguages: () -> Unit = {},
     val onOpenAccount: () -> Unit = onOpenSettings,
-    val userAccountLabel: String = "Account"
+    val userAccountLabel: String = "Account",
+    val onSendKitchenSticker: (File, String) -> Unit = { _, _ -> },
+    val onSetActiveFontStyle: (String) -> Unit = {}
 )
 
 @Composable
@@ -278,6 +286,14 @@ fun SwiftKeyKeyboardSurface(
     var draftHeightScale by remember { mutableFloatStateOf(prefs.heightScale) }
     var draftWidthScale by remember { mutableFloatStateOf(prefs.keyboardWidthScale) }
     var draftOffsetRatio by remember { mutableFloatStateOf(prefs.keyboardHorizontalOffsetRatio) }
+    var localFontStyleId by remember(prefs.activeFontStyleId) { mutableStateOf(prefs.activeFontStyleId) }
+    val transformIfStyled: (String) -> String = { raw ->
+        if (!isSensitiveField && localFontStyleId != "normal") {
+            FancyFontCatalog.transform(localFontStyleId, raw)
+        } else {
+            raw
+        }
+    }
 
     LaunchedEffect(
         prefs.heightScale,
@@ -395,11 +411,17 @@ fun SwiftKeyKeyboardSurface(
         theme.specialKeyBg.copy(alpha = (prefs.customPhotoKeyOpacity - 0.1f).coerceIn(0.25f, 0.95f))
     } else theme.specialKeyBg
 
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activeHeightScale = if (isInteractiveResizeActive) draftHeightScale else prefs.heightScale
     val activeWidthScale = if (isInteractiveResizeActive) draftWidthScale else prefs.keyboardWidthScale
     val activeOffsetRatio = if (isInteractiveResizeActive) draftOffsetRatio else prefs.keyboardHorizontalOffsetRatio
 
-    val keyRowHeight = (44f * activeHeightScale).dp
+    val keyRowHeight = if (isLandscape) {
+        (30f * activeHeightScale).coerceIn(26f, 36f).dp
+    } else {
+        (44f * activeHeightScale).coerceIn(34f, 62f).dp
+    }
+    val inlineDrawerHeight = if (isLandscape) 196.dp else 292.dp
     val outerModifier = when (prefs.layoutMode) {
         KeyboardLayoutMode.FLOATING -> modifier
             .offset { IntOffset(floatingOffset.x.roundToInt(), floatingOffset.y.roundToInt()) }
@@ -410,6 +432,7 @@ fun SwiftKeyKeyboardSurface(
     }
 
     BoxWithConstraints(modifier = outerModifier) {
+        val isWideScreen = maxWidth >= 600.dp
         val availableWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val isOneHanded = prefs.layoutMode == KeyboardLayoutMode.ONE_HANDED_LEFT ||
             prefs.layoutMode == KeyboardLayoutMode.ONE_HANDED_RIGHT
@@ -475,7 +498,7 @@ fun SwiftKeyKeyboardSurface(
                 }
             }
 
-            // Main Keyboard Container (width & horizontal position reflect live resize state)
+            // Main Keyboard Container (width & horizontal position reflect live resize state + tablet/landscape cap)
             Box(
                 modifier = Modifier
                     .align(containerAlignment)
@@ -483,7 +506,13 @@ fun SwiftKeyKeyboardSurface(
                         val xOff = if (isOneHanded) 0 else horizontalShiftPx.roundToInt()
                         IntOffset(xOff, 0)
                     }
-                    .fillMaxWidth(widthFraction)
+                    .then(
+                        if (isWideScreen && prefs.layoutMode == KeyboardLayoutMode.STANDARD) {
+                            Modifier.fillMaxWidth(widthFraction).widthIn(max = 820.dp)
+                        } else {
+                            Modifier.fillMaxWidth(widthFraction)
+                        }
+                    )
                     .background(Brush.verticalGradient(listOf(theme.bgStart, theme.bgEnd)))
             ) {
                 if (isCustomPhoto) {
@@ -576,6 +605,8 @@ fun SwiftKeyKeyboardSurface(
                         incognitoMode = prefs.incognitoMode,
                         isSensitiveField = isSensitiveField,
                         isCopilotPopupOpen = showCopilotPopup,
+                        isFontStyleActive = localFontStyleId != "normal",
+                        isCompactHeight = isLandscape,
                         currentEditorText = currentEditorText,
                         predictions = if (prefs.emojiPredictionsEnabled && !isSensitiveField) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
@@ -630,7 +661,7 @@ fun SwiftKeyKeyboardSurface(
                         onToggleToolbar = { showToolbarStrip = !showToolbarStrip },
                         onPredictionClick = { word ->
                             triggerFeedback()
-                            callbacks.onPredictionClick(word)
+                            callbacks.onPredictionClick(transformIfStyled(word))
                         },
                         onEmojiHintClick = { emoji ->
                             triggerFeedback()
@@ -721,6 +752,16 @@ fun SwiftKeyKeyboardSurface(
                                     emojiPanelInitialTab = 2
                                     activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF && !switchingTab) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
                                 }
+                                "kitchen" -> {
+                                    showCopilotPopup = false
+                                    val switchingTab = activePanel == KeyboardInlinePanel.EMOJI_GIF && emojiPanelInitialTab != 6
+                                    emojiPanelInitialTab = 6
+                                    activePanel = if (activePanel == KeyboardInlinePanel.EMOJI_GIF && !switchingTab) KeyboardInlinePanel.NONE else KeyboardInlinePanel.EMOJI_GIF
+                                }
+                                "fonts" -> {
+                                    showCopilotPopup = false
+                                    activePanel = if (activePanel == KeyboardInlinePanel.FONTS) KeyboardInlinePanel.NONE else KeyboardInlinePanel.FONTS
+                                }
                                 "clipboard" -> {
                                     showCopilotPopup = false
                                     activePanel = if (activePanel == KeyboardInlinePanel.CLIPBOARD) KeyboardInlinePanel.NONE else KeyboardInlinePanel.CLIPBOARD
@@ -749,6 +790,7 @@ fun SwiftKeyKeyboardSurface(
                             clipboardItems = clipboardItems,
                             clipboardSingleColumn = prefs.clipboardSingleColumn,
                             aiCreations = aiCreations,
+                            panelHeight = inlineDrawerHeight,
                             onEmojiTap = {
                                 triggerFeedback()
                                 callbacks.onEmojiClick(it)
@@ -760,6 +802,10 @@ fun SwiftKeyKeyboardSurface(
                             onKaomojiTap = {
                                 triggerFeedback()
                                 callbacks.onKeyText(it)
+                            },
+                            onSendKitchenSticker = { file, label ->
+                                triggerFeedback()
+                                callbacks.onSendKitchenSticker(file, label)
                             },
                             onPasteClipboard = {
                                 triggerFeedback()
@@ -991,6 +1037,13 @@ fun SwiftKeyKeyboardSurface(
                                         emojiPanelInitialTab = 2
                                         activePanel = KeyboardInlinePanel.EMOJI_GIF
                                     }
+                                    "kitchen" -> {
+                                        emojiPanelInitialTab = 6
+                                        activePanel = KeyboardInlinePanel.EMOJI_GIF
+                                    }
+                                    "fonts" -> {
+                                        activePanel = KeyboardInlinePanel.FONTS
+                                    }
                                     "clipboard" -> activePanel = KeyboardInlinePanel.CLIPBOARD
                                     "autocorrect" -> callbacks.onToggleAutoCorrect()
                                     "voice" -> callbacks.onVoiceClick()
@@ -1006,6 +1059,18 @@ fun SwiftKeyKeyboardSurface(
                             onReorderItems = {
                                 editPanelInitialTab = 2
                                 activePanel = KeyboardInlinePanel.TEXT_EDIT
+                            },
+                            onClose = { activePanel = KeyboardInlinePanel.NONE }
+                        )
+
+                        KeyboardInlinePanel.FONTS -> FancyFontsInlinePanel(
+                            theme = theme,
+                            activeStyleId = localFontStyleId,
+                            panelHeight = if (isLandscape) 190.dp else 276.dp,
+                            onSelectStyle = { styleId ->
+                                triggerFeedback()
+                                localFontStyleId = styleId
+                                callbacks.onSetActiveFontStyle(styleId)
                             },
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
@@ -1027,7 +1092,7 @@ fun SwiftKeyKeyboardSurface(
                                 showNumberRow = prefs.showNumberRow,
                                 showAlternateSymbolRow = prefs.showAlternateSymbolRow,
                                 showArrowKeys = prefs.showArrowKeys,
-                                showQuickEmojiStrip = prefs.showQuickEmojiStrip && !isSensitiveField,
+                                showQuickEmojiStrip = prefs.showQuickEmojiStrip && !isSensitiveField && !isLandscape,
                                 quickEmojiList = quickEmojiList,
                                 showKeyBorders = prefs.showKeyBorders,
                                 swipeEnabled = prefs.swipeToTypeEnabled && !isSensitiveField,
@@ -1039,7 +1104,7 @@ fun SwiftKeyKeyboardSurface(
                                 showLanguageIconOnSpace = prefs.activeLanguageCodes.size > 1,
                                 shiftMode = shiftMode,
                                 onShiftModeChange = { shiftMode = it },
-                                onKeyText = callbacks.onKeyText,
+                                onKeyText = { raw -> callbacks.onKeyText(transformIfStyled(raw)) },
                                 onQuickEmojiTap = callbacks.onEmojiClick,
                                 onBackspace = callbacks.onBackspace,
                                 onBackspaceWord = callbacks.onBackspaceWord,
@@ -1413,6 +1478,8 @@ private fun SwiftKeyTopBar(
     incognitoMode: Boolean,
     isSensitiveField: Boolean = false,
     isCopilotPopupOpen: Boolean = false,
+    isFontStyleActive: Boolean = false,
+    isCompactHeight: Boolean = false,
     currentEditorText: String,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
@@ -2068,7 +2135,7 @@ private fun SwiftKeyTopBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(if (isCompactHeight) 34.dp else 40.dp)
                 .padding(horizontal = 4.dp)
         ) {
             IconButton(
@@ -2249,7 +2316,7 @@ private fun SwiftKeyTopBar(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(if (isCompactHeight) 34.dp else 40.dp)
                     .padding(horizontal = 4.dp)
                     .testTag("kb_auto_toolbar")
             ) {
@@ -2279,6 +2346,7 @@ private fun SwiftKeyTopBar(
                                 .background(
                                     when {
                                         id == "translit" && transliterationEnabled -> theme.accent.copy(alpha = 0.2f)
+                                        id == "fonts" && isFontStyleActive -> theme.accent.copy(alpha = 0.22f)
                                         id == "autocorrect" && autoCorrectEnabled -> theme.accent.copy(alpha = 0.2f)
                                         id == "translate" && liveTranslateEnabled -> theme.accent.copy(alpha = 0.22f)
                                         id == "copilot" && isCopilotPopupOpen -> theme.accent.copy(alpha = 0.34f)
@@ -2306,6 +2374,8 @@ private fun SwiftKeyTopBar(
                                     "compose" -> Icons.Default.EditNote to "Compose"
                                     "search" -> Icons.Default.Search to "Search"
                                     "emoji" -> Icons.Default.EmojiEmotions to "Emoji"
+                                    "fonts" -> Icons.Default.FontDownload to "Fonts"
+                                    "kitchen" -> Icons.Default.AutoFixHigh to "Emoji Mix"
                                     "gif" -> Icons.Default.GifBox to "GIF"
                                     "stickers" -> Icons.AutoMirrored.Filled.StickyNote2 to "Stickers"
                                     "clipboard" -> Icons.Default.ContentPaste to "Clip"
@@ -2320,6 +2390,7 @@ private fun SwiftKeyTopBar(
                                     contentDescription = label,
                                     tint = when {
                                         id == "copilot" -> theme.accent
+                                        id == "fonts" && isFontStyleActive -> theme.accent
                                         id == "translate" && liveTranslateEnabled -> theme.accent
                                         id == "autocorrect" && autoCorrectEnabled -> theme.accent
                                         id == "voice" && isVoiceListening -> Color(0xFFEF4444)

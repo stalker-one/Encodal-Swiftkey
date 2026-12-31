@@ -827,6 +827,37 @@ class EncodalImeService :
                 putExtra("open_tab", "settings")
             }
             startActivity(intent)
+        },
+        onSendKitchenSticker = { file, label ->
+            val ic = currentInputConnection
+            val committed = if (ic != null) {
+                RichContentCommitHelper.commitKitchenStickerIfSupported(
+                    context = applicationContext,
+                    ic = ic,
+                    editorInfo = activeEditorInfo,
+                    stickerFile = file,
+                    label = label
+                )
+            } else false
+            if (!committed) {
+                runCatching {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(shareIntent, label).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(chooser)
+                }.onFailure {
+                    ic?.commitText(label, 1)
+                }
+            }
+        },
+        onSetActiveFontStyle = { styleId ->
+            serviceScope.launch { prefsRepo.setActiveFontStyle(styleId) }
         }
     )
 

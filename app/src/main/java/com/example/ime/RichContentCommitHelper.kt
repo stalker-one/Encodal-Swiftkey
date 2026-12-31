@@ -93,6 +93,20 @@ object RichContentCommitHelper {
         }.getOrDefault(false)
     }
 
+    fun commitKitchenStickerIfSupported(
+        context: Context,
+        ic: InputConnection,
+        editorInfo: EditorInfo?,
+        stickerFile: File,
+        label: String
+    ): Boolean {
+        if (!supportsPngContent(editorInfo)) return false
+        if (!stickerFile.exists() || stickerFile.length() == 0L) return false
+        return runCatching {
+            commitPngFile(context, ic, editorInfo, stickerFile, label)
+        }.getOrDefault(false)
+    }
+
     private fun commitPngFile(
         context: Context,
         ic: InputConnection,

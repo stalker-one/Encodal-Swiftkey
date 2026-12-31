@@ -686,7 +686,14 @@ fun HomeScreen(
                 onOpenSettings = onNavigateToSettings,
                 onOpenLanguages = onNavigateToLanguages,
                 onOpenAccount = onNavigateToSettings,
-                userAccountLabel = userAccountLabel
+                userAccountLabel = userAccountLabel,
+                onSendKitchenSticker = { file, label ->
+                    viewModel.shareSavedCreation(context, file.absolutePath)
+                    onShowSnackbar("Mixed $label ready to send")
+                },
+                onSetActiveFontStyle = { styleId ->
+                    viewModel.setActiveFontStyle(styleId)
+                }
             )
         }
         SwiftKeyKeyboardSurface(

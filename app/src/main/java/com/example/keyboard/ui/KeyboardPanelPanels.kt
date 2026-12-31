@@ -1,5 +1,6 @@
 package com.example.keyboard.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.Keyboard
@@ -64,6 +69,7 @@ import androidx.compose.material.icons.filled.SentimentSatisfied
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -84,8 +90,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,11 +101,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.RewriteTone
@@ -105,10 +116,17 @@ import com.example.data.local.ClipboardItemEntity
 import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
+import com.example.keyboard.emoji.EmojiKitchenEngine
+import com.example.keyboard.emoji.EmojiMixStyle
 import com.example.keyboard.model.EmojiAndGifCatalog
 import com.example.keyboard.model.EmojiCategory
+import com.example.keyboard.model.FancyFontCatalog
+import com.example.keyboard.model.FancyFontCategory
 import com.example.keyboard.model.KeyboardThemeSpec
 import com.example.keyboard.model.ReactionGifSticker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class KeyboardInlinePanel {
     NONE,
@@ -118,7 +136,8 @@ enum class KeyboardInlinePanel {
     TRANSLATOR,
     TEXT_EDIT,
     MORE_TOOLS,
-    RESIZE_LAYOUT
+    RESIZE_LAYOUT,
+    FONTS
 }
 
 @Composable
@@ -126,13 +145,15 @@ fun EmojiGifStickerPanel(
     theme: KeyboardThemeSpec,
     topLearnedEmojis: List<String>,
     longPressDelayMs: Int = 300,
-    initialTab: Int = 0, // 0=Emoji, 1=GIF, 2=Stickers, 3=Kaomoji, 4=Clipboard, 5=AI creations
+    initialTab: Int = 0, // 0=Emoji, 1=GIF, 2=Stickers, 3=Kaomoji, 4=Clipboard, 5=AI creations, 6=Kitchen
     clipboardItems: List<ClipboardItemEntity> = emptyList(),
     clipboardSingleColumn: Boolean = false,
     aiCreations: List<SavedAiCreationEntity> = emptyList(),
+    panelHeight: Dp = 292.dp,
     onEmojiTap: (String) -> Unit,
     onStickerTap: (ReactionGifSticker) -> Unit,
     onKaomojiTap: (String) -> Unit,
+    onSendKitchenSticker: (File, String) -> Unit = { _, _ -> },
     onPasteClipboard: (String) -> Unit = { onKaomojiTap(it) },
     onToggleClipboardPin: (ClipboardItemEntity) -> Unit = {},
     onDeleteClipboard: (ClipboardItemEntity) -> Unit = {},
@@ -146,25 +167,17 @@ fun EmojiGifStickerPanel(
     onBackspaceWord: () -> Unit = onBackspace,
     onClose: () -> Unit
 ) {
-    var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var query by remember { mutableStateOf("") }
-    // -1 = Recent/All, 0..8 = EmojiCategory.entries
-    var selectedCategoryIdx by remember { mutableStateOf(0) } // Default Smileys matching screenshot
     var showAddClipRow by remember { mutableStateOf(false) }
     var newClipText by remember { mutableStateOf("") }
+    val coroutineScope = rememberCoroutineScope()
 
-    val selectedCategory: EmojiCategory? = if (selectedCategoryIdx in EmojiCategory.entries.indices) {
-        EmojiCategory.entries[selectedCategoryIdx]
-    } else null
+    // 10 swipeable emoji pages: 0=Recent, 1..9=EmojiCategory.entries
+    val emojiPageCount = 1 + EmojiCategory.entries.size
+    val pagerState = rememberPagerState(initialPage = 1, pageCount = { emojiPageCount })
 
-    val filteredEmojis = remember(query, selectedCategoryIdx) {
-        val searched = EmojiAndGifCatalog.searchEmojis(query)
-        if (query.isBlank() && selectedCategory != null) {
-            searched.filter { it.category == selectedCategory }
-        } else {
-            searched
-        }
-    }
+    val filteredEmojis = remember(query) { EmojiAndGifCatalog.searchEmojis(query) }
     val filteredStickers = remember(query) { EmojiAndGifCatalog.searchStickers(query) }
     val filteredClips = remember(clipboardItems, query) {
         val q = query.trim()
@@ -175,7 +188,7 @@ fun EmojiGifStickerPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(292.dp)
+            .height(panelHeight)
             .background(theme.bgStart.copy(alpha = 0.98f))
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag("kb_emoji_drawer")
@@ -203,6 +216,7 @@ fun EmojiGifStickerPanel(
             ) {
                 val topTabs = listOf(
                     Triple(0, "Emoji", Icons.Default.EmojiEmotions),
+                    Triple(6, "Kitchen", Icons.Default.AutoFixHigh),
                     Triple(1, "GIF", Icons.Default.GifBox),
                     Triple(2, "Stickers", Icons.AutoMirrored.Filled.StickyNote2),
                     Triple(3, "Kaomoji", Icons.Default.SentimentSatisfied),
@@ -276,8 +290,8 @@ fun EmojiGifStickerPanel(
             }
         }
 
-        // Row 2: Search pill + circular right arrow button matching Screenshot
-        if (tab != 5) {
+        // Row 2: Search pill + circular right arrow button (hidden on Create & Kitchen mixer tabs)
+        if (tab != 5 && tab != 6) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -356,41 +370,96 @@ fun EmojiGifStickerPanel(
         // Main Body
         when (tab) {
             0 -> {
-                val emojiDisplayList = remember(selectedCategoryIdx, query, topLearnedEmojis, filteredEmojis) {
-                    if (selectedCategoryIdx == -1 && query.isBlank()) {
-                        val recentSet = (topLearnedEmojis + listOf("😂", "❤️", "👍", "🔥", "😍", "🙏", "🎉", "✨", "😎", "😊", "🥳", "🤣", "🫶", "💯", "😭", "🫡"))
-                            .distinct()
-                        recentSet.mapNotNull { em ->
-                            EmojiAndGifCatalog.emojis.firstOrNull { it.emoji == em }
-                        }.ifEmpty { filteredEmojis }
-                    } else {
-                        filteredEmojis
+                if (query.isNotBlank()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(8),
+                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("kb_emoji_search_grid"),
+                        contentPadding = PaddingValues(vertical = 2.dp)
+                    ) {
+                        items(
+                            items = filteredEmojis,
+                            key = { it.emoji },
+                            contentType = { "emoji" }
+                        ) { entry ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onEmojiTap(entry.emoji) }
+                            ) {
+                                Text(entry.emoji, fontSize = 24.sp)
+                            }
+                        }
                     }
-                }
+                } else {
+                    val activePage = pagerState.currentPage
+                    val activePageTitle = if (activePage == 0) "Recent" else EmojiCategory.entries[activePage - 1].label
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = activePageTitle,
+                            color = theme.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("kb_emoji_page_label")
+                        )
+                        Text(
+                            text = "Swipe left / right • ${EmojiAndGifCatalog.emojis.size}+ emojis",
+                            color = theme.keyText.copy(alpha = 0.5f),
+                            fontSize = 10.sp
+                        )
+                    }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(8),
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 2.dp)
-                ) {
-                    items(
-                        items = emojiDisplayList,
-                        key = { it.emoji },
-                        contentType = { "emoji" }
-                    ) { entry ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onEmojiTap(entry.emoji) }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("kb_emoji_pager")
+                    ) { page ->
+                        val pageEmojis = remember(page, topLearnedEmojis) {
+                            if (page == 0) {
+                                val recentSet = (topLearnedEmojis + listOf("😂", "❤️", "👍", "🔥", "😍", "🙏", "🎉", "✨", "😎", "😊", "🥳", "🤣", "🫶", "💯", "😭", "🫡"))
+                                    .distinct()
+                                recentSet.mapNotNull { em ->
+                                    EmojiAndGifCatalog.emojis.firstOrNull { it.emoji == em }
+                                }.ifEmpty { EmojiAndGifCatalog.emojis.take(24) }
+                            } else {
+                                val category = EmojiCategory.entries[page - 1]
+                                EmojiAndGifCatalog.emojis.filter { it.category == category }
+                            }
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(8),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 2.dp)
                         ) {
-                            Text(entry.emoji, fontSize = 24.sp)
+                            items(
+                                items = pageEmojis,
+                                key = { "${page}_${it.emoji}" },
+                                contentType = { "emoji" }
+                            ) { entry ->
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onEmojiTap(entry.emoji) }
+                                ) {
+                                    Text(entry.emoji, fontSize = 24.sp)
+                                }
+                            }
                         }
                     }
                 }
 
-                // Bottom Category Bar Matching Screenshot (abc | Search | Recent | Smileys | Animals | Food | Travel | Activities | Objects | Symbols | Backspace)
+                // Bottom Category Bar synced bidirectionally with HorizontalPager
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,20 +482,20 @@ fun EmojiGifStickerPanel(
                     }
 
                     val catSlots = listOf(
-                        Triple(-2, Icons.Default.Search, "All Emojis"),
-                        Triple(-1, Icons.Default.AccessTime, "Recent"),
-                        Triple(0, Icons.Default.SentimentSatisfied, "Smileys"),
-                        Triple(3, Icons.Default.Pets, "Animals"),
-                        Triple(4, Icons.Default.LocalCafe, "Food"),
-                        Triple(5, Icons.Default.DirectionsCar, "Travel"),
-                        Triple(6, Icons.Default.EmojiEvents, "Activities"),
-                        Triple(7, Icons.Default.Lightbulb, "Objects"),
-                        Triple(2, Icons.Default.Favorite, "Hearts"),
-                        Triple(8, Icons.Default.Flag, "Flags")
+                        Triple(0, Icons.Default.AccessTime, "Recent"),
+                        Triple(1, Icons.Default.SentimentSatisfied, "Smileys"),
+                        Triple(2, Icons.Default.PersonOutline, "People"),
+                        Triple(3, Icons.Default.Favorite, "Hearts"),
+                        Triple(4, Icons.Default.Pets, "Nature"),
+                        Triple(5, Icons.Default.LocalCafe, "Food"),
+                        Triple(6, Icons.Default.DirectionsCar, "Travel"),
+                        Triple(7, Icons.Default.EmojiEvents, "Celebrate"),
+                        Triple(8, Icons.Default.Lightbulb, "Objects"),
+                        Triple(9, Icons.Default.Flag, "Symbols & Flags")
                     )
 
-                    catSlots.forEach { (catIdx, icon, desc) ->
-                        val active = selectedCategoryIdx == catIdx
+                    catSlots.forEach { (pageIdx, icon, desc) ->
+                        val active = query.isBlank() && pagerState.currentPage == pageIdx
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
@@ -434,15 +503,13 @@ fun EmojiGifStickerPanel(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable {
-                                    if (catIdx == -2) {
-                                        selectedCategoryIdx = -2
-                                    } else {
-                                        query = ""
-                                        selectedCategoryIdx = catIdx
+                                    query = ""
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(pageIdx)
                                     }
                                 }
                                 .padding(vertical = 3.dp)
-                                .testTag("kb_emoji_cat_$catIdx")
+                                .testTag("kb_emoji_cat_$pageIdx")
                         ) {
                             Icon(
                                 imageVector = icon,
@@ -648,6 +715,14 @@ fun EmojiGifStickerPanel(
                         }
                     }
                 }
+            }
+
+            6 -> {
+                EmojiKitchenMixerView(
+                    theme = theme,
+                    onSendSticker = onSendKitchenSticker,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
             }
 
             else -> {
@@ -1384,6 +1459,8 @@ fun MoreToolsInlinePanel(
         if (accountLabel.length > 12) accountLabel.take(10) + "…" else accountLabel
     }
     val tools = listOf(
+        GridToolItem("fonts", "Fonts (100+)", Icons.Default.FontDownload, isActive = prefs.activeFontStyleId != "normal"),
+        GridToolItem("kitchen", "Emoji Mix", Icons.Default.AutoFixHigh),
         GridToolItem("account", shortAccount, Icons.Default.PersonOutline),
         GridToolItem("translate", "Translate", Icons.Default.Translate),
         GridToolItem("gif", "GIF", Icons.Default.GifBox),
@@ -1473,6 +1550,423 @@ fun MoreToolsInlinePanel(
                         color = if (tool.isActive) theme.accent else theme.keyText,
                         fontSize = 11.sp,
                         fontWeight = if (tool.isActive) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmojiKitchenMixerView(
+    theme: KeyboardThemeSpec,
+    onSendSticker: (File, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var leftEmoji by remember { mutableStateOf("😂") }
+    var rightEmoji by remember { mutableStateOf("🔥") }
+    var activeSlot by remember { mutableIntStateOf(0) } // 0=left, 1=right
+    var selectedStyle by remember { mutableStateOf(EmojiMixStyle.AURA_BURST) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val previewBitmap = remember(leftEmoji, rightEmoji, selectedStyle) {
+        EmojiKitchenEngine.renderStickerBitmap(leftEmoji, rightEmoji, selectedStyle, sizePx = 280)
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .testTag("kb_emoji_kitchen_panel")
+    ) {
+        // Top preview + controls
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.keyBg)
+                    .border(1.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(4.dp)
+            ) {
+                Image(
+                    bitmap = previewBitmap.asImageBitmap(),
+                    contentDescription = "Mixed sticker $leftEmoji and $rightEmoji",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().testTag("kb_kitchen_preview_image")
+                )
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (activeSlot == 0) theme.accent.copy(alpha = 0.22f) else theme.keyBg)
+                            .border(
+                                width = if (activeSlot == 0) 1.5.dp else 0.7.dp,
+                                color = if (activeSlot == 0) theme.accent else theme.keyText.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { activeSlot = 0 }
+                            .testTag("kb_kitchen_slot_left")
+                    ) {
+                        Text(leftEmoji, fontSize = 21.sp)
+                    }
+                    Text("+", color = theme.keyText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (activeSlot == 1) theme.accent.copy(alpha = 0.22f) else theme.keyBg)
+                            .border(
+                                width = if (activeSlot == 1) 1.5.dp else 0.7.dp,
+                                color = if (activeSlot == 1) theme.accent else theme.keyText.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { activeSlot = 1 }
+                            .testTag("kb_kitchen_slot_right")
+                    ) {
+                        Text(rightEmoji, fontSize = 21.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(theme.specialKeyBg)
+                            .clickable {
+                                leftEmoji = EmojiKitchenEngine.quickBaseEmojis.random()
+                                rightEmoji = EmojiKitchenEngine.quickMixEmojis.random()
+                                selectedStyle = EmojiMixStyle.entries.random()
+                            }
+                            .testTag("kb_kitchen_shuffle_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = "Shuffle emoji mix",
+                            tint = theme.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (!isSaving) {
+                            isSaving = true
+                            val l = leftEmoji
+                            val r = rightEmoji
+                            val s = selectedStyle
+                            scope.launch {
+                                val file = withContext(Dispatchers.IO) {
+                                    EmojiKitchenEngine.saveStickerToFile(context, l, r, s)
+                                }
+                                isSaving = false
+                                onSendSticker(file, "$l + $r Sticker")
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .testTag("kb_kitchen_send_btn")
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Send Sticker", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Mashup style selector chips
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            EmojiMixStyle.entries.forEach { style ->
+                val active = selectedStyle == style
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) theme.accent else theme.keyBg)
+                        .clickable { selectedStyle = style }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("kb_kitchen_style_${style.name}")
+                ) {
+                    Text(
+                        text = style.label,
+                        color = if (active) Color.White else theme.keyText,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        // Featured recipes strip
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(EmojiKitchenEngine.featuredRecipes, key = { it.title }) { recipe ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.specialKeyBg)
+                        .clickable {
+                            leftEmoji = recipe.leftEmoji
+                            rightEmoji = recipe.rightEmoji
+                            selectedStyle = recipe.style
+                        }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text("${recipe.leftEmoji}${recipe.rightEmoji}", fontSize = 13.sp)
+                    Text(recipe.title, color = theme.keyText, fontSize = 10.sp, maxLines = 1)
+                }
+            }
+        }
+
+        // Quick emoji picker strip for active slot
+        val pickerList = if (activeSlot == 0) EmojiKitchenEngine.quickBaseEmojis else EmojiKitchenEngine.quickMixEmojis
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(pickerList, key = { "${activeSlot}_$it" }) { emoji ->
+                val isSelected = (activeSlot == 0 && emoji == leftEmoji) || (activeSlot == 1 && emoji == rightEmoji)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) theme.accent.copy(alpha = 0.24f) else theme.keyBg)
+                        .clickable {
+                            if (activeSlot == 0) leftEmoji = emoji else rightEmoji = emoji
+                        }
+                ) {
+                    Text(emoji, fontSize = 22.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FancyFontsInlinePanel(
+    theme: KeyboardThemeSpec,
+    activeStyleId: String,
+    panelHeight: Dp = 276.dp,
+    onSelectStyle: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var selectedCategory by remember { mutableStateOf(FancyFontCategory.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val visibleStyles = remember(selectedCategory, searchQuery) {
+        val base = FancyFontCatalog.byCategory(selectedCategory)
+        val q = searchQuery.trim()
+        if (q.isEmpty()) base
+        else base.filter { it.name.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(panelHeight)
+            .background(theme.bgStart.copy(alpha = 0.98f))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("kb_fonts_panel")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(34.dp).testTag("kb_fonts_close")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to keys", tint = theme.keyText)
+            }
+            Icon(Icons.Default.FontDownload, contentDescription = null, tint = theme.accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Font Styles (${FancyFontCatalog.styles.size})",
+                    color = theme.keyText,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+            if (activeStyleId != "normal") {
+                Text(
+                    text = "Reset",
+                    color = theme.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectStyle("normal") }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("kb_fonts_reset_btn")
+                )
+            }
+        }
+
+        // Category chips + quick search
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 4.dp)
+        ) {
+            FancyFontCategory.entries.forEach { cat ->
+                val active = selectedCategory == cat
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) theme.accent else theme.keyBg)
+                        .clickable { selectedCategory = cat }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("kb_fonts_cat_${cat.name}")
+                ) {
+                    Text(
+                        text = cat.label,
+                        color = if (active) Color.White else theme.keyText,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(theme.keyBg)
+                .padding(horizontal = 10.dp)
+        ) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = theme.specialKeyText, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text("Search 100+ styles (bold, script, gothic, bubble...)", color = theme.keyText.copy(alpha = 0.5f), fontSize = 11.5.sp)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = theme.keyText, fontSize = 11.5.sp),
+                    cursorBrush = SolidColor(theme.accent),
+                    modifier = Modifier.fillMaxWidth().testTag("kb_fonts_search_input")
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Clear search",
+                    tint = theme.keyText.copy(alpha = 0.6f),
+                    modifier = Modifier.size(15.dp).clickable { searchQuery = "" }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            items(
+                items = visibleStyles,
+                key = { it.id },
+                contentType = { "font_style" }
+            ) { style ->
+                val isSelected = activeStyleId == style.id
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) theme.accent.copy(alpha = 0.2f) else theme.keyBg)
+                        .border(
+                            width = if (isSelected) 1.5.dp else 0.6.dp,
+                            color = if (isSelected) theme.accent else theme.keyText.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelectStyle(style.id) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("kb_font_item_${style.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = style.name,
+                            color = if (isSelected) theme.accent else theme.specialKeyText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected font",
+                                tint = theme.accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = style.preview("Hello 123"),
+                        color = theme.keyText,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -1318,6 +1318,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setActiveFontStyle(styleId: String) {
+        viewModelScope.launch {
+            prefsRepo.setActiveFontStyle(styleId)
+        }
+    }
+
     fun clearPersonalDictionary() {
         viewModelScope.launch {
             localRepo.clearPersonalDictionary()

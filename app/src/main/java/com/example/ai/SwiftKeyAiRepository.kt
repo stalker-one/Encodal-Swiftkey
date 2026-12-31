@@ -31,8 +31,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -356,26 +359,40 @@ class SwiftKeyAiRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e) || (emittedFromPrimary && accumulated.isNotBlank())) {
-                throw formatAiException(e)
-            }
-            Log.w(TAG, "Copilot primary failed transiently; falling back", e)
-            val fallbackAccumulated = StringBuilder()
-            try {
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    val chat = fallbackCopilotModel.startChat(history = sdkHistory)
-                    chat.sendMessageStream(userMessage).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            fallbackAccumulated.append(delta)
-                            emit(fallbackAccumulated.toString())
+            Log.w(TAG, "Copilot Firebase AI unavailable; trying secondary model & free AI fallback", e)
+            var fallbackSucceeded = false
+            if (isTransientAiFailure(e) && !(emittedFromPrimary && accumulated.isNotBlank())) {
+                val fallbackAccumulated = StringBuilder()
+                try {
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        val chat = fallbackCopilotModel.startChat(history = sdkHistory)
+                        chat.sendMessageStream(userMessage).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                fallbackSucceeded = true
+                                fallbackAccumulated.append(delta)
+                                emit(fallbackAccumulated.toString())
+                            }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (fallbackErr: Exception) {
+                    Log.w(TAG, "Secondary Firebase AI model failed; switching to free Pollinations AI", fallbackErr)
                 }
-            } catch (fallbackErr: CancellationException) {
-                throw fallbackErr
-            } catch (fallbackErr: Exception) {
-                throw formatAiException(fallbackErr)
+            }
+            if (!fallbackSucceeded && !(emittedFromPrimary && accumulated.isNotBlank())) {
+                val freeReply = queryFreeCopilotAi(
+                    systemPrompt = "You are a crisp, helpful mobile keyboard writing assistant. Keep replies clear, accurate, and ready to send.",
+                    userPrompt = buildString {
+                        history.takeLast(6).forEach { (isUser, msg) ->
+                            append(if (isUser) "User: " else "Assistant: ")
+                            appendLine(msg)
+                        }
+                        append("User: ").append(userMessage)
+                    }
+                )
+                emit(freeReply)
             }
         }
     }
@@ -413,15 +430,26 @@ class SwiftKeyAiRepository {
             $sourceText
         """.trimIndent()
 
-        val jsonString = runWithFallback(
-            primary = primaryMultiToneModel,
-            fallback = fallbackMultiToneModel
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
+        val jsonString = try {
+            runWithFallback(
+                primary = primaryMultiToneModel,
+                fallback = fallbackMultiToneModel
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            buffer.toString()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Firebase multi-tone unavailable, falling back to free AI", e)
+            val raw = queryFreeCopilotAi(
+                systemPrompt = "Return valid raw JSON with keys professional, casual, witty, social, polite only.",
+                userPrompt = prompt
+            )
+            extractJsonObjectString(raw)
         }
 
         val json = JSONObject(jsonString)
@@ -628,26 +656,142 @@ class SwiftKeyAiRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e) || (emittedPrimary && accumulated.isNotBlank())) {
-                throw formatAiException(e)
-            }
-            val fallbackAccumulated = StringBuilder()
-            try {
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            fallbackAccumulated.append(delta)
-                            onAccumulated(fallbackAccumulated.toString())
+            if (emittedPrimary && accumulated.isNotBlank()) return
+            var fallbackSucceeded = false
+            if (isTransientAiFailure(e)) {
+                val fallbackAccumulated = StringBuilder()
+                try {
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        fallbackCopilotModel.generateContentStream(prompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                fallbackSucceeded = true
+                                fallbackAccumulated.append(delta)
+                                onAccumulated(fallbackAccumulated.toString())
+                            }
                         }
                     }
+                } catch (fallbackErr: CancellationException) {
+                    throw fallbackErr
+                } catch (fallbackErr: Exception) {
+                    Log.w(TAG, "Fallback Firebase model failed; switching to free Pollinations AI", fallbackErr)
                 }
-            } catch (fallbackErr: CancellationException) {
-                throw fallbackErr
-            } catch (fallbackErr: Exception) {
-                throw formatAiException(fallbackErr)
+            }
+            if (!fallbackSucceeded) {
+                val freeReply = queryFreeCopilotAi(
+                    systemPrompt = "Return only the requested text with no extra commentary or markdown fences.",
+                    userPrompt = prompt
+                )
+                onAccumulated(freeReply)
             }
         }
+    }
+
+    suspend fun queryFreeCopilotAi(
+        systemPrompt: String,
+        userPrompt: String
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("model", "openai")
+            put(
+                "messages",
+                JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    put(JSONObject().put("role", "user").put("content", userPrompt))
+                }
+            )
+            put("private", true)
+        }
+        val request = Request.Builder()
+            .url("https://text.pollinations.ai/openai")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "EncodalSwiftKey-Android")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val longClient = freeTranslateClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .build()
+
+        longClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Free AI backup HTTP ${response.code}")
+            }
+            val body = response.body?.string().orEmpty().trim()
+            if (body.isBlank()) throw IllegalStateException("Free AI backup returned empty text.")
+            val root = runCatching { JSONObject(body) }.getOrNull()
+            val content = root
+                ?.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                ?.trim()
+            content?.takeIf { it.isNotBlank() } ?: body
+        }
+    }
+
+    suspend fun checkGrammarViaLanguageTool(
+        text: String,
+        languageCode: String = "en-US"
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val formBody = FormBody.Builder()
+            .add("text", text)
+            .add("language", languageCode)
+            .build()
+        val request = Request.Builder()
+            .url("https://api.languagetool.org/v2/check")
+            .header("User-Agent", "EncodalSwiftKey-Android")
+            .post(formBody)
+            .build()
+
+        freeTranslateClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+            .newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("LanguageTool HTTP ${response.code}")
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val matches = root.optJSONArray("matches") ?: JSONArray()
+                if (matches.length() == 0) {
+                    return@withContext text to "No grammar or spelling errors found."
+                }
+                val edits = mutableListOf<Triple<Int, Int, String>>()
+                val explanations = mutableListOf<String>()
+                for (i in 0 until matches.length()) {
+                    val m = matches.optJSONObject(i) ?: continue
+                    val offset = m.optInt("offset", -1)
+                    val length = m.optInt("length", 0)
+                    val replacements = m.optJSONArray("replacements")
+                    val best = replacements?.optJSONObject(0)?.optString("value").orEmpty()
+                    val msg = m.optString("message").trim()
+                    if (offset >= 0 && length > 0 && best.isNotBlank()) {
+                        edits.add(Triple(offset, length, best))
+                    }
+                    if (msg.isNotBlank() && explanations.size < 2) {
+                        explanations.add(msg)
+                    }
+                }
+                var corrected = text
+                // Apply from back to front so character offsets stay accurate
+                edits.sortedByDescending { it.first }.forEach { (offset, length, repl) ->
+                    val end = (offset + length).coerceAtMost(corrected.length)
+                    if (offset in 0..corrected.length && end > offset) {
+                        corrected = corrected.substring(0, offset) + repl + corrected.substring(end)
+                    }
+                }
+                val summary = explanations.joinToString(" ")
+                    .ifBlank { "Applied grammar and spelling refinements." }
+                corrected to summary
+            }
+    }
+
+    private fun extractJsonObjectString(raw: String): String {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        return if (start >= 0 && end > start) raw.substring(start, end + 1) else raw
     }
 
     suspend fun analyzeAndSmartFix(text: String, activeLanguageName: String): SmartFixResult {
@@ -659,42 +803,78 @@ class SwiftKeyAiRepository {
             3. Provide 3 concise natural next-reply or continuation phrases ("quickReplies") and 4 fitting emojis ("suggestedEmojis").
         """.trimIndent()
 
-        val jsonString = runWithFallback(
-            primary = primarySmartFixModel,
-            fallback = fallbackSmartFixModel
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
+        val firebaseResult = runCatching {
+            val jsonString = runWithFallback(
+                primary = primarySmartFixModel,
+                fallback = fallbackSmartFixModel
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            buffer.toString()
+            val json = JSONObject(jsonString)
+            val corrected = json.optString("correctedText", text)
+            val explanation = json.optString("grammarExplanation", "").trim()
+            val repliesArr = json.optJSONArray("quickReplies")
+            val replies = buildList {
+                if (repliesArr != null) {
+                    for (i in 0 until repliesArr.length()) add(repliesArr.getString(i))
+                }
+            }
+            val emojisArr = json.optJSONArray("suggestedEmojis")
+            val emojis = buildList {
+                if (emojisArr != null) {
+                    for (i in 0 until emojisArr.length()) add(emojisArr.getString(i))
+                }
+            }
+            SmartFixResult(corrected, explanation, replies, emojis)
+        }
+        if (firebaseResult.isSuccess) return firebaseResult.getOrThrow()
+
+        // Free LanguageTool + Pollinations fallback so Smart Fix always works
+        val ltResult = runCatching {
+            val ltLang = if (activeLanguageName.contains("English", ignoreCase = true)) "en-US" else "auto"
+            checkGrammarViaLanguageTool(text, ltLang)
+        }.getOrNull()
+
+        val aiJsonFallback = runCatching {
+            val raw = queryFreeCopilotAi(
+                systemPrompt = "Return valid raw JSON with keys correctedText (string), grammarExplanation (string), quickReplies (array of 3 short strings), suggestedEmojis (array of 4 emojis).",
+                userPrompt = prompt
+            )
+            JSONObject(extractJsonObjectString(raw))
+        }.getOrNull()
+
+        if (ltResult != null || aiJsonFallback != null) {
+            val corrected = ltResult?.first?.takeIf { it.isNotBlank() && it != text }
+                ?: aiJsonFallback?.optString("correctedText", text)?.takeIf { it.isNotBlank() }
+                ?: ltResult?.first
+                ?: text
+            val explanation = ltResult?.second?.takeIf { it.isNotBlank() }
+                ?: aiJsonFallback?.optString("grammarExplanation", "").orEmpty()
+            val replies = buildList {
+                val arr = aiJsonFallback?.optJSONArray("quickReplies")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+            }.filter { it.isNotBlank() }
+            val emojis = buildList {
+                val arr = aiJsonFallback?.optJSONArray("suggestedEmojis")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+            }.filter { it.isNotBlank() }
+            return SmartFixResult(
+                correctedText = corrected,
+                grammarExplanation = explanation,
+                quickReplies = replies,
+                suggestedEmojis = emojis
+            )
         }
 
-        val json = JSONObject(jsonString)
-        val corrected = json.optString("correctedText", text)
-        val explanation = json.optString("grammarExplanation", "").trim()
-        val repliesArr = json.optJSONArray("quickReplies")
-        val replies = buildList {
-            if (repliesArr != null) {
-                for (i in 0 until repliesArr.length()) {
-                    add(repliesArr.getString(i))
-                }
-            }
-        }
-        val emojisArr = json.optJSONArray("suggestedEmojis")
-        val emojis = buildList {
-            if (emojisArr != null) {
-                for (i in 0 until emojisArr.length()) {
-                    add(emojisArr.getString(i))
-                }
-            }
-        }
-        return SmartFixResult(
-            correctedText = corrected,
-            grammarExplanation = explanation,
-            quickReplies = replies,
-            suggestedEmojis = emojis
-        )
+        throw firebaseResult.exceptionOrNull() ?: IllegalStateException("Grammar check unavailable right now.")
     }
 
     suspend fun generateImageOrMeme(

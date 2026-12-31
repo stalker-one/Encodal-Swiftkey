@@ -70,6 +70,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1563,39 +1565,64 @@ private fun KeyboardKeyCap(
                 }
             }
     ) {
-        if (topCenterIcon != null) {
-            Icon(
-                imageVector = topCenterIcon,
-                contentDescription = "Hold for voice input",
-                tint = hintColor,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 3.dp)
-                    .size(12.dp)
-            )
-        } else if (!hintLabel.isNullOrBlank()) {
-            Text(
-                text = hintLabel,
-                color = hintColor,
-                fontSize = 11.5.sp,
-                lineHeight = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 1.dp)
-            )
-        }
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = if (label.length > 1) 13.sp else 18.sp,
-            fontWeight = if (label.length > 1) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
+        val compactKey = keySize.height in 1..115
+        val hasTopHint = topCenterIcon != null || !hintLabel.isNullOrBlank()
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .align(Alignment.Center)
-                .then(if (!hintLabel.isNullOrBlank() || topCenterIcon != null) Modifier.padding(top = 6.dp) else Modifier)
-        )
+                .padding(horizontal = 1.dp, vertical = 1.dp)
+        ) {
+            if (topCenterIcon != null) {
+                Icon(
+                    imageVector = topCenterIcon,
+                    contentDescription = "Hold for voice input",
+                    tint = hintColor,
+                    modifier = Modifier.size(if (compactKey) 10.dp else 12.dp)
+                )
+            } else if (!hintLabel.isNullOrBlank()) {
+                Text(
+                    text = hintLabel,
+                    color = hintColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(
+                        fontSize = if (compactKey) 9.5.sp else 11.sp,
+                        lineHeight = if (compactKey) 10.sp else 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    )
+                )
+            }
+            if (hasTopHint) {
+                Spacer(Modifier.height(if (compactKey) 0.5.dp else 1.dp))
+            }
+            Text(
+                text = label,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                style = TextStyle(
+                    fontSize = when {
+                        label.length > 1 && compactKey -> 11.5.sp
+                        label.length > 1 -> 13.sp
+                        hasTopHint && compactKey -> 15.sp
+                        hasTopHint -> 17.5.sp
+                        compactKey -> 16.sp
+                        else -> 18.5.sp
+                    },
+                    lineHeight = when {
+                        label.length > 1 && compactKey -> 13.sp
+                        label.length > 1 -> 15.sp
+                        compactKey -> 17.sp
+                        else -> 20.sp
+                    },
+                    fontWeight = if (label.length > 1) FontWeight.SemiBold else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
+            )
+        }
 
         // Note: Single-tap feedback uses zero-latency in-key highlight (above) instead of creating
         // a heavy Android PopupWindow per tap, preventing frame drops during fast typing.

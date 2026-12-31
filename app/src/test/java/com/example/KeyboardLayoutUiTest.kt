@@ -519,6 +519,67 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("update_modal_allow_install_btn").performScrollTo().assertIsDisplayed()
     }
 
+    @Test
+    fun emojiDrawer_rendersSwipeablePagerAndKitchenStickerMixerTab() {
+        val theme = com.example.keyboard.model.KeyboardThemeCatalog.allThemes.first()
+        composeTestRule.setContent {
+            com.example.keyboard.ui.EmojiGifStickerPanel(
+                theme = theme,
+                topLearnedEmojis = listOf("😂", "🔥"),
+                onEmojiTap = {},
+                onStickerTap = {},
+                onKaomojiTap = {},
+                onSendKitchenSticker = { _, _ -> },
+                onBackspace = {},
+                onClose = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        // Swipeable HorizontalPager renders Smileys initially and bottom bar switches category page
+        composeTestRule.onNodeWithTag("kb_emoji_pager").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_emoji_page_label").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_emoji_cat_4").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Nature").assertIsDisplayed()
+
+        // Open Kitchen sticker mixer tab and verify preview, styles & send button
+        composeTestRule.onNodeWithTag("kb_rich_tab_6").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_emoji_kitchen_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_kitchen_preview_image").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_kitchen_shuffle_btn").performClick()
+        composeTestRule.onNodeWithTag("kb_kitchen_send_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun fancyFontsInlinePanel_filtersAndSelectsFontStyle() {
+        val theme = com.example.keyboard.model.KeyboardThemeCatalog.allThemes.first()
+        var chosenStyle by mutableStateOf("normal")
+        composeTestRule.setContent {
+            com.example.keyboard.ui.FancyFontsInlinePanel(
+                theme = theme,
+                activeStyleId = chosenStyle,
+                onSelectStyle = { chosenStyle = it },
+                onClose = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_fonts_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_fonts_search_input").performTextInput("Bold")
+        composeTestRule.waitForIdle()
+        val firstBold = com.example.keyboard.model.FancyFontCatalog.styles.first {
+            it.name.contains("Bold", ignoreCase = true)
+        }
+        composeTestRule.onNodeWithTag("kb_font_item_${firstBold.id}").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(firstBold.id, chosenStyle)
+        composeTestRule.onNodeWithTag("kb_fonts_reset_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("normal", chosenStyle)
+    }
+
     private fun testKeyboardCallbacks(
         onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit = { _, _, _, _ -> }
     ) = com.example.keyboard.ui.KeyboardCallbacks(
