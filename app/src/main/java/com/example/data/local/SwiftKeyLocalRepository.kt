@@ -15,6 +15,8 @@ class SwiftKeyLocalRepository(
     val learnedWords: Flow<List<LearnedWordEntity>> = dao.observeAllLearnedWords()
     val topLearnedEmojis: Flow<List<String>> = dao.observeTopLearnedEmojis()
     val clipboardItems: Flow<List<ClipboardItemEntity>> = dao.observeClipboardItems()
+    val totalClipboardCount: Flow<Int> = dao.observeTotalClipboardCount()
+    val pinnedClipboardCount: Flow<Int> = dao.observePinnedClipboardCount()
     val aiCreations: Flow<List<SavedAiCreationEntity>> = dao.observeAiCreations()
     val textShortcuts: Flow<List<TextShortcutEntity>> = dao.observeTextShortcuts()
 

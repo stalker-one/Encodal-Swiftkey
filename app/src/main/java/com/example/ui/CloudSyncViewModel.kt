@@ -81,10 +81,14 @@ class CloudSyncViewModel(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _syncProgressLabel = MutableStateFlow<String?>(null)
+    val syncProgressLabel: StateFlow<String?> = _syncProgressLabel.asStateFlow()
+
     fun syncLocalToCloud(isWifiConnected: Boolean = true) {
         viewModelScope.launch {
             _isSyncing.value = true
             _syncMessage.value = null
+            _syncProgressLabel.value = "Preparing backup..."
             try {
                 val prefs = prefsRepo.preferences.first()
                 if (prefs.backupWifiOnly && !isWifiConnected) {
@@ -92,28 +96,38 @@ class CloudSyncViewModel(
                     return@launch
                 }
                 val localWords = if (prefs.syncPredictionsBackup) {
-                    localRepo.learnedWords.first().take(100)
+                    localRepo.getAllLearnedWordsOnce()
                 } else emptyList()
-                val allClips = localRepo.clipboardItems.first()
+                val allClips = localRepo.getAllClipboardItemsOnce()
                 val localClips = when {
-                    prefs.syncClipboardHistory && prefs.syncPinnedAndShortcutsBackup -> allClips.take(50)
-                    prefs.syncPinnedAndShortcutsBackup -> allClips.filter { it.isPinned }.take(50)
-                    prefs.syncClipboardHistory -> allClips.filterNot { it.isPinned }.take(50)
+                    prefs.syncClipboardHistory && prefs.syncPinnedAndShortcutsBackup -> allClips
+                    prefs.syncPinnedAndShortcutsBackup -> allClips.filter { it.isPinned }
+                    prefs.syncClipboardHistory -> allClips.filterNot { it.isPinned }
                     else -> emptyList()
                 }
-                val res = cloudRepo.syncAllBatch(prefs, localWords, localClips)
-                if (res.isFailure) {
-                    _syncMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed"
+                val res = cloudRepo.syncAllBatch(
+                    prefs = prefs,
+                    words = localWords,
+                    clips = localClips,
+                    onProgress = { label -> _syncProgressLabel.value = label }
+                )
+                val summary = res.getOrElse { err ->
+                    _syncMessage.value = err.localizedMessage ?: "Cloud sync failed"
                     return@launch
                 }
                 prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
-                _syncMessage.value = "Backed up settings, ${localWords.size} words & ${localClips.size} clips."
+                _syncMessage.value = if (summary.wordsWritten == 0 && summary.clipsWritten == 0) {
+                    "Up to date • ${summary.wordsTotal} words & ${summary.clipsTotal} clips saved in cloud."
+                } else {
+                    "Synced ${summary.wordsWritten} new/updated words & ${summary.clipsWritten} clips • Total: ${summary.wordsTotal} words, ${summary.clipsTotal} clips."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Sync to cloud failed", e)
                 _syncMessage.value = e.localizedMessage ?: "Cloud sync failed."
             } finally {
+                _syncProgressLabel.value = null
                 _isSyncing.value = false
             }
         }

@@ -50,7 +50,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import com.example.keyboard.audio.KeySoundProfile
+import com.example.keyboard.audio.KeySoundType
+import com.example.keyboard.audio.MechanicalKeyFeedbackEngine
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -257,12 +262,20 @@ fun SoundAndVibrationSettingsCard(
     onToggleSound: (Boolean) -> Unit,
     onHapticLevelChange: (Int) -> Unit,
     onSoundVolumeChange: (Float) -> Unit,
-    onLongPressDelayChange: (Int) -> Unit
+    onLongPressDelayChange: (Int) -> Unit,
+    onSoundProfileChange: (String) -> Unit = {}
 ) {
     val view = LocalView.current
     val context = LocalContext.current
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val selectedProfile = remember(prefs.soundProfile) { KeySoundProfile.fromId(prefs.soundProfile) }
+    val feedbackEngine = remember(context) { MechanicalKeyFeedbackEngine(context) }
+
+    LaunchedEffect(selectedProfile) {
+        feedbackEngine.prepareProfile(selectedProfile)
+    }
+
+    DisposableEffect(feedbackEngine) {
+        onDispose { feedbackEngine.release() }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -296,12 +309,15 @@ fun SoundAndVibrationSettingsCard(
                                 selected = prefs.hapticIntensityLevel == level,
                                 onClick = {
                                     onHapticLevelChange(level)
-                                    val constant = when (level) {
-                                        1 -> HapticFeedbackConstants.CLOCK_TICK
-                                        3 -> HapticFeedbackConstants.VIRTUAL_KEY
-                                        else -> HapticFeedbackConstants.KEYBOARD_TAP
-                                    }
-                                    view.performHapticFeedback(constant)
+                                    feedbackEngine.playFeedback(
+                                        view = view,
+                                        hapticEnabled = true,
+                                        hapticIntensityLevel = level,
+                                        soundEnabled = false,
+                                        soundVolume = prefs.soundVolume,
+                                        soundProfile = selectedProfile,
+                                        type = KeySoundType.LETTER
+                                    )
                                 },
                                 label = { Text(label) },
                                 modifier = Modifier
@@ -326,7 +342,46 @@ fun SoundAndVibrationSettingsCard(
             )
 
             AnimatedVisibility(visible = prefs.soundOnKeypress) {
-                Column(modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                ) {
+                    Text(
+                        text = "Mechanical Switch Profile",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        KeySoundProfile.entries.forEach { profile ->
+                            FilterChip(
+                                selected = selectedProfile == profile,
+                                onClick = {
+                                    onSoundProfileChange(profile.id)
+                                    feedbackEngine.playFeedback(
+                                        view = view,
+                                        hapticEnabled = prefs.hapticOnKeypress,
+                                        hapticIntensityLevel = prefs.hapticIntensityLevel,
+                                        soundEnabled = true,
+                                        soundVolume = prefs.soundVolume,
+                                        soundProfile = profile,
+                                        type = KeySoundType.LETTER
+                                    )
+                                },
+                                label = { Text(profile.label, maxLines = 1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_sound_profile_${profile.id}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = selectedProfile.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -420,21 +475,15 @@ fun SoundAndVibrationSettingsCard(
 
                 Button(
                     onClick = {
-                        if (prefs.hapticOnKeypress) {
-                            val constant = when (prefs.hapticIntensityLevel) {
-                                1 -> HapticFeedbackConstants.CLOCK_TICK
-                                3 -> HapticFeedbackConstants.VIRTUAL_KEY
-                                else -> HapticFeedbackConstants.KEYBOARD_TAP
-                            }
-                            view.performHapticFeedback(constant)
-                        }
-                        if (prefs.soundOnKeypress) {
-                            if (audioManager != null) {
-                                audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, prefs.soundVolume)
-                            } else {
-                                view.playSoundEffect(SoundEffectConstants.CLICK)
-                            }
-                        }
+                        feedbackEngine.playFeedback(
+                            view = view,
+                            hapticEnabled = prefs.hapticOnKeypress,
+                            hapticIntensityLevel = prefs.hapticIntensityLevel,
+                            soundEnabled = prefs.soundOnKeypress,
+                            soundVolume = prefs.soundVolume,
+                            soundProfile = selectedProfile,
+                            type = KeySoundType.SPACEBAR
+                        )
                     },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

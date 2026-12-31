@@ -72,6 +72,12 @@ interface SwiftKeyDao {
     @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC LIMIT 200")
     fun observeClipboardItems(): Flow<List<ClipboardItemEntity>>
 
+    @Query("SELECT COUNT(*) FROM clipboard_items")
+    fun observeTotalClipboardCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM clipboard_items WHERE isPinned = 1")
+    fun observePinnedClipboardCount(): Flow<Int>
+
     @Query("SELECT * FROM clipboard_items ORDER BY isPinned DESC, createdAt DESC")
     suspend fun getAllClipboardItemsOnce(): List<ClipboardItemEntity>
 

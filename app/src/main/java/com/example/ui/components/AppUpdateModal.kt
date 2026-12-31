@@ -23,8 +23,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,16 +34,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,16 +78,58 @@ sealed interface UpdateCheckUiState {
     data class Error(val message: String) : UpdateCheckUiState
 }
 
+sealed interface ApkDownloadUiState {
+    data object Idle : ApkDownloadUiState
+    data class Downloading(
+        val fileName: String,
+        val bytesDownloaded: Long,
+        val totalBytes: Long
+    ) : ApkDownloadUiState {
+        val progressFraction: Float?
+            get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
+    }
+    data class ReadyToInstall(
+        val fileName: String,
+        val filePath: String,
+        val sizeBytes: Long,
+        val isMatchingPackage: Boolean = true,
+        val archivePackageName: String? = null,
+        val archiveVersionName: String? = null
+    ) : ApkDownloadUiState
+    data class NeedsInstallPermission(
+        val fileName: String,
+        val filePath: String
+    ) : ApkDownloadUiState
+    data class Error(val message: String) : ApkDownloadUiState
+}
+
 @Composable
 fun AppUpdateModal(
     configuredRepoSlug: String,
     updateState: UpdateCheckUiState,
+    apkDownloadState: ApkDownloadUiState = ApkDownloadUiState.Idle,
     onSaveAndCheckRepo: (String) -> Unit,
+    onStartInAppDownload: (ReleaseUpdateInfo) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstallDownloadedApk: (String) -> Unit = {},
+    onRedownloadApk: (ReleaseUpdateInfo) -> Unit = {},
+    onResumeCheckInstallPermission: () -> Unit = {},
     onDismiss: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var repoInput by remember(configuredRepoSlug) { mutableStateOf(configuredRepoSlug) }
+
+    DisposableEffect(lifecycleOwner, apkDownloadState) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && apkDownloadState is ApkDownloadUiState.NeedsInstallPermission) {
+                onResumeCheckInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -315,60 +365,282 @@ fun AppUpdateModal(
                                             overflow = TextOverflow.Ellipsis
                                         )
 
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    val res = GitHubReleaseUpdater.downloadApkDirectly(
-                                                        context = context,
-                                                        apkUrl = release.apkDownloadUrl,
-                                                        apkFileName = assetTitle
-                                                    )
-                                                    if (res.isSuccess) {
-                                                        onShowSnackbar("Downloading $assetTitle in notification bar")
-                                                    } else {
-                                                        GitHubReleaseUpdater.openExternalReleaseUrl(context, release.apkDownloadUrl)
+                                        when (val dlState = apkDownloadState) {
+                                            is ApkDownloadUiState.Idle -> {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Button(
+                                                        onClick = { onStartInAppDownload(release) },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = SwiftKeyCobalt),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("update_modal_download_apk_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CloudDownload,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Download Update", fontSize = 12.sp, maxLines = 1)
                                                     }
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = SwiftKeyCobalt),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("update_modal_download_apk_btn")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.CloudDownload,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Download APK", fontSize = 12.sp, maxLines = 1)
+
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(0.75f)
+                                                            .testTag("update_modal_open_release_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Notes", fontSize = 12.sp, maxLines = 1)
+                                                    }
+                                                }
                                             }
 
-                                              OutlinedButton(
-                                                  onClick = {
-                                                      GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)
-                                                  },
-                                                  modifier = Modifier
-                                                      .weight(0.9f)
-                                                      .testTag("update_modal_open_release_btn")
-                                              ) {
-                                                  Icon(
-                                                      imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                      contentDescription = null,
-                                                      modifier = Modifier.size(16.dp)
-                                                  )
-                                                  Spacer(Modifier.width(6.dp))
-                                                  Text("GitHub", fontSize = 12.sp, maxLines = 1)
-                                              }
-                                          }
-                                          Text(
-                                              text = "Tip: If Android shows \"package conflicts\" or \"package appears to be invalid\", uninstall any older test build once (differently signed or higher version code), then install this APK fresh from Downloads.",
-                                              style = MaterialTheme.typography.bodySmall,
-                                              color = MaterialTheme.colorScheme.onSurfaceVariant
-                                          )
-                                      } else if (release.htmlUrl.isNotBlank()) {
+                                            is ApkDownloadUiState.Downloading -> {
+                                                val progress = dlState.progressFraction
+                                                val downMb = GitHubReleaseUpdater.formatFileSizeMb(dlState.bytesDownloaded).ifBlank { "0.0 MB" }
+                                                val totalMb = GitHubReleaseUpdater.formatFileSizeMb(dlState.totalBytes)
+                                                val percentText = if (progress != null) " (${(progress * 100).toInt()}%)" else ""
+
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = SwiftKeyCobalt.copy(alpha = 0.08f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("update_modal_download_progress_card")
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.padding(12.dp)
+                                                    ) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Text(
+                                                                text = "Downloading inside app$percentText",
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = SwiftKeyCobalt
+                                                            )
+                                                            Text(
+                                                                text = if (totalMb.isNotBlank()) "$downMb / $totalMb" else downMb,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        if (progress != null) {
+                                                            LinearProgressIndicator(
+                                                                progress = { progress },
+                                                                color = SwiftKeyCobalt,
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            )
+                                                        } else {
+                                                            LinearProgressIndicator(
+                                                                color = SwiftKeyCobalt,
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            )
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = onCancelDownload,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("update_modal_cancel_download_btn")
+                                                        ) {
+                                                            Text("Cancel Download", fontSize = 12.sp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            is ApkDownloadUiState.ReadyToInstall -> {
+                                                val downloadedMb = GitHubReleaseUpdater.formatFileSizeMb(dlState.sizeBytes)
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (dlState.isMatchingPackage) {
+                                                        AccentEmerald.copy(alpha = 0.10f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.errorContainer
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("update_modal_ready_card")
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.padding(12.dp)
+                                                    ) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Icon(
+                                                                imageVector = if (dlState.isMatchingPackage) Icons.Default.CheckCircle else Icons.Default.Security,
+                                                                contentDescription = null,
+                                                                tint = if (dlState.isMatchingPackage) AccentEmerald else MaterialTheme.colorScheme.error,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = if (dlState.isMatchingPackage) {
+                                                                        "Ready to install${dlState.archiveVersionName?.let { " v$it" }.orEmpty()}"
+                                                                    } else {
+                                                                        "Package mismatch detected"
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = if (dlState.isMatchingPackage) {
+                                                                        AccentEmerald
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                                    }
+                                                                )
+                                                                Text(
+                                                                    text = if (dlState.isMatchingPackage) {
+                                                                        listOf("Verified for Encodal SwiftKey", downloadedMb)
+                                                                            .filter { it.isNotBlank() }
+                                                                            .joinToString(" • ")
+                                                                    } else {
+                                                                        "Expected Encodal SwiftKey, got ${dlState.archivePackageName ?: "unknown app"}"
+                                                                    },
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = if (dlState.isMatchingPackage) {
+                                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Button(
+                                                                onClick = { onInstallDownloadedApk(dlState.filePath) },
+                                                                enabled = dlState.isMatchingPackage,
+                                                                colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald),
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .testTag("update_modal_install_apk_btn")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.InstallMobile,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text("Install Update", fontSize = 12.sp, maxLines = 1)
+                                                            }
+                                                            TextButton(
+                                                                onClick = { onRedownloadApk(release) },
+                                                                modifier = Modifier.testTag("update_modal_redownload_btn")
+                                                            ) {
+                                                                Text("Re-download", fontSize = 12.sp)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            is ApkDownloadUiState.NeedsInstallPermission -> {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("update_modal_permission_card")
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.padding(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Allow once to install from Encodal SwiftKey",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                        Text(
+                                                            text = "Android requires enabling \"Install unknown apps\" for this app so the downloaded update can install right from here.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                                        )
+                                                        Button(
+                                                            onClick = {
+                                                                GitHubReleaseUpdater.openInstallUnknownAppsSettings(context)
+                                                                onShowSnackbar("Enable Install unknown apps, then return here to install")
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = SwiftKeyCobalt),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("update_modal_allow_install_btn")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Security,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Allow & Install", fontSize = 12.sp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            is ApkDownloadUiState.Error -> {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.errorContainer,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("update_modal_download_error_card")
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.padding(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = dlState.message,
+                                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                                            style = MaterialTheme.typography.bodySmall
+                                                        )
+                                                        Button(
+                                                            onClick = { onStartInAppDownload(release) },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = SwiftKeyCobalt),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("update_modal_retry_download_btn")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Refresh,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Retry In-App Download", fontSize = 12.sp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "Downloads and verifies directly inside Encodal SwiftKey (no browser or external downloader required). If Android reports a signature conflict with an older test build, uninstall the old test build once and reinstall.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else if (release.htmlUrl.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = {
                                                 GitHubReleaseUpdater.openExternalReleaseUrl(context, release.htmlUrl)

@@ -2,6 +2,7 @@
 <paths>
     <cache-path name="camera_images" path="camera_photos/" />
     <cache-path name="rich_stickers" path="rich_stickers/" />
+    <cache-path name="app_updates" path="updates/" />
     <files-path name="ai_creations" path="ai_creations/" />
 </paths>
 

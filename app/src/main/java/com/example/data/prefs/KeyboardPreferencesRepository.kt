@@ -75,6 +75,7 @@ data class KeyboardPreferences(
     val hapticOnKeypress: Boolean = true,
     val hapticIntensityLevel: Int = 2, // 1=Light, 2=Medium, 3=Strong
     val soundVolume: Float = 0.65f,
+    val soundProfile: String = "thocky", // "thocky" | "clicky" | "soft"
     val longPressDelayMs: Int = 300,
     val emojiPredictionsEnabled: Boolean = true,
     val toolbarOrder: List<String> = DEFAULT_TOOLBAR_ORDER,
@@ -157,6 +158,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val HAPTIC_ON_KEY = booleanPreferencesKey("haptic_on_key")
         val HAPTIC_INTENSITY_LEVEL = intPreferencesKey("haptic_intensity_level")
         val SOUND_VOLUME = floatPreferencesKey("sound_volume")
+        val SOUND_PROFILE = stringPreferencesKey("sound_profile")
         val LONG_PRESS_DELAY_MS = intPreferencesKey("long_press_delay_ms")
         val EMOJI_PREDICTIONS = booleanPreferencesKey("emoji_predictions")
         val TOOLBAR_ORDER = stringPreferencesKey("toolbar_order")
@@ -270,6 +272,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
             hapticIntensityLevel = (prefs[Keys.HAPTIC_INTENSITY_LEVEL] ?: 2).coerceIn(1, 3),
             soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.65f).coerceIn(0.1f, 1.0f),
+            soundProfile = prefs[Keys.SOUND_PROFILE]?.takeIf { it.isNotBlank() } ?: "thocky",
             longPressDelayMs = (prefs[Keys.LONG_PRESS_DELAY_MS] ?: 300).coerceIn(0, 500),
             emojiPredictionsEnabled = prefs[Keys.EMOJI_PREDICTIONS] ?: true,
             toolbarOrder = toolbarOrder,
@@ -450,12 +453,14 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun setFeedbackTuning(
         hapticIntensityLevel: Int? = null,
         soundVolume: Float? = null,
-        longPressDelayMs: Int? = null
+        longPressDelayMs: Int? = null,
+        soundProfile: String? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             hapticIntensityLevel?.let { prefs[Keys.HAPTIC_INTENSITY_LEVEL] = it.coerceIn(1, 3) }
             soundVolume?.let { prefs[Keys.SOUND_VOLUME] = it.coerceIn(0.1f, 1.0f) }
             longPressDelayMs?.let { prefs[Keys.LONG_PRESS_DELAY_MS] = it.coerceIn(0, 500) }
+            soundProfile?.takeIf { it.isNotBlank() }?.let { prefs[Keys.SOUND_PROFILE] = it.lowercase() }
         }
     }
 

@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +141,9 @@ import com.example.data.local.SavedAiCreationEntity
 import com.example.data.prefs.KeyRowPreset
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
+import com.example.keyboard.audio.KeySoundProfile
+import com.example.keyboard.audio.KeySoundType
+import com.example.keyboard.audio.MechanicalKeyFeedbackEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.KeyboardLayoutScript
 import com.example.keyboard.model.KeyboardThemeCatalog
@@ -361,30 +365,26 @@ fun SwiftKeyKeyboardSurface(
 
     val view = LocalView.current
     val context = LocalContext.current
-    val feedbackScope = rememberCoroutineScope()
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
-    fun triggerFeedback() {
-        if (prefs.hapticOnKeypress) {
-            val constant = when (prefs.hapticIntensityLevel) {
-                1 -> HapticFeedbackConstants.CLOCK_TICK
-                3 -> HapticFeedbackConstants.VIRTUAL_KEY
-                else -> HapticFeedbackConstants.KEYBOARD_TAP
-            }
-            view.performHapticFeedback(constant)
-        }
+    val soundProfile = remember(prefs.soundProfile) { KeySoundProfile.fromId(prefs.soundProfile) }
+    val feedbackEngine = remember(context) { MechanicalKeyFeedbackEngine(context) }
+    LaunchedEffect(soundProfile, prefs.soundOnKeypress) {
         if (prefs.soundOnKeypress) {
-            val am = audioManager
-            if (am != null) {
-                val vol = prefs.soundVolume
-                feedbackScope.launch(Dispatchers.Default) {
-                    runCatching { am.playSoundEffect(AudioManager.FX_KEY_CLICK, vol) }
-                }
-            } else {
-                view.playSoundEffect(SoundEffectConstants.CLICK)
-            }
+            feedbackEngine.prepareProfile(soundProfile)
         }
+    }
+    DisposableEffect(feedbackEngine) {
+        onDispose { feedbackEngine.release() }
+    }
+    fun triggerFeedback(type: KeySoundType = KeySoundType.LETTER) {
+        feedbackEngine.playFeedback(
+            view = view,
+            hapticEnabled = prefs.hapticOnKeypress,
+            hapticIntensityLevel = prefs.hapticIntensityLevel,
+            soundEnabled = prefs.soundOnKeypress,
+            soundVolume = prefs.soundVolume,
+            soundProfile = soundProfile,
+            type = type
+        )
     }
 
     val isCustomPhoto = prefs.activeThemeId == "custom_photo" && !prefs.customPhotoUri.isNullOrBlank()
@@ -1052,7 +1052,10 @@ fun SwiftKeyKeyboardSurface(
                                 onCycleLanguage = callbacks.onCycleLanguage,
                                 onArrowKey = callbacks.onArrowKey,
                                 onSwipePathFinished = callbacks.onSwipePathFinished,
-                                onFeedback = ::triggerFeedback
+                                isUrduLayout = prefs.currentLanguageCode.startsWith("ur"),
+                                onVoiceClick = callbacks.onVoiceClick,
+                                onKeyFeedback = ::triggerFeedback,
+                                onFeedback = { triggerFeedback(KeySoundType.LETTER) }
                             )
                         }
                     }
@@ -2138,15 +2141,23 @@ private fun SwiftKeyTopBar(
                     !liveTranslateEnabled &&
                     !isTranslatorActive
 
-                PredictionSlot(
-                    text = predictions.left,
-                    isCenter = false,
-                    theme = theme,
-                    modifier = Modifier.weight(1f).testTag("kb_pred_left"),
-                    onClick = { onPredictionClick(predictions.left) },
-                    onLongClick = { if (predictions.left.isNotBlank()) pendingRemoveWord = predictions.left }
-                )
-                Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                val hasLeftSlot = predictions.left.isNotBlank() &&
+                    !predictions.left.equals(predictions.center, ignoreCase = true)
+                val hasRightSlot = predictions.right.isNotBlank() &&
+                    !predictions.right.equals(predictions.center, ignoreCase = true) &&
+                    !predictions.right.equals(predictions.left, ignoreCase = true)
+
+                if (hasLeftSlot) {
+                    PredictionSlot(
+                        text = predictions.left,
+                        isCenter = false,
+                        theme = theme,
+                        modifier = Modifier.weight(1f).testTag("kb_pred_left"),
+                        onClick = { onPredictionClick(predictions.left) },
+                        onLongClick = { pendingRemoveWord = predictions.left }
+                    )
+                    Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                }
                 if (showCenterPaste) {
                     val clipText = latestClipboardText.orEmpty()
                     Row(
@@ -2187,15 +2198,17 @@ private fun SwiftKeyTopBar(
                         onLongClick = { if (predictions.center.isNotBlank()) pendingRemoveWord = predictions.center }
                     )
                 }
-                Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-                PredictionSlot(
-                    text = predictions.right,
-                    isCenter = false,
-                    theme = theme,
-                    modifier = Modifier.weight(1f).testTag("kb_pred_right"),
-                    onClick = { onPredictionClick(predictions.right) },
-                    onLongClick = { if (predictions.right.isNotBlank()) pendingRemoveWord = predictions.right }
-                )
+                if (hasRightSlot) {
+                    Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                    PredictionSlot(
+                        text = predictions.right,
+                        isCenter = false,
+                        theme = theme,
+                        modifier = Modifier.weight(1f).testTag("kb_pred_right"),
+                        onClick = { onPredictionClick(predictions.right) },
+                        onLongClick = { pendingRemoveWord = predictions.right }
+                    )
+                }
 
                 if (!predictions.emojiHint.isNullOrBlank()) {
                     Box(

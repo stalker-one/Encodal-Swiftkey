@@ -132,6 +132,8 @@ fun SettingsScreen(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val learnedWords by viewModel.learnedWords.collectAsStateWithLifecycle()
     val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
+    val totalClipboardCount by viewModel.totalClipboardCount.collectAsStateWithLifecycle()
+    val pinnedClipboardCount by viewModel.pinnedClipboardCount.collectAsStateWithLifecycle()
     val textShortcuts by viewModel.textShortcuts.collectAsStateWithLifecycle()
     val backupTransferState by viewModel.backupTransferState.collectAsStateWithLifecycle()
 
@@ -277,7 +279,8 @@ fun SettingsScreen(
                         onToggleSound = { viewModel.updateToggles(soundOnKeypress = it) },
                         onHapticLevelChange = { viewModel.setFeedbackTuning(hapticIntensityLevel = it) },
                         onSoundVolumeChange = { viewModel.setFeedbackTuning(soundVolume = it) },
-                        onLongPressDelayChange = { viewModel.setFeedbackTuning(longPressDelayMs = it) }
+                        onLongPressDelayChange = { viewModel.setFeedbackTuning(longPressDelayMs = it) },
+                        onSoundProfileChange = { viewModel.setFeedbackTuning(soundProfile = it) }
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -390,15 +393,14 @@ fun SettingsScreen(
         }
 
         SettingsSection.ACCOUNT -> {
-            val pinnedCount = remember(clipboardItems) { clipboardItems.count { it.isPinned } }
             AccountAndSyncSubScreen(
                 cloudSyncViewModel = cloudSyncViewModel,
                 isFirebaseAvailable = isFirebaseAvailable,
                 userDisplayName = userDisplayName,
                 userEmail = userEmail,
                 learnedWordsCount = learnedWords.size,
-                pinnedClipsCount = pinnedCount,
-                totalClipsCount = clipboardItems.size,
+                pinnedClipsCount = pinnedClipboardCount,
+                totalClipsCount = totalClipboardCount,
                 shortcutsCount = textShortcuts.size,
                 syncPredictionsBackup = prefs.syncPredictionsBackup,
                 syncPinnedAndShortcutsBackup = prefs.syncPinnedAndShortcutsBackup,

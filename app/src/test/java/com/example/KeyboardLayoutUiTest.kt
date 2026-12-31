@@ -397,6 +397,128 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
     }
 
+    @Test
+    fun keyboardView_urduLayoutHidesShiftAndShows123Key() {
+        composeTestRule.setContent {
+            KeyboardView(
+                letterRows = listOf(
+                    listOf("ق", "و", "ع", "ر", "ت", "ے", "ء", "ی", "ہ", "پ"),
+                    listOf("ا", "س", "د", "ف", "گ", "ھ", "ج", "ک", "ل"),
+                    listOf(";", "-", "ز", "ش", "چ", "ط", "ب", "ن", "م")
+                ),
+                isUrduLayout = true,
+                activeLanguageLabel = "اردو"
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("kb_key_shift").assertDoesNotExist()
+        composeTestRule.onNodeWithText("123").assertIsDisplayed()
+        composeTestRule.onNodeWithText("ق").assertIsDisplayed()
+        composeTestRule.onNodeWithText("پ").assertIsDisplayed()
+    }
+
+    @Test
+    fun soundAndVibrationCard_selectsMechanicalSoundProfile() {
+        var selectedProfile by mutableStateOf("thocky")
+        composeTestRule.setContent {
+            com.example.ui.theme.EncodalSwiftKeyTheme {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.screens.SoundAndVibrationSettingsCard(
+                        prefs = com.example.data.prefs.KeyboardPreferences(
+                            soundOnKeypress = true,
+                            soundProfile = selectedProfile
+                        ),
+                        onToggleHaptic = {},
+                        onToggleSound = {},
+                        onHapticLevelChange = {},
+                        onSoundVolumeChange = {},
+                        onLongPressDelayChange = {},
+                        onSoundProfileChange = { selectedProfile = it }
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_sound_profile_thocky").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_sound_profile_clicky").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("clicky", selectedProfile)
+
+        composeTestRule.onNodeWithTag("settings_sound_profile_soft").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("soft", selectedProfile)
+    }
+
+    @Test
+    fun appUpdateModal_transitionsThroughInAppDownloadAndInstallStates() {
+        val sampleRelease = com.example.update.ReleaseUpdateInfo(
+            tagName = "v2.0",
+            title = "Encodal SwiftKey 2.0",
+            whatsNewBody = "Faster typing and mechanical switch audio.",
+            htmlUrl = "https://github.com/example/encodal/releases/tag/v2.0",
+            publishedDate = "2026-12-31",
+            apkAssetName = "encodal-v2.0.apk",
+            apkDownloadUrl = "https://github.com/example/encodal/releases/download/v2.0/encodal-v2.0.apk",
+            apkSizeBytes = 10_000_000L,
+            isNewerThanCurrent = true
+        )
+        var dlState by mutableStateOf<com.example.ui.components.ApkDownloadUiState>(
+            com.example.ui.components.ApkDownloadUiState.Idle
+        )
+        var downloadTriggered = false
+        var installTriggeredPath: String? = null
+
+        composeTestRule.setContent {
+            com.example.ui.theme.EncodalSwiftKeyTheme {
+                com.example.ui.components.AppUpdateModal(
+                    configuredRepoSlug = "example/encodal",
+                    updateState = com.example.ui.components.UpdateCheckUiState.Available(sampleRelease),
+                    apkDownloadState = dlState,
+                    onSaveAndCheckRepo = {},
+                    onStartInAppDownload = { downloadTriggered = true },
+                    onInstallDownloadedApk = { installTriggeredPath = it },
+                    onDismiss = {},
+                    onShowSnackbar = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("update_modal_download_apk_btn").performScrollTo().performClick()
+        assertTrue(downloadTriggered)
+
+        dlState = com.example.ui.components.ApkDownloadUiState.Downloading(
+            fileName = "encodal-v2.0.apk",
+            bytesDownloaded = 5_000_000L,
+            totalBytes = 10_000_000L
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("update_modal_download_progress_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("update_modal_cancel_download_btn").performScrollTo().assertIsDisplayed()
+
+        dlState = com.example.ui.components.ApkDownloadUiState.ReadyToInstall(
+            fileName = "encodal-v2.0.apk",
+            filePath = "/tmp/encodal-v2.0.apk",
+            sizeBytes = 10_000_000L,
+            isMatchingPackage = true,
+            archiveVersionName = "2.0"
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("update_modal_install_apk_btn").performScrollTo().performClick()
+        assertEquals("/tmp/encodal-v2.0.apk", installTriggeredPath)
+
+        dlState = com.example.ui.components.ApkDownloadUiState.NeedsInstallPermission(
+            fileName = "encodal-v2.0.apk",
+            filePath = "/tmp/encodal-v2.0.apk"
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("update_modal_allow_install_btn").performScrollTo().assertIsDisplayed()
+    }
+
     private fun testKeyboardCallbacks(
         onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit = { _, _, _, _ -> }
     ) = com.example.keyboard.ui.KeyboardCallbacks(

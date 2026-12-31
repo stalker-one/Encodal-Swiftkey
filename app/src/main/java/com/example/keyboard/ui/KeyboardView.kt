@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,8 +80,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.example.data.prefs.KeyboardLayoutMode
+import com.example.keyboard.audio.KeySoundType
 import com.example.keyboard.model.KeyboardThemeCatalog
 import com.example.keyboard.model.KeyboardThemeSpec
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,12 +119,20 @@ val EXTENDED_SYMBOL_ROWS: List<List<String>> = listOf(
 )
 
 private val KEY_HINT_SYMBOLS: Map<String, String> = mapOf(
+    // English QWERTY hints (matching reference layout)
     "q" to "%", "w" to "^", "e" to "~", "r" to "|", "t" to "[",
     "y" to "]", "u" to "<", "i" to ">", "o" to "{", "p" to "}",
     "a" to "@", "s" to "#", "d" to "&", "f" to "*", "g" to "-",
     "h" to "+", "j" to "=", "k" to "(", "l" to ")",
     "z" to "_", "x" to "$", "c" to "\"", "v" to "'", "b" to ":",
-    "n" to ";", "m" to "/"
+    "n" to ";", "m" to "/",
+    // Urdu hints (matching reference layout)
+    "ق" to "۱", "و" to "ؤ۲", "ع" to "غ۳", "ر" to "ڑ۴", "ت" to "ٹ۵",
+    "ے" to "۶", "ء" to "۷", "ی" to "ئ۸", "ہ" to "ۃ۹", "پ" to "۰",
+    "ا" to "آ", "س" to "ص", "د" to "ڈ", "ف" to "\"", "گ" to "'",
+    "ھ" to "ح", "ج" to "خ", "ک" to "ض", "ل" to "@",
+    ";" to ":", "-" to "ٔ", "ز" to "ذ", "ش" to "ژ", "چ" to ")",
+    "ط" to "ظ", "ب" to "ث", "ن" to "ں", "م" to "("
 )
 
 private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
@@ -151,23 +162,38 @@ private val LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
     "b" to listOf(":"),
     "n" to listOf(";", "ñ", "ń"),
     "m" to listOf("/", "µ"),
-    "." to listOf(".", "?", "!", ",", "…", ":", ";", "/"),
+    "." to listOf("!", ",", ".", "?"),
+    "._ur" to listOf("!", "،", ".", "؟"),
     "," to listOf(",", ";", "'", "\""),
-    "ا" to listOf("ا", "آ", "أ", "إ", "ء"),
-    "ہ" to listOf("ہ", "ھ", "ۃ", "ة"),
-    "ی" to listOf("ی", "ے", "ئ", "ي"),
-    "ک" to listOf("ک", "ك", "گ"),
-    "ت" to listOf("ت", "ٹ", "ث"),
-    "د" to listOf("د", "ڈ", "ذ"),
-    "ر" to listOf("ر", "ڑ", "ز", "ژ"),
-    "ز" to listOf("ز", "ژ", "ذ", "ض"),
-    "و" to listOf("و", "ؤ"),
-    "س" to listOf("س", "ص", "ش"),
-    "ن" to listOf("ن", "ں"),
-    "م" to listOf("م", "،"),
-    "ع" to listOf("ع", "غ"),
-    "پ" to listOf("پ", "ف"),
-    "ج" to listOf("ج", "چ", "ح", "خ"),
+    // Urdu variants matching displayed hints & Arabic numerals
+    "ق" to listOf("۱", "1"),
+    "و" to listOf("ؤ", "۲", "2"),
+    "ع" to listOf("غ", "۳", "3"),
+    "ر" to listOf("ڑ", "۴", "4"),
+    "ت" to listOf("ٹ", "۵", "5"),
+    "ے" to listOf("۶", "6"),
+    "ء" to listOf("۷", "7"),
+    "ی" to listOf("ئ", "۸", "8", "ے"),
+    "ہ" to listOf("ۃ", "۹", "9", "ة", "ھ"),
+    "پ" to listOf("۰", "0", "ف"),
+    "ا" to listOf("آ", "أ", "إ", "ء"),
+    "س" to listOf("ص", "ش"),
+    "د" to listOf("ڈ", "ذ"),
+    "ف" to listOf("\"", "پ"),
+    "گ" to listOf("'", "ک"),
+    "ھ" to listOf("ح", "ہ"),
+    "ج" to listOf("خ", "ح", "چ"),
+    "ک" to listOf("ض", "ك", "گ"),
+    "ل" to listOf("@"),
+    ";" to listOf(":"),
+    "-" to listOf("ٔ", "_", "—"),
+    "ز" to listOf("ذ", "ژ", "ض"),
+    "ش" to listOf("ژ", "س"),
+    "چ" to listOf(")", "ج"),
+    "ط" to listOf("ظ"),
+    "ب" to listOf("ث", "پ"),
+    "ن" to listOf("ں", "ñ"),
+    "م" to listOf("(", "،"),
     "،" to listOf("،", "؛", "؟", "۔")
 )
 
@@ -250,10 +276,17 @@ fun KeyboardView(
     onCycleLanguage: () -> Unit = {},
     onArrowKey: (Int) -> Unit = {},
     onSwipePathFinished: (List<Offset>) -> Unit = {},
+    isUrduLayout: Boolean = false,
+    onVoiceClick: () -> Unit = {},
+    onKeyFeedback: ((KeySoundType) -> Unit)? = null,
     onFeedback: () -> Unit = {}
 ) {
-    var symbolPage by remember { mutableIntStateOf(0) } // 0 = letter rows, 1 = ?123, 2 = =\<
+    var symbolPage by remember { mutableIntStateOf(0) } // 0 = letter rows, 1 = 123, 2 = =\<
     val sharedScope = rememberCoroutineScope()
+    val effectiveIsUrdu = isUrduLayout || letterRows.firstOrNull()?.firstOrNull() == "ق"
+    val dispatchFeedback: (KeySoundType) -> Unit = { soundType ->
+        if (onKeyFeedback != null) onKeyFeedback(soundType) else onFeedback()
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -400,26 +433,28 @@ fun KeyboardView(
                     flowTrailColor = theme.flowTrail,
                     showBorders = showKeyBorders,
                     showHintSymbols = true,
-                    onPressDownFeedback = onFeedback,
+                    isUrduLayout = effectiveIsUrdu,
+                    onPressDownFeedback = { dispatchFeedback(KeySoundType.LETTER) },
                     onKeyTap = { ch ->
-                        val committed = if (shiftMode != ShiftMode.OFF) ch.uppercase() else ch
+                        val committed = if (!effectiveIsUrdu && shiftMode != ShiftMode.OFF) ch.uppercase() else ch
                         onKeyText(committed)
-                        if (shiftMode == ShiftMode.ONCE) {
+                        if (!effectiveIsUrdu && shiftMode == ShiftMode.ONCE) {
                             onShiftModeChange(ShiftMode.OFF)
                         }
                     },
                     onVariantSelected = { sym ->
-                        val committed = if (shiftMode != ShiftMode.OFF && sym.length == 1 && sym[0].isLetter()) {
+                        val committed = if (!effectiveIsUrdu && shiftMode != ShiftMode.OFF && sym.length == 1 && sym[0].isLetter()) {
                             sym.uppercase()
                         } else {
                             sym
                         }
                         onKeyText(committed)
-                        if (shiftMode == ShiftMode.ONCE && sym.length == 1 && sym[0].isLetter()) {
+                        if (!effectiveIsUrdu && shiftMode == ShiftMode.ONCE && sym.length == 1 && sym[0].isLetter()) {
                             onShiftModeChange(ShiftMode.OFF)
                         }
                     },
                     onShiftTap = {
+                        dispatchFeedback(KeySoundType.MODIFIER)
                         onShiftModeChange(
                             when (shiftMode) {
                                 ShiftMode.OFF -> ShiftMode.ONCE
@@ -429,20 +464,22 @@ fun KeyboardView(
                         )
                     },
                     onShiftLongPress = {
+                        dispatchFeedback(KeySoundType.LONG_PRESS)
                         onShiftModeChange(
                             if (shiftMode == ShiftMode.CAPS_LOCK) ShiftMode.OFF else ShiftMode.CAPS_LOCK
                         )
                     },
                     onBackspaceTap = onBackspace,
+                    onBackspaceFeedback = { dispatchFeedback(KeySoundType.BACKSPACE) },
                     onBackspaceWordRepeat = {
-                        onFeedback()
+                        dispatchFeedback(KeySoundType.BACKSPACE)
                         onBackspaceWord()
                     },
                     onSwipeFinished = { points ->
-                        onFeedback()
+                        dispatchFeedback(KeySoundType.SPACEBAR)
                         onSwipePathFinished(points)
                     },
-                    onLongPressFeedback = onFeedback
+                    onLongPressFeedback = { dispatchFeedback(KeySoundType.LONG_PRESS) }
                 )
             } else {
                 SpecialSymbolsGrid(
@@ -470,14 +507,14 @@ fun KeyboardView(
             }
         }
 
-        // Bottom Row: ?123/ABC | [Emoji] | , | Spacebar (Cursor Scrub / Language Swipe) | . | Enter
+        // Bottom Row: 123/ABC | [Emoji] | , (long-press Mic) | < Spacebar > | . (! , . ?) | Enter
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
             KeyboardKeyCap(
-                label = if (symbolPage == 0) "?123" else "ABC",
+                label = if (symbolPage == 0) "123" else "ABC",
                 hintLabel = null,
                 variants = emptyList(),
                 bgColor = specialKeyBg,
@@ -493,7 +530,7 @@ fun KeyboardView(
                     .weight(1.35f)
                     .height(keyRowHeight)
                     .testTag("kb_key_symbols"),
-                onPressDownFeedback = onFeedback,
+                onPressDownFeedback = { dispatchFeedback(KeySoundType.MODIFIER) },
                 onTap = { symbolPage = if (symbolPage == 0) 1 else 0 }
             )
 
@@ -505,7 +542,7 @@ fun KeyboardView(
                         .weight(0.95f)
                         .height(keyRowHeight)
                         .testTag("kb_key_emoji"),
-                    onPressDownFeedback = onFeedback,
+                    onPressDownFeedback = { dispatchFeedback(KeySoundType.MODIFIER) },
                     onTap = onOpenEmojiPanel
                 ) {
                     Icon(
@@ -517,13 +554,15 @@ fun KeyboardView(
                 }
             }
 
+            val commaGlyph = if (effectiveIsUrdu) "،" else ","
             KeyboardKeyCap(
-                label = ",",
+                label = commaGlyph,
                 hintLabel = null,
-                variants = LONG_PRESS_VARIANTS[","].orEmpty(),
+                topCenterIcon = Icons.Default.Mic,
+                variants = emptyList(),
                 bgColor = specialKeyBg,
                 textColor = theme.keyText,
-                hintColor = Color.Transparent,
+                hintColor = theme.keyText.copy(alpha = 0.56f),
                 accentColor = theme.accent,
                 popupBgColor = theme.barBg,
                 showBorder = showKeyBorders,
@@ -533,10 +572,10 @@ fun KeyboardView(
                     .weight(0.9f)
                     .height(keyRowHeight)
                     .testTag("kb_key_comma"),
-                onPressDownFeedback = onFeedback,
-                onTap = { onKeyText(",") },
-                onVariantSelected = { chosen -> onKeyText(chosen) },
-                onLongPressFeedback = onFeedback
+                onPressDownFeedback = { dispatchFeedback(KeySoundType.LETTER) },
+                onTap = { onKeyText(commaGlyph) },
+                onLongPressAction = onVoiceClick,
+                onLongPressFeedback = { dispatchFeedback(KeySoundType.LONG_PRESS) }
             )
 
             // Spacebar with active bilingual label, long-press cursor control & quick swipe language switch
@@ -545,7 +584,8 @@ fun KeyboardView(
             val latestArrow by rememberUpdatedState(onArrowKey)
             val latestSpaceTap by rememberUpdatedState(onSpace)
             val latestCycleLang by rememberUpdatedState(onCycleLanguage)
-            val latestFeedback by rememberUpdatedState(onFeedback)
+            val latestSpaceFeedback by rememberUpdatedState { dispatchFeedback(KeySoundType.SPACEBAR) }
+            val latestLongFeedback by rememberUpdatedState { dispatchFeedback(KeySoundType.LONG_PRESS) }
             var isCursorScrubbing by remember { mutableStateOf(false) }
 
             Box(
@@ -562,7 +602,7 @@ fun KeyboardView(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            latestFeedback()
+                            latestSpaceFeedback()
                             var prevX = down.position.x
                             var totalDx = 0f
                             var stepAccumulator = 0f
@@ -572,7 +612,7 @@ fun KeyboardView(
                                 if (latestCursorEnabled) {
                                     longPressActive = true
                                     isCursorScrubbing = true
-                                    latestFeedback()
+                                    latestLongFeedback()
                                 }
                             }
                             try {
@@ -667,10 +707,16 @@ fun KeyboardView(
                 }
             }
 
+            val periodVariants = if (effectiveIsUrdu) {
+                LONG_PRESS_VARIANTS["._ur"].orEmpty()
+            } else {
+                LONG_PRESS_VARIANTS["."].orEmpty()
+            }
             KeyboardKeyCap(
                 label = ".",
-                hintLabel = ",!?",
-                variants = LONG_PRESS_VARIANTS["."].orEmpty(),
+                hintLabel = if (effectiveIsUrdu) "؟!" else ",!?",
+                variants = periodVariants,
+                defaultVariantIndex = 2,
                 bgColor = specialKeyBg,
                 textColor = theme.keyText,
                 hintColor = theme.keyText.copy(alpha = 0.72f),
@@ -683,16 +729,16 @@ fun KeyboardView(
                     .weight(0.95f)
                     .height(keyRowHeight)
                     .testTag("kb_key_period"),
-                onPressDownFeedback = onFeedback,
+                onPressDownFeedback = { dispatchFeedback(KeySoundType.LETTER) },
                 onTap = { onKeyText(".") },
                 onVariantSelected = { chosen -> onKeyText(chosen) },
-                onLongPressFeedback = onFeedback
+                onLongPressFeedback = { dispatchFeedback(KeySoundType.LONG_PRESS) }
             )
 
             val latestEmojiOnEnter by rememberUpdatedState(emojiOnEnterKey)
             val latestOpenEmoji by rememberUpdatedState(onOpenEmojiPanel)
             val latestOnEnter by rememberUpdatedState(onEnter)
-            val latestEnterFeedback by rememberUpdatedState(onFeedback)
+            val latestEnterFeedback by rememberUpdatedState { dispatchFeedback(KeySoundType.ENTER) }
             var enterPressed by remember { mutableStateOf(false) }
 
             Box(
@@ -817,12 +863,14 @@ private fun QwertyRowsWithSwipeOverlay(
     flowTrailColor: Color,
     showBorders: Boolean,
     showHintSymbols: Boolean,
+    isUrduLayout: Boolean = false,
     onPressDownFeedback: () -> Unit,
     onKeyTap: (String) -> Unit,
     onVariantSelected: (String) -> Unit,
     onShiftTap: () -> Unit,
     onShiftLongPress: () -> Unit,
     onBackspaceTap: () -> Unit,
+    onBackspaceFeedback: () -> Unit = onPressDownFeedback,
     onBackspaceWordRepeat: () -> Unit,
     onSwipeFinished: (List<Offset>) -> Unit,
     onLongPressFeedback: () -> Unit
@@ -926,7 +974,7 @@ private fun QwertyRowsWithSwipeOverlay(
                     if (rowIdx == 1 && rowKeys.size <= 9) {
                         Spacer(Modifier.weight(0.45f))
                     }
-                    if (rowIdx == 2) {
+                    if (rowIdx == 2 && !isUrduLayout) {
                         FastTapIconKey(
                             bgColor = when (shiftMode) {
                                 ShiftMode.CAPS_LOCK -> accent.copy(alpha = 0.34f)
@@ -1018,7 +1066,7 @@ private fun QwertyRowsWithSwipeOverlay(
                             longPressDelayMs = longPressDelayMs,
                             quickDeleteEnabled = quickDeleteEnabled,
                             sharedScope = sharedScope,
-                            onPressDownFeedback = onPressDownFeedback,
+                            onPressDownFeedback = onBackspaceFeedback,
                             onSingleDelete = onBackspaceTap,
                             onWordDeleteRepeat = onBackspaceWordRepeat,
                             modifier = Modifier
@@ -1388,22 +1436,27 @@ private fun KeyboardKeyCap(
     longPressDelayMs: Int = 300,
     sharedScope: CoroutineScope? = null,
     showPressPreviewPopup: Boolean = true,
+    defaultVariantIndex: Int = 0,
+    topCenterIcon: ImageVector? = null,
     modifier: Modifier = Modifier,
     onPressDownFeedback: () -> Unit = {},
     onTap: () -> Unit,
     onVariantSelected: (String) -> Unit = {},
+    onLongPressAction: (() -> Unit)? = null,
     onLongPressFeedback: () -> Unit = {}
 ) {
     var isPressed by remember { mutableStateOf(false) }
     var showVariantsPopup by remember { mutableStateOf(false) }
-    var selectedVariantIdx by remember { mutableIntStateOf(0) }
+    var selectedVariantIdx by remember { mutableIntStateOf(defaultVariantIndex) }
     var keySize by remember { mutableStateOf(IntSize(48, 48)) }
 
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnVariantSelected by rememberUpdatedState(onVariantSelected)
+    val latestOnLongPressAction by rememberUpdatedState(onLongPressAction)
     val latestOnFeedback by rememberUpdatedState(onLongPressFeedback)
     val latestPressFeedback by rememberUpdatedState(onPressDownFeedback)
     val latestVariants by rememberUpdatedState(variants)
+    val latestDefaultVariantIdx by rememberUpdatedState(defaultVariantIndex)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
     val scope = sharedScope ?: rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1436,16 +1489,22 @@ private fun KeyboardKeyCap(
                     isPressed = true
                     latestPressFeedback()
                     showVariantsPopup = false
-                    selectedVariantIdx = 0
+                    selectedVariantIdx = latestDefaultVariantIdx.coerceIn(0, (latestVariants.size - 1).coerceAtLeast(0))
                     var abortedBySwipe = false
+                    var longActionTriggered = false
 
-                    val longPressJob = if (latestVariants.isNotEmpty()) {
+                    val longPressJob = if (latestVariants.isNotEmpty() || latestOnLongPressAction != null) {
                         scope.launch {
                             delay(latestDelay.toLong().coerceIn(40L, 500L))
                             if (!abortedBySwipe) {
                                 latestOnFeedback()
-                                selectedVariantIdx = 0
-                                showVariantsPopup = true
+                                if (latestVariants.isNotEmpty()) {
+                                    selectedVariantIdx = latestDefaultVariantIdx.coerceIn(0, (latestVariants.size - 1).coerceAtLeast(0))
+                                    showVariantsPopup = true
+                                } else {
+                                    longActionTriggered = true
+                                    latestOnLongPressAction?.invoke()
+                                }
                             }
                         }
                     } else null
@@ -1468,14 +1527,15 @@ private fun KeyboardKeyCap(
                                     isPressed = false
                                 }
                             } else {
-                                // Smooth 2D slide selection across multi-row symbol grid (up + right/left)
+                                // Smooth 2D slide selection across multi-row symbol grid (relative to default index on 1-row popup)
                                 val dx = change.position.x - downPos.x
                                 val dy = change.position.y - downPos.y
                                 val total = latestVariants.size
                                 val maxIdx = (total - 1).coerceAtLeast(0)
                                 val rowCount = ((total + 3) / 4).coerceAtLeast(1)
                                 if (rowCount == 1) {
-                                    selectedVariantIdx = (dx / cellWidthPx).roundToInt().coerceIn(0, maxIdx)
+                                    val baseIdx = latestDefaultVariantIdx.coerceIn(0, maxIdx)
+                                    selectedVariantIdx = (baseIdx + (dx / cellWidthPx).roundToInt()).coerceIn(0, maxIdx)
                                 } else {
                                     val col = (dx / cellWidthPx).roundToInt().coerceIn(0, 3)
                                     val upRow = ((-dy) / cellHeightPx).roundToInt().coerceIn(0, rowCount - 1)
@@ -1496,14 +1556,24 @@ private fun KeyboardKeyCap(
                         }
                     } else {
                         isPressed = false
-                        if (!abortedBySwipe) {
+                        if (!abortedBySwipe && !longActionTriggered) {
                             latestOnTap()
                         }
                     }
                 }
             }
     ) {
-        if (!hintLabel.isNullOrBlank()) {
+        if (topCenterIcon != null) {
+            Icon(
+                imageVector = topCenterIcon,
+                contentDescription = "Hold for voice input",
+                tint = hintColor,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 3.dp)
+                    .size(12.dp)
+            )
+        } else if (!hintLabel.isNullOrBlank()) {
             Text(
                 text = hintLabel,
                 color = hintColor,
@@ -1512,8 +1582,8 @@ private fun KeyboardKeyCap(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 1.dp, end = 3.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 1.dp)
             )
         }
         Text(
@@ -1524,7 +1594,7 @@ private fun KeyboardKeyCap(
             maxLines = 1,
             modifier = Modifier
                 .align(Alignment.Center)
-                .then(if (!hintLabel.isNullOrBlank()) Modifier.padding(top = 5.dp) else Modifier)
+                .then(if (!hintLabel.isNullOrBlank() || topCenterIcon != null) Modifier.padding(top = 6.dp) else Modifier)
         )
 
         // Note: Single-tap feedback uses zero-latency in-key highlight (above) instead of creating

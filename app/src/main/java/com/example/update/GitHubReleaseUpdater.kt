@@ -3,15 +3,22 @@ package com.example.update
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -19,6 +26,9 @@ import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 data class GitHubReleaseAssetDto(
@@ -79,6 +89,19 @@ data class LocalWhatsNewItem(
     val detail: String
 )
 
+data class ApkVerificationInfo(
+    val isValidArchive: Boolean,
+    val isMatchingPackage: Boolean,
+    val archivePackageName: String?,
+    val archiveVersionName: String?
+)
+
+sealed interface InstallLaunchResult {
+    data object Launched : InstallLaunchResult
+    data object NeedsPermission : InstallLaunchResult
+    data class Failed(val message: String) : InstallLaunchResult
+}
+
 object GitHubReleaseUpdater {
 
     val builtInWhatsNew: List<LocalWhatsNewItem> = listOf(
@@ -108,8 +131,10 @@ object GitHubReleaseUpdater {
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -199,6 +224,218 @@ object GitHubReleaseUpdater {
         return clean.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
     }
 
+    fun sanitizeApkFileName(rawName: String?): String {
+        val cleaned = rawName.orEmpty().replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+        val base = cleaned.ifBlank { "encodal-swiftkey-release.apk" }
+        return if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
+    }
+
+    fun getUpdatesDirectory(context: Context): File {
+        return File(context.cacheDir, "updates").apply { mkdirs() }
+    }
+
+    fun isValidApkHeaderBytes(header: ByteArray, length: Int): Boolean {
+        if (length < 4) return false
+        return header[0] == 0x50.toByte() && // 'P'
+            header[1] == 0x4B.toByte() &&    // 'K'
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+    }
+
+    fun isValidApkFile(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 4L) return false
+        return runCatching {
+            val header = ByteArray(4)
+            FileInputStream(file).use { input ->
+                val read = input.read(header)
+                isValidApkHeaderBytes(header, read)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun getExistingDownloadedApk(
+        context: Context,
+        apkFileName: String?,
+        expectedSizeBytes: Long = 0L
+    ): File? {
+        val safeName = sanitizeApkFileName(apkFileName)
+        val file = File(getUpdatesDirectory(context), safeName)
+        if (!file.exists() || !isValidApkFile(file)) return null
+        if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) return null
+        return file
+    }
+
+    suspend fun downloadApkInApp(
+        context: Context,
+        apkUrl: String,
+        apkFileName: String?,
+        expectedSizeBytes: Long = 0L,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val cleanUrl = apkUrl.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Update download URL must use HTTPS."))
+        }
+        val updatesDir = getUpdatesDirectory(context)
+        val safeName = sanitizeApkFileName(apkFileName)
+        val targetFile = File(updatesDir, safeName)
+        val partFile = File(updatesDir, "$safeName.part")
+
+        return@withContext try {
+            // Remove stale partial/old APKs before starting a fresh download
+            updatesDir.listFiles()?.forEach { existing ->
+                if (existing.name != partFile.name && existing.name != targetFile.name && existing.isFile) {
+                    runCatching { existing.delete() }
+                }
+            }
+            if (partFile.exists()) runCatching { partFile.delete() }
+
+            val request = Request.Builder()
+                .url(cleanUrl)
+                .header("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
+                .header("User-Agent", "EncodalSwiftKey-Android")
+                .build()
+
+            val call = okHttpClient.newCall(request)
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Download failed (HTTP ${response.code}). Please try again.")
+                    )
+                }
+                val body = response.body
+                    ?: return@withContext Result.failure(IllegalStateException("Empty APK response from server."))
+
+                val totalBytes = body.contentLength().takeIf { it > 0L } ?: expectedSizeBytes.coerceAtLeast(0L)
+                var downloaded = 0L
+                var lastReportedAtMs = 0L
+                val buffer = ByteArray(16 * 1024)
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportedAtMs >= 80L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                lastReportedAtMs = now
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+            }
+
+            if (!isValidApkFile(partFile)) {
+                runCatching { partFile.delete() }
+                return@withContext Result.failure(
+                    IllegalStateException("Downloaded file is not a valid Android APK package.")
+                )
+            }
+
+            if (targetFile.exists()) runCatching { targetFile.delete() }
+            if (!partFile.renameTo(targetFile)) {
+                partFile.copyTo(targetFile, overwrite = true)
+                runCatching { partFile.delete() }
+            }
+            Result.success(targetFile)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { partFile.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            Result.failure(e)
+        }
+    }
+
+    fun inspectDownloadedApk(context: Context, apkFile: File): ApkVerificationInfo {
+        if (!isValidApkFile(apkFile)) {
+            return ApkVerificationInfo(
+                isValidArchive = false,
+                isMatchingPackage = false,
+                archivePackageName = null,
+                archiveVersionName = null
+            )
+        }
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        }.getOrNull()
+
+        val archivePkg = pkgInfo?.packageName
+        val archiveVer = pkgInfo?.versionName
+        val matches = archivePkg == null || archivePkg == context.packageName
+        return ApkVerificationInfo(
+            isValidArchive = true,
+            isMatchingPackage = matches,
+            archivePackageName = archivePkg,
+            archiveVersionName = archiveVer
+        )
+    }
+
+    fun canInstallUnknownApps(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+    }
+
+    fun openInstallUnknownAppsSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    fun launchInAppApkInstaller(context: Context, apkFile: File): InstallLaunchResult {
+        if (!isValidApkFile(apkFile)) {
+            return InstallLaunchResult.Failed("Downloaded APK is missing or incomplete. Please download again.")
+        }
+        val check = inspectDownloadedApk(context, apkFile)
+        if (!check.isMatchingPackage) {
+            return InstallLaunchResult.Failed(
+                "Blocked install: this APK belongs to '${check.archivePackageName}', not Encodal SwiftKey."
+            )
+        }
+        if (!canInstallUnknownApps(context)) {
+            return InstallLaunchResult.NeedsPermission
+        }
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            InstallLaunchResult.Launched
+        }.getOrElse { err ->
+            InstallLaunchResult.Failed(err.localizedMessage ?: "Unable to start Android package installer.")
+        }
+    }
+
     fun downloadApkDirectly(
         context: Context,
         apkUrl: String,
@@ -207,8 +444,7 @@ object GitHubReleaseUpdater {
         return try {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                 ?: return Result.failure(IllegalStateException("DownloadManager unavailable on this device"))
-            val safeName = apkFileName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
-                .ifBlank { "encodal-swiftkey-release.apk" }
+            val safeName = sanitizeApkFileName(apkFileName)
             val request = DownloadManager.Request(Uri.parse(apkUrl))
                 .setTitle("Encodal SwiftKey ($safeName)")
                 .setDescription("Downloading release APK from GitHub")

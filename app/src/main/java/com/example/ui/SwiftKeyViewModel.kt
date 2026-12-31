@@ -127,6 +127,18 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         emptyList()
     )
 
+    val totalClipboardCount: StateFlow<Int> = localRepo.totalClipboardCount.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        0
+    )
+
+    val pinnedClipboardCount: StateFlow<Int> = localRepo.pinnedClipboardCount.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        0
+    )
+
     val aiCreations: StateFlow<List<SavedAiCreationEntity>> = localRepo.aiCreations.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -206,8 +218,13 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+    private val _apkDownloadState = MutableStateFlow<com.example.ui.components.ApkDownloadUiState>(
+        com.example.ui.components.ApkDownloadUiState.Idle
+    )
+    val apkDownloadState: StateFlow<com.example.ui.components.ApkDownloadUiState> = _apkDownloadState.asStateFlow()
     private val _showUpdateModal = MutableStateFlow(false)
     val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
+    private var apkDownloadJob: Job? = null
 
     private val _backupTransferState = MutableStateFlow<BackupTransferState>(BackupTransferState.Idle)
     val backupTransferState: StateFlow<BackupTransferState> = _backupTransferState.asStateFlow()
@@ -1246,10 +1263,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun setFeedbackTuning(
         hapticIntensityLevel: Int? = null,
         soundVolume: Float? = null,
-        longPressDelayMs: Int? = null
+        longPressDelayMs: Int? = null,
+        soundProfile: String? = null
     ) {
         viewModelScope.launch {
-            prefsRepo.setFeedbackTuning(hapticIntensityLevel, soundVolume, longPressDelayMs)
+            prefsRepo.setFeedbackTuning(hapticIntensityLevel, soundVolume, longPressDelayMs, soundProfile)
         }
     }
 
@@ -1529,9 +1547,137 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _updateCheckState.value = UpdateCheckUiState.Checking
             val res = GitHubReleaseUpdater.fetchLatestRelease(clean)
             _updateCheckState.value = res.fold(
-                onSuccess = { UpdateCheckUiState.Available(it) },
+                onSuccess = { release ->
+                    val existingApk = GitHubReleaseUpdater.getExistingDownloadedApk(
+                        context = appContext,
+                        apkFileName = release.apkAssetName,
+                        expectedSizeBytes = release.apkSizeBytes
+                    )
+                    if (existingApk != null && _apkDownloadState.value !is com.example.ui.components.ApkDownloadUiState.Downloading) {
+                        val check = GitHubReleaseUpdater.inspectDownloadedApk(appContext, existingApk)
+                        _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.ReadyToInstall(
+                            fileName = existingApk.name,
+                            filePath = existingApk.absolutePath,
+                            sizeBytes = existingApk.length(),
+                            isMatchingPackage = check.isMatchingPackage,
+                            archivePackageName = check.archivePackageName,
+                            archiveVersionName = check.archiveVersionName
+                        )
+                    } else if (_apkDownloadState.value !is com.example.ui.components.ApkDownloadUiState.Downloading) {
+                        _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Idle
+                    }
+                    UpdateCheckUiState.Available(release)
+                },
                 onFailure = { UpdateCheckUiState.Error(it.localizedMessage ?: "Failed to check GitHub releases") }
             )
+        }
+    }
+
+    fun startInAppApkDownload(release: com.example.update.ReleaseUpdateInfo, forceRedownload: Boolean = false) {
+        val url = release.apkDownloadUrl?.takeIf { it.isNotBlank() } ?: return
+        val fileName = GitHubReleaseUpdater.sanitizeApkFileName(release.apkAssetName)
+        if (!forceRedownload) {
+            val cached = GitHubReleaseUpdater.getExistingDownloadedApk(
+                context = appContext,
+                apkFileName = fileName,
+                expectedSizeBytes = release.apkSizeBytes
+            )
+            if (cached != null) {
+                val check = GitHubReleaseUpdater.inspectDownloadedApk(appContext, cached)
+                _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.ReadyToInstall(
+                    fileName = cached.name,
+                    filePath = cached.absolutePath,
+                    sizeBytes = cached.length(),
+                    isMatchingPackage = check.isMatchingPackage,
+                    archivePackageName = check.archivePackageName,
+                    archiveVersionName = check.archiveVersionName
+                )
+                return
+            }
+        }
+
+        apkDownloadJob?.cancel()
+        apkDownloadJob = viewModelScope.launch {
+            _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Downloading(
+                fileName = fileName,
+                bytesDownloaded = 0L,
+                totalBytes = release.apkSizeBytes
+            )
+            val result = GitHubReleaseUpdater.downloadApkInApp(
+                context = appContext,
+                apkUrl = url,
+                apkFileName = fileName,
+                expectedSizeBytes = release.apkSizeBytes,
+                onProgress = { down, total ->
+                    _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Downloading(
+                        fileName = fileName,
+                        bytesDownloaded = down,
+                        totalBytes = total
+                    )
+                }
+            )
+            _apkDownloadState.value = result.fold(
+                onSuccess = { file ->
+                    val check = GitHubReleaseUpdater.inspectDownloadedApk(appContext, file)
+                    com.example.ui.components.ApkDownloadUiState.ReadyToInstall(
+                        fileName = file.name,
+                        filePath = file.absolutePath,
+                        sizeBytes = file.length(),
+                        isMatchingPackage = check.isMatchingPackage,
+                        archivePackageName = check.archivePackageName,
+                        archiveVersionName = check.archiveVersionName
+                    )
+                },
+                onFailure = { err ->
+                    com.example.ui.components.ApkDownloadUiState.Error(
+                        err.localizedMessage ?: "Failed to download update inside the app."
+                    )
+                }
+            )
+        }
+    }
+
+    fun cancelInAppApkDownload() {
+        apkDownloadJob?.cancel()
+        apkDownloadJob = null
+        _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Idle
+    }
+
+    fun installDownloadedApk(filePath: String) {
+        val apkFile = java.io.File(filePath)
+        when (val res = GitHubReleaseUpdater.launchInAppApkInstaller(appContext, apkFile)) {
+            is com.example.update.InstallLaunchResult.Launched -> Unit
+            is com.example.update.InstallLaunchResult.NeedsPermission -> {
+                _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.NeedsInstallPermission(
+                    fileName = apkFile.name,
+                    filePath = apkFile.absolutePath
+                )
+            }
+            is com.example.update.InstallLaunchResult.Failed -> {
+                _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Error(res.message)
+            }
+        }
+    }
+
+    fun onResumeCheckInstallPermission() {
+        val pending = _apkDownloadState.value as? com.example.ui.components.ApkDownloadUiState.NeedsInstallPermission
+            ?: return
+        val file = java.io.File(pending.filePath)
+        if (!file.exists()) {
+            _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Idle
+            return
+        }
+        val check = GitHubReleaseUpdater.inspectDownloadedApk(appContext, file)
+        _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.ReadyToInstall(
+            fileName = file.name,
+            filePath = file.absolutePath,
+            sizeBytes = file.length(),
+            isMatchingPackage = check.isMatchingPackage,
+            archivePackageName = check.archivePackageName,
+            archiveVersionName = check.archiveVersionName
+        )
+        if (GitHubReleaseUpdater.canInstallUnknownApps(appContext)) {
+            installDownloadedApk(file.absolutePath)
         }
     }
 

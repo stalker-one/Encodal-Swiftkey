@@ -169,11 +169,19 @@ class SwiftKeyCloudRepository(
         }
     }
 
+    data class SyncBatchSummary(
+        val wordsWritten: Int,
+        val wordsTotal: Int,
+        val clipsWritten: Int,
+        val clipsTotal: Int
+    )
+
     suspend fun syncAllBatch(
         prefs: KeyboardPreferences,
         words: List<LearnedWordEntity>,
-        clips: List<ClipboardItemEntity>
-    ): Result<Unit> {
+        clips: List<ClipboardItemEntity>,
+        onProgress: (String) -> Unit = {}
+    ): Result<SyncBatchSummary> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batch_sync"
         return try {
             val uid = requireUserId()
@@ -183,69 +191,79 @@ class SwiftKeyCloudRepository(
             val wordsCol = userDoc.collection("learned_words")
             val clipsCol = userDoc.collection("clipboard_clips")
 
-            // Check existing docs first so creates include `createdAt` and updates preserve immutable `createdAt`.
-            val (profileExists, existingWordIds, existingClipIds) = coroutineScope {
+            onProgress("Checking cloud backup...")
+            val (profileExists, existingWordsById, existingClipsById) = coroutineScope {
                 val pDeferred = async {
                     profileRef.get().await().exists()
                 }
                 val wDeferred = async {
-                    wordsCol.get().await().documents
-                        .mapTo(HashSet()) { it.id }
+                    wordsCol.get().await().documents.associate { doc ->
+                        val w = doc.getString("word").orEmpty()
+                        val freq = doc.getLong("frequency") ?: 1L
+                        val lang = doc.getString("languageCode").orEmpty()
+                        doc.id to Triple(w, freq, lang)
+                    }
                 }
                 val cDeferred = async {
-                    clipsCol.get().await().documents
-                        .mapTo(HashSet()) { it.id }
+                    clipsCol.get().await().documents.associate { doc ->
+                        val text = doc.getString("text").orEmpty()
+                        val pinned = doc.getBoolean("pinned") ?: false
+                        doc.id to (text to pinned)
+                    }
                 }
                 Triple(pDeferred.await(), wDeferred.await(), cDeferred.await())
             }
 
-            val batch = db.batch()
-
+            // Prepare profile update first
             val safeTheme = if (prefs.activeThemeId == "custom_photo") "swiftkey_cobalt" else prefs.activeThemeId.trim().take(100).ifBlank { "swiftkey_cobalt" }
             val safeLangs = prefs.activeLanguageCodes.map { it.trim() }.filter { it.length in 2..40 }.distinct().take(5).ifEmpty { listOf("en_us") }
             val safeCurLang = prefs.currentLanguageCode.trim().takeIf { it in safeLangs } ?: safeLangs.first()
             val safeLayout = runCatching { KeyboardLayoutMode.valueOf(prefs.layoutMode.name).name }.getOrDefault("STANDARD")
             val safeHeight = prefs.heightScale.toDouble().coerceIn(0.5, 2.0)
 
-            if (profileExists) {
-                batch.update(
-                    profileRef,
-                    mapOf(
-                        "activeThemeId" to safeTheme,
-                        "activeLanguageCodes" to safeLangs,
-                        "currentLanguageCode" to safeCurLang,
-                        "heightScale" to safeHeight,
-                        "layoutMode" to safeLayout,
-                        "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
-                        "autoCorrectEnabled" to prefs.autoCorrectEnabled,
-                        "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
-                        "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
-                        "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val pendingOps = ArrayList<((com.google.firebase.firestore.WriteBatch) -> Unit)>(words.size + clips.size + 1)
+            pendingOps.add { batch ->
+                if (profileExists) {
+                    batch.update(
+                        profileRef,
+                        mapOf(
+                            "activeThemeId" to safeTheme,
+                            "activeLanguageCodes" to safeLangs,
+                            "currentLanguageCode" to safeCurLang,
+                            "heightScale" to safeHeight,
+                            "layoutMode" to safeLayout,
+                            "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
+                            "autoCorrectEnabled" to prefs.autoCorrectEnabled,
+                            "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
+                            "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
+                            "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-            } else {
-                batch.set(
-                    profileRef,
-                    mapOf(
-                        "userId" to uid,
-                        "activeThemeId" to safeTheme,
-                        "activeLanguageCodes" to safeLangs,
-                        "currentLanguageCode" to safeCurLang,
-                        "heightScale" to safeHeight,
-                        "layoutMode" to safeLayout,
-                        "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
-                        "autoCorrectEnabled" to prefs.autoCorrectEnabled,
-                        "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
-                        "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
-                        "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                } else {
+                    batch.set(
+                        profileRef,
+                        mapOf(
+                            "userId" to uid,
+                            "activeThemeId" to safeTheme,
+                            "activeLanguageCodes" to safeLangs,
+                            "currentLanguageCode" to safeCurLang,
+                            "heightScale" to safeHeight,
+                            "layoutMode" to safeLayout,
+                            "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
+                            "autoCorrectEnabled" to prefs.autoCorrectEnabled,
+                            "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
+                            "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
+                            "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
             }
 
-            words
+            // Prepare ALL words (skip unchanged docs so subsequent backups are near-instant!)
+            val uniqueWords = words
                 .mapNotNull { entity ->
                     val cleanWord = entity.word.trim().take(80)
                     if (cleanWord.isEmpty()) return@mapNotNull null
@@ -254,12 +272,19 @@ class SwiftKeyCloudRepository(
                     Triple(docId, safeLang, entity to cleanWord)
                 }
                 .distinctBy { it.first }
-                .take(100)
-                .forEach { (docId, safeLang, pair) ->
-                    val (entity, cleanWord) = pair
-                    val freq = entity.frequency.coerceIn(1, 1_000_000).toLong()
-                    val ref = wordsCol.document(docId)
-                    if (docId in existingWordIds) {
+
+            var wordsWritten = 0
+            uniqueWords.forEach { (docId, safeLang, pair) ->
+                val (entity, cleanWord) = pair
+                val freq = entity.frequency.coerceIn(1, 1_000_000).toLong()
+                val existing = existingWordsById[docId]
+                if (existing != null && existing.first == cleanWord && existing.second == freq && existing.third == safeLang) {
+                    return@forEach
+                }
+                wordsWritten++
+                val ref = wordsCol.document(docId)
+                pendingOps.add { batch ->
+                    if (existing != null) {
                         batch.update(
                             ref,
                             mapOf(
@@ -285,18 +310,27 @@ class SwiftKeyCloudRepository(
                         )
                     }
                 }
+            }
 
-            clips
+            // Prepare ALL clips (skip unchanged docs)
+            val uniqueClips = clips
                 .mapNotNull { clip ->
                     val cleanText = clip.text.trim().take(2000)
                     if (cleanText.isEmpty()) return@mapNotNull null
                     Triple(clipDocIdForText(cleanText), cleanText, clip.isPinned)
                 }
                 .distinctBy { it.first }
-                .take(50)
-                .forEach { (docId, cleanText, isPinned) ->
-                    val ref = clipsCol.document(docId)
-                    if (docId in existingClipIds) {
+
+            var clipsWritten = 0
+            uniqueClips.forEach { (docId, cleanText, isPinned) ->
+                val existing = existingClipsById[docId]
+                if (existing != null && existing.first == cleanText && existing.second == isPinned) {
+                    return@forEach
+                }
+                clipsWritten++
+                val ref = clipsCol.document(docId)
+                pendingOps.add { batch ->
+                    if (existing != null) {
                         batch.update(
                             ref,
                             mapOf(
@@ -318,9 +352,29 @@ class SwiftKeyCloudRepository(
                         )
                     }
                 }
+            }
 
-            batch.commit().await()
-            Result.success(Unit)
+            // Commit in safe chunks of 350 operations (well below Firestore's 500-op hard limit)
+            val chunks = pendingOps.chunked(350)
+            var doneOps = 0
+            chunks.forEachIndexed { idx, chunk ->
+                val batch = db.batch()
+                chunk.forEach { op -> op(batch) }
+                batch.commit().await()
+                doneOps += chunk.size
+                if (chunks.size > 1) {
+                    onProgress("Syncing batch ${idx + 1}/${chunks.size} ($doneOps/${pendingOps.size})...")
+                }
+            }
+
+            Result.success(
+                SyncBatchSummary(
+                    wordsWritten = wordsWritten,
+                    wordsTotal = uniqueWords.size,
+                    clipsWritten = clipsWritten,
+                    clipsTotal = uniqueClips.size
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

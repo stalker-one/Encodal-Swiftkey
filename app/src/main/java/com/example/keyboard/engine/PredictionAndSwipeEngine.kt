@@ -97,7 +97,10 @@ class PredictionAndSwipeEngine(
             "grammar", "sentence", "spelling", "address", "different", "important", "imagine", "available", "recommend", "experience",
             "remember", "question", "answer", "through", "though", "thought", "enough", "almost", "they're", "cannot",
             "didn't", "doesn't", "wasn't", "weren't", "isn't", "aren't", "don't", "can't", "won't", "i'm", "i've", "i'll",
-            "that's", "what's", "let's", "it's", "he's", "she's", "we're", "they've", "messages", "received", "corrected", "explanation"
+            "that's", "what's", "let's", "it's", "he's", "she's", "we're", "they've", "messages", "received", "corrected", "explanation",
+            "positive", "possible", "possibly", "position", "post", "poster", "posted", "posting", "power", "point", "popular", "problem",
+            "program", "progress", "profile", "promise", "protect", "public", "person", "personal", "picture", "present", "pretty", "price",
+            "print", "privacy", "private", "process", "produce", "product", "provide", "purpose", "plan", "plans", "place", "please"
         ).distinct(),
         "es" to listOf(
             "hola", "buenos", "días", "gracias", "por", "favor", "cómo", "estás", "bien", "que", "para",
@@ -758,9 +761,9 @@ class PredictionAndSwipeEngine(
                 listOf("ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ")
             )
             KeyboardLayoutScript.URDU -> listOf(
-                listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ہ", "خ", "ح", "ج", "پ"),
-                listOf("ش", "س", "ی", "ب", "ل", "ا", "ت", "ن", "م", "ک", "گ"),
-                listOf("ط", "ظ", "ز", "ڑ", "ذ", "ڈ", "چ", "ں", "و", "ے")
+                listOf("ق", "و", "ع", "ر", "ت", "ے", "ء", "ی", "ہ", "پ"),
+                listOf("ا", "س", "د", "ف", "گ", "ھ", "ج", "ک", "ل"),
+                listOf(";", "-", "ز", "ش", "چ", "ط", "ب", "ن", "م")
             )
             KeyboardLayoutScript.CYRILLIC -> listOf(
                 listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
@@ -1047,10 +1050,21 @@ class PredictionAndSwipeEngine(
         } else {
             merged.getOrElse(2) { "Hey" }
         }
+        val deduped = ArrayList<String>(3)
+        for (item in listOf(merged.getOrElse(1) { "The" }, merged.getOrElse(0) { "I" }, rightSlot)) {
+            if (item.isNotBlank() && deduped.none { it.equals(item, ignoreCase = true) }) {
+                deduped.add(item)
+            }
+        }
+        val finalCenter = deduped.getOrElse(1) { merged.getOrElse(0) { "I" } }
+        val finalLeft = deduped.getOrElse(0) { "" }.takeUnless { it.equals(finalCenter, ignoreCase = true) }.orEmpty()
+        val finalRight = deduped.getOrElse(2) { "" }
+            .takeUnless { it.equals(finalCenter, ignoreCase = true) || it.equals(finalLeft, ignoreCase = true) }
+            .orEmpty()
         return PredictionResult(
-            left = merged.getOrElse(1) { "The" },
-            center = merged.getOrElse(0) { "I" },
-            right = rightSlot,
+            left = finalLeft,
+            center = finalCenter,
+            right = finalRight,
             emojiHint = emojiHint,
             isAutocorrectCenter = false,
             isActivelyTyping = false
@@ -1194,45 +1208,69 @@ class PredictionAndSwipeEngine(
 
         val preferTranslitCenter = translitCandidates.isNotEmpty() && exactPrimaryMatch == null
 
-        val center = when {
-            preferTranslitCenter -> translitCandidates.first()
-            typoFix != null && exactMatch == null && autoCorrectEnabled -> preserveCase(token, typoFix)
-            exactMatch != null -> preserveCase(token, exactMatch)
-            autoCorrectEnabled && candidates.isNotEmpty() -> preserveCase(token, candidates.first())
-            else -> token
+        // Build strictly unique completions (never repeat the same word across two columns)
+        val completionPool = ArrayList<String>(12)
+        fun addCompletion(raw: String?) {
+            if (raw.isNullOrBlank() || isBlocked(raw)) return
+            val cased = if (translitCandidates.any { it.equals(raw, ignoreCase = true) }) raw else preserveCase(token, raw)
+            if (completionPool.none { it.equals(cased, ignoreCase = true) }) {
+                completionPool.add(cased)
+            }
         }
+        candidates.forEach(::addCompletion)
+        bilingualMatches.forEach(::addCompletion)
+        translitCandidates.forEach(::addCompletion)
+
+        // Longer prefix completions (e.g. typing "Pos" -> "Positive", "Possible", "Position")
+        val longerCompletions = completionPool.filter {
+            !it.equals(token, ignoreCase = true) && it.startsWith(lower, ignoreCase = true)
+        }
+        val otherSuggestions = completionPool.filter {
+            !it.equals(token, ignoreCase = true) && !it.startsWith(lower, ignoreCase = true)
+        }
+
+        val used = HashSet<String>(4)
+        fun claim(word: String?): String? {
+            if (word.isNullOrBlank()) return null
+            return if (used.add(word.lowercase())) word else null
+        }
+
+        val center = when {
+            preferTranslitCenter -> claim(translitCandidates.first())
+            typoFix != null && exactMatch == null && autoCorrectEnabled -> claim(preserveCase(token, typoFix))
+            exactMatch != null -> claim(preserveCase(token, exactMatch))
+            autoCorrectEnabled && longerCompletions.isNotEmpty() -> claim(longerCompletions.first())
+            autoCorrectEnabled && otherSuggestions.isNotEmpty() -> claim(otherSuggestions.first())
+            else -> claim(token)
+        } ?: claim(token) ?: token
 
         val secondarySuggestion = bilingualMatches.firstOrNull { !it.equals(center, ignoreCase = true) }
             ?: translitCandidates.firstOrNull { !it.equals(center, ignoreCase = true) }
 
-        val left = when {
-            preferTranslitCenter -> translitCandidates.getOrNull(1)
-                ?.takeIf { !it.equals(center, ignoreCase = true) }
-                ?: candidates.firstOrNull {
-                    !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
-                }?.let { preserveCase(token, it) }
-                ?: token
-            exactMatch != null -> candidates.firstOrNull {
-                !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
-            }?.let { preserveCase(token, it) } ?: token
-            candidates.isEmpty() -> token
-            else -> candidates.firstOrNull {
-                !it.equals(center, ignoreCase = true) && !it.equals(secondarySuggestion, ignoreCase = true)
-            }?.let { preserveCase(token, it) } ?: token
-        }
+        val reservedRight = claim(secondarySuggestion?.takeIf { it.lowercase() !in used })
 
-        val right = secondarySuggestion
-            ?: candidates.firstOrNull {
-                !it.equals(center, ignoreCase = true) && !it.equals(left, ignoreCase = true)
-            }?.let { preserveCase(token, it) }
-            ?: if (preferTranslitCenter) token else candidates.getOrElse(2) { token }
+        val left = when {
+            !center.equals(token, ignoreCase = true) -> claim(token)
+            else -> claim(longerCompletions.firstOrNull { it.lowercase() !in used })
+                ?: claim(otherSuggestions.firstOrNull { it.lowercase() !in used })
+                ?: ""
+        } ?: ""
+
+        val right = reservedRight
+            ?: claim(longerCompletions.firstOrNull { it.lowercase() !in used })
+            ?: claim(otherSuggestions.firstOrNull { it.lowercase() !in used })
+            ?: ""
+
+        // Guard: if exact token is in center and we found a better longer match for left, swap nicely
+        val resolvedLeft = if (left.isNotBlank() && left.equals(center, ignoreCase = true)) "" else left
+        val resolvedRight = if (right.isNotBlank() && (right.equals(center, ignoreCase = true) || right.equals(resolvedLeft, ignoreCase = true))) "" else right
 
         val emojiHint = suggestEmoji(lower)
         val matchedShortcut = shortcutCache[lower]
         return PredictionResult(
-            left = left,
+            left = resolvedLeft,
             center = center,
-            right = right,
+            right = resolvedRight,
             emojiHint = emojiHint,
             isAutocorrectCenter = (autoCorrectEnabled || preferTranslitCenter) && !center.equals(token, ignoreCase = true),
             shortcutTrigger = if (matchedShortcut != null) token else null,

@@ -258,6 +258,7 @@ private fun EncodalSwiftKeyApp(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
     var launchHomeInResizeMode by remember { mutableStateOf(false) }
     var pendingSettingsSection by remember { mutableStateOf(initialSection) }
 
@@ -411,7 +412,13 @@ private fun EncodalSwiftKeyApp(
             AppUpdateModal(
                 configuredRepoSlug = prefs.githubRepoSlug,
                 updateState = updateCheckState,
+                apkDownloadState = apkDownloadState,
                 onSaveAndCheckRepo = viewModel::checkForGitHubUpdate,
+                onStartInAppDownload = { release -> viewModel.startInAppApkDownload(release, forceRedownload = false) },
+                onCancelDownload = viewModel::cancelInAppApkDownload,
+                onInstallDownloadedApk = viewModel::installDownloadedApk,
+                onRedownloadApk = { release -> viewModel.startInAppApkDownload(release, forceRedownload = true) },
+                onResumeCheckInstallPermission = viewModel::onResumeCheckInstallPermission,
                 onDismiss = viewModel::dismissUpdateModal,
                 onShowSnackbar = ::showMessage
             )

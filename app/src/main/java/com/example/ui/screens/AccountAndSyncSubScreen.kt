@@ -183,6 +183,7 @@ internal fun AccountAndSyncSubScreen(
 
     val cloudSyncState = cloudSyncViewModel?.syncState?.collectAsStateWithLifecycle()?.value
     val cloudSyncMessage = cloudSyncViewModel?.syncMessage?.collectAsStateWithLifecycle()?.value
+    val syncProgressLabel = cloudSyncViewModel?.syncProgressLabel?.collectAsStateWithLifecycle()?.value
     val isSyncing = cloudSyncViewModel?.isSyncing?.collectAsStateWithLifecycle()?.value ?: false
     val cloudSnapshot = (cloudSyncState as? CloudUiState.Success)?.data
 
@@ -461,9 +462,15 @@ internal fun AccountAndSyncSubScreen(
                     )
                 }
 
+                val cloudWordsCount = cloudSnapshot?.cloudWords?.size
+                val cloudClipsCount = cloudSnapshot?.cloudClips?.size
                 ModernSettingSwitchRow(
                     title = "Typing & word predictions",
-                    subtitle = "Sync your personalized predictions and $learnedWordsCount learnt words",
+                    subtitle = if (cloudWordsCount != null) {
+                        "$learnedWordsCount learnt words • $cloudWordsCount in cloud"
+                    } else {
+                        "Sync your personalized predictions and $learnedWordsCount learnt words"
+                    },
                     checked = syncPredictionsBackup,
                     testTagName = "backup_predictions_toggle",
                     onCheckedChange = onTogglePredictionsBackup
@@ -473,7 +480,11 @@ internal fun AccountAndSyncSubScreen(
 
                 ModernSettingSwitchRow(
                     title = "Pinned clips and shortcuts",
-                    subtitle = "Sync $pinnedClipsCount pinned clips and $shortcutsCount shortcuts",
+                    subtitle = if (cloudClipsCount != null) {
+                        "$pinnedClipsCount pinned • $totalClipsCount total clips ($cloudClipsCount in cloud) • $shortcutsCount shortcuts"
+                    } else {
+                        "Sync $pinnedClipsCount pinned clips • $shortcutsCount shortcuts • $totalClipsCount total clips"
+                    },
                     checked = syncPinnedAndShortcutsBackup,
                     testTagName = "backup_pinned_clips_toggle",
                     onCheckedChange = onTogglePinnedAndShortcutsBackup
@@ -507,7 +518,7 @@ internal fun AccountAndSyncSubScreen(
                         .testTag("backup_now_row")
                 ) {
                     Text(
-                        text = if (isSyncing) "Backing up..." else "Back up now",
+                        text = if (isSyncing) (syncProgressLabel ?: "Backing up...") else "Back up now",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         color = if (cloudSyncViewModel != null) {
@@ -515,6 +526,8 @@ internal fun AccountAndSyncSubScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (isSyncing) {

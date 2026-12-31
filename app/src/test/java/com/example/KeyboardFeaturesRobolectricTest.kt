@@ -185,7 +185,7 @@ class KeyboardFeaturesRobolectricTest {
         assertTrue(flat.contains("پ"))
         assertTrue(flat.contains("چ"))
         assertTrue(flat.contains("گ"))
-        assertTrue(flat.contains("ں"))
+        assertTrue(flat.contains("ن"))
         assertTrue(flat.contains("ے"))
     }
 
@@ -544,5 +544,100 @@ class KeyboardFeaturesRobolectricTest {
         )
         assertEquals(1, clipPinUpgraded)
     }
+
+    @Test
+    fun predictFast_returnsUniqueColumnsWithoutDuplicatesForPos() {
+        val result = engine.predictFast(
+            currentToken = "Pos",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = true
+        )
+        val nonBlank = listOf(result.left, result.center, result.right).filter { it.isNotBlank() }
+        val distinctLower = nonBlank.map { it.lowercase() }.toSet()
+        assertEquals("Expected unique prediction columns, got $nonBlank", nonBlank.size, distinctLower.size)
+        assertTrue(
+            "Expected Positive/Possible completion in $nonBlank",
+            nonBlank.any { it.equals("Positive", ignoreCase = true) || it.equals("Possible", ignoreCase = true) }
+        )
+    }
+
+    @Test
+    fun urduLayoutRows_matchReferenceKeyboard() {
+        val rows = engine.getLayoutRows(
+            script = com.example.keyboard.model.KeyboardLayoutScript.URDU,
+            preset = com.example.data.prefs.KeyRowPreset.AUTO
+        )
+        assertEquals(
+            listOf(
+                listOf("ق", "و", "ع", "ر", "ت", "ے", "ء", "ی", "ہ", "پ"),
+                listOf("ا", "س", "د", "ف", "گ", "ھ", "ج", "ک", "ل"),
+                listOf(";", "-", "ز", "ش", "چ", "ط", "ب", "ن", "م")
+            ),
+            rows
+        )
+    }
+
+    @Test
+    fun mechanicalKeyFeedbackEngine_synthesizesValidWavForAllProfilesAndTypes() {
+        for (profile in com.example.keyboard.audio.KeySoundProfile.entries) {
+            for (type in com.example.keyboard.audio.KeySoundType.entries) {
+                val wav = com.example.keyboard.audio.MechanicalKeyFeedbackEngine.synthesizeKeyWavBytes(profile, type)
+                assertTrue("WAV too short for $profile/$type", wav.size > 44)
+                assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+                assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+            }
+        }
+    }
+
+    @Test
+    fun preferencesRepository_persistsMechanicalSoundProfile() = runTest {
+        val prefsRepo = KeyboardPreferencesRepository(context)
+        prefsRepo.setFeedbackTuning(soundProfile = "clicky")
+        assertEquals("clicky", prefsRepo.preferences.first().soundProfile)
+        prefsRepo.setFeedbackTuning(soundProfile = "soft")
+        assertEquals("soft", prefsRepo.preferences.first().soundProfile)
+    }
+
+    @Test
+    fun gitHubReleaseUpdater_validatesApkHeaderSanitizesNameAndFindsCachedApk() {
+        assertEquals("encodal-swiftkey-release.apk", com.example.update.GitHubReleaseUpdater.sanitizeApkFileName(""))
+        assertEquals("Encodal_v2.apk", com.example.update.GitHubReleaseUpdater.sanitizeApkFileName("Encodal v2"))
+        assertEquals("app-release.apk", com.example.update.GitHubReleaseUpdater.sanitizeApkFileName("app-release.apk"))
+
+        assertTrue(
+            com.example.update.GitHubReleaseUpdater.isValidApkHeaderBytes(
+                byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+                4
+            )
+        )
+        assertFalse(
+            com.example.update.GitHubReleaseUpdater.isValidApkHeaderBytes(
+                "<!DO".toByteArray(),
+                4
+            )
+        )
+
+        val updatesDir = com.example.update.GitHubReleaseUpdater.getUpdatesDirectory(context)
+        val cachedApk = java.io.File(updatesDir, "test-update.apk")
+        cachedApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02))
+        org.junit.Assert.assertNotNull(
+            com.example.update.GitHubReleaseUpdater.getExistingDownloadedApk(
+                context = context,
+                apkFileName = "test-update.apk",
+                expectedSizeBytes = 6L
+            )
+        )
+        assertNull(
+            com.example.update.GitHubReleaseUpdater.getExistingDownloadedApk(
+                context = context,
+                apkFileName = "test-update.apk",
+                expectedSizeBytes = 999L
+            )
+        )
+        cachedApk.delete()
+    }
 }
+
+
 
