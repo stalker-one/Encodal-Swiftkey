@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.Spellcheck
@@ -605,6 +606,19 @@ internal fun RichInputSubScreen(
                     onShowSnackbar("Cleared learned dictionary")
                 }
             )
+
+            SettingsCategoryHeader("Voice Dictation")
+            SettingsGroupSurface {
+                ModernSettingSwitchRow(
+                    title = "Rambler Smart Voice Typing",
+                    subtitle = "Removes filler words (uh, um), handles mid-sentence corrections, and locks dictation to your active keyboard language",
+                    checked = prefs.ramblerVoiceEnabled,
+                    icon = Icons.Default.Mic,
+                    tintColor = SwiftKeyCobalt,
+                    testTagName = "settings_rambler_voice_toggle",
+                    onCheckedChange = { viewModel.setRamblerVoiceEnabled(it) }
+                )
+            }
 
             SettingsCategoryHeader("Productivity Toolbar")
             SettingsGroupSurface {

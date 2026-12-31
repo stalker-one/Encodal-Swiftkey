@@ -106,6 +106,66 @@ object KeyboardThemeCatalog {
             flowTrail = Color(0xFFFFEA00),
             barBg = Color(0xFF000000),
             isDark = true
+        ),
+        KeyboardThemeSpec(
+            id = "amoled_pure_black",
+            name = "AMOLED Pure Black",
+            category = ThemeCategory.CONTRAST,
+            bgStart = Color(0xFF000000),
+            bgEnd = Color(0xFF000000),
+            keyBg = Color(0xFF14161A),
+            specialKeyBg = Color(0xFF0D1117),
+            keyText = Color(0xFFF8FAFC),
+            specialKeyText = Color(0xFF60A5FA),
+            accent = Color(0xFF38BDF8),
+            flowTrail = Color(0xFF00E5FF),
+            barBg = Color(0xFF000000),
+            isDark = true
+        ),
+        KeyboardThemeSpec(
+            id = "expressive_blush_lilac",
+            name = "Blush Lilac",
+            category = ThemeCategory.PASTEL,
+            bgStart = Color(0xFFF9ECF7),
+            bgEnd = Color(0xFFF1E3FA),
+            keyBg = Color(0xFFFFFFFF),
+            specialKeyBg = Color(0xFFE7D0F5),
+            keyText = Color(0xFF2B133D),
+            specialKeyText = Color(0xFF7E22CE),
+            accent = Color(0xFF7E22CE),
+            flowTrail = Color(0xFFA855F7),
+            barBg = Color(0xFFFCF4FB),
+            isDark = false
+        ),
+        KeyboardThemeSpec(
+            id = "expressive_sunset_peach",
+            name = "Sunset Peach",
+            category = ThemeCategory.GRADIENT,
+            bgStart = Color(0xFFFFF1E6),
+            bgEnd = Color(0xFFFFDEC2),
+            keyBg = Color(0xFFFFFFFF),
+            specialKeyBg = Color(0xFFFAD1AF),
+            keyText = Color(0xFF3A1A0B),
+            specialKeyText = Color(0xFFC2410C),
+            accent = Color(0xFFEA580C),
+            flowTrail = Color(0xFFF97316),
+            barBg = Color(0xFFFFF7F0),
+            isDark = false
+        ),
+        KeyboardThemeSpec(
+            id = "expressive_fresh_mint",
+            name = "Fresh Mint",
+            category = ThemeCategory.NATURE,
+            bgStart = Color(0xFFE8F7F0),
+            bgEnd = Color(0xFFD2EFE2),
+            keyBg = Color(0xFFFFFFFF),
+            specialKeyBg = Color(0xFFB7E4CF),
+            keyText = Color(0xFF0C2B1E),
+            specialKeyText = Color(0xFF047857),
+            accent = Color(0xFF059669),
+            flowTrail = Color(0xFF10B981),
+            barBg = Color(0xFFF2FBF7),
+            isDark = false
         )
     )
 
@@ -255,6 +315,15 @@ object KeyboardThemeCatalog {
 
     fun getById(id: String): KeyboardThemeSpec {
         return allThemes.firstOrNull { it.id == id } ?: curatedThemes.first()
+    }
+
+    fun applyAmoledOverride(theme: KeyboardThemeSpec, enabled: Boolean): KeyboardThemeSpec {
+        if (!enabled || !theme.isDark) return theme
+        return theme.copy(
+            bgStart = Color(0xFF000000),
+            bgEnd = Color(0xFF000000),
+            barBg = Color(0xFF000000)
+        )
     }
 
     private fun isLightColor(c: Color): Boolean {

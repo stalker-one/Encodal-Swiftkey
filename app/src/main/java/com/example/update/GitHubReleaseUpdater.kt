@@ -270,7 +270,8 @@ object GitHubReleaseUpdater {
         apkUrl: String,
         apkFileName: String?,
         expectedSizeBytes: Long = 0L,
-        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onSpeedProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val cleanUrl = apkUrl.trim()
         if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
@@ -308,7 +309,10 @@ object GitHubReleaseUpdater {
 
                 val totalBytes = body.contentLength().takeIf { it > 0L } ?: expectedSizeBytes.coerceAtLeast(0L)
                 var downloaded = 0L
-                var lastReportedAtMs = 0L
+                val startAtMs = System.currentTimeMillis()
+                var lastReportedAtMs = startAtMs
+                var lastReportedBytes = 0L
+                var smoothedSpeedBps = 0L
                 val buffer = ByteArray(16 * 1024)
 
                 body.byteStream().use { input ->
@@ -320,15 +324,29 @@ object GitHubReleaseUpdater {
                             output.write(buffer, 0, read)
                             downloaded += read
                             val now = System.currentTimeMillis()
-                            if (now - lastReportedAtMs >= 80L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                            val elapsedMs = (now - lastReportedAtMs).coerceAtLeast(1L)
+                            if (now - lastReportedAtMs >= 100L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                val deltaBytes = (downloaded - lastReportedBytes).coerceAtLeast(0L)
+                                val instantBps = (deltaBytes * 1000L) / elapsedMs
+                                smoothedSpeedBps = if (smoothedSpeedBps == 0L) {
+                                    instantBps
+                                } else {
+                                    ((smoothedSpeedBps * 3L) + instantBps) / 4L
+                                }
                                 lastReportedAtMs = now
+                                lastReportedBytes = downloaded
                                 onProgress(downloaded, totalBytes)
+                                onSpeedProgress?.invoke(downloaded, totalBytes, smoothedSpeedBps)
                             }
                         }
                         output.flush()
                     }
                 }
-                onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+                val finalTotal = if (totalBytes > 0L) totalBytes else downloaded
+                val totalElapsedMs = (System.currentTimeMillis() - startAtMs).coerceAtLeast(1L)
+                val avgBps = (downloaded * 1000L) / totalElapsedMs
+                onProgress(downloaded, finalTotal)
+                onSpeedProgress?.invoke(downloaded, finalTotal, avgBps)
             }
 
             if (!isValidApkFile(partFile)) {
@@ -473,5 +491,16 @@ object GitHubReleaseUpdater {
         if (bytes <= 0L) return ""
         val mb = bytes.toDouble() / (1024.0 * 1024.0)
         return String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+
+    fun formatSpeedMbps(bytesPerSec: Long): String {
+        if (bytesPerSec <= 0L) return ""
+        val megabitsPerSec = (bytesPerSec.toDouble() * 8.0) / 1_000_000.0
+        return if (megabitsPerSec >= 1.0) {
+            String.format(java.util.Locale.US, "%.1f Mbps", megabitsPerSec)
+        } else {
+            val kbps = bytesPerSec.toDouble() / 1024.0
+            String.format(java.util.Locale.US, "%.0f KB/s", kbps.coerceAtLeast(1.0))
+        }
     }
 }

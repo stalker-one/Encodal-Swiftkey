@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -173,9 +174,9 @@ fun EmojiGifStickerPanel(
     var newClipText by remember { mutableStateOf("") }
     val coroutineScope = rememberCoroutineScope()
 
-    // 10 swipeable emoji pages: 0=Recent, 1..9=EmojiCategory.entries
+    // 10 swipeable emoji pages: 0=Recent (default), 1..9=EmojiCategory.entries
     val emojiPageCount = 1 + EmojiCategory.entries.size
-    val pagerState = rememberPagerState(initialPage = 1, pageCount = { emojiPageCount })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { emojiPageCount })
 
     val filteredEmojis = remember(query) { EmojiAndGifCatalog.searchEmojis(query) }
     val filteredStickers = remember(query) { EmojiAndGifCatalog.searchStickers(query) }
@@ -418,6 +419,11 @@ fun EmojiGifStickerPanel(
 
                     HorizontalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 1,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapPositionalThreshold = 0.3f
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()

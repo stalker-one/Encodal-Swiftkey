@@ -328,6 +328,42 @@ fun ThemesScreen(
 
         Spacer(Modifier.height(10.dp))
 
+        ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "AMOLED Pure Black Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Override dark themes with true #000000 OLED surfaces",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.amoledPureBlackEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.setAmoledPureBlackEnabled(enabled)
+                        onShowSnackbar(
+                            if (enabled) "AMOLED Pure Black enabled for dark themes"
+                            else "AMOLED Pure Black disabled"
+                        )
+                    },
+                    modifier = Modifier.testTag("themes_amoled_toggle")
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -366,8 +402,9 @@ fun ThemesScreen(
                 items = filteredThemes,
                 key = { it.id },
                 contentType = { "theme_card" }
-            ) { theme ->
-                val isSelected = prefs.activeThemeId == theme.id
+            ) { rawTheme ->
+                val theme = KeyboardThemeCatalog.applyAmoledOverride(rawTheme, prefs.amoledPureBlackEnabled)
+                val isSelected = prefs.activeThemeId == rawTheme.id
                 ThemePreviewCard(
                     theme = theme,
                     isSelected = isSelected,

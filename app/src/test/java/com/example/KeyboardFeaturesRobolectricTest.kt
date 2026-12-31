@@ -702,6 +702,133 @@ class KeyboardFeaturesRobolectricTest {
         assertTrue(saved.exists() && saved.length() > 0L)
         saved.delete()
     }
+
+    @Test
+    fun ramblerVoiceProcessor_removesFillersAndAppliesCorrections() {
+        val cleaned = com.example.ime.RamblerVoiceProcessor.process("uh I think um we should, you know, ship it today er yes")
+        assertEquals("I think we should ship it today yes", cleaned)
+
+        val corrected = com.example.ime.RamblerVoiceProcessor.process("let's meet at 4, actually make it 5")
+        assertEquals("let's meet at 5", corrected)
+
+        val noWait = com.example.ime.RamblerVoiceProcessor.process("I want tea, no wait, coffee")
+        assertEquals("I want coffee", noWait)
+
+        val replaced = com.example.ime.RamblerVoiceProcessor.process("send the report on Friday replace Friday with Monday")
+        assertEquals("send the report on Monday", replaced)
+
+        val passthrough = com.example.ime.RamblerVoiceProcessor.process("uh keep raw words", enabled = false)
+        assertEquals("uh keep raw words", passthrough)
+    }
+
+    @Test
+    fun expressiveThemesAndAmoledOverride_workProperly() {
+        val allNames = com.example.keyboard.model.KeyboardThemeCatalog.allThemes.map { it.name }
+        assertTrue(allNames.contains("Blush Lilac"))
+        assertTrue(allNames.contains("Sunset Peach"))
+        assertTrue(allNames.contains("Fresh Mint"))
+        assertTrue(allNames.contains("AMOLED Pure Black"))
+
+        val cobalt = com.example.keyboard.model.KeyboardThemeCatalog.getById("swiftkey_cobalt")
+        assertTrue(cobalt.isDark)
+        val amoledCobalt = com.example.keyboard.model.KeyboardThemeCatalog.applyAmoledOverride(cobalt, enabled = true)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), amoledCobalt.bgStart)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), amoledCobalt.bgEnd)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), amoledCobalt.barBg)
+
+        // Light themes must remain unchanged even when AMOLED Pure Black is enabled
+        val blush = com.example.keyboard.model.KeyboardThemeCatalog.getById("expressive_blush_lilac")
+        assertFalse(blush.isDark)
+        val unchangedBlush = com.example.keyboard.model.KeyboardThemeCatalog.applyAmoledOverride(blush, enabled = true)
+        assertEquals(blush.bgStart, unchangedBlush.bgStart)
+    }
+
+    @Test
+    fun clipboardRetention_defaultsTo24hAndPrunesExpiredUnpinnedOnly() = runTest {
+        val defaultPrefs = com.example.data.prefs.KeyboardPreferences()
+        assertEquals(24, defaultPrefs.clipboardRetentionHours)
+        assertTrue(defaultPrefs.ramblerVoiceEnabled)
+        assertTrue(defaultPrefs.autoCheckUpdatesEnabled)
+        assertEquals(5, com.example.data.prefs.KeyboardPreferences.CLIPBOARD_RETENTION_STEPS.size)
+
+        val localDao = db.swiftKeyDao()
+        val now = 1_750_000_000_000L
+        val oldTime = now - (30L * 3_600_000L) // 30 hours ago
+        val recentTime = now - (2L * 3_600_000L) // 2 hours ago
+        localDao.insertClipboardItem(com.example.data.local.ClipboardItemEntity(text = "old_unpinned", isPinned = false, createdAt = oldTime))
+        localDao.insertClipboardItem(com.example.data.local.ClipboardItemEntity(text = "old_pinned", isPinned = true, createdAt = oldTime))
+        localDao.insertClipboardItem(com.example.data.local.ClipboardItemEntity(text = "recent_unpinned", isPinned = false, createdAt = recentTime))
+
+        localRepo.pruneExpiredUnpinnedClipboard(retentionHours = 24, nowMs = now)
+
+        val remaining = localDao.getAllClipboardItemsOnce().map { it.text }.toSet()
+        assertFalse("Expired unpinned clip should be removed", remaining.contains("old_unpinned"))
+        assertTrue("Pinned clip must never be pruned", remaining.contains("old_pinned"))
+        assertTrue("Recent unpinned clip must stay", remaining.contains("recent_unpinned"))
+
+        // Never (-1) leaves even very old unpinned clips untouched
+        localDao.insertClipboardItem(com.example.data.local.ClipboardItemEntity(text = "ancient_keep", isPinned = false, createdAt = now - 900L * 3_600_000L))
+        localRepo.pruneExpiredUnpinnedClipboard(retentionHours = -1, nowMs = now)
+        assertTrue(localDao.getAllClipboardItemsOnce().any { it.text == "ancient_keep" })
+    }
+
+    @Test
+    fun rewriteToneIncludesEmotiveAndSpeedFormatterFormatsMbps() {
+        assertTrue(com.example.ai.RewriteTone.entries.any { it == com.example.ai.RewriteTone.EMOTIVE })
+        assertEquals("", com.example.update.GitHubReleaseUpdater.formatSpeedMbps(0L))
+        assertEquals("49 KB/s", com.example.update.GitHubReleaseUpdater.formatSpeedMbps(50_000L))
+        val mbps = com.example.update.GitHubReleaseUpdater.formatSpeedMbps(1_250_000L) // 10.0 Mbps
+        assertEquals("10.0 Mbps", mbps)
+    }
+
+    @Test
+    fun ramblerVoiceProcessor_countsFillersPreservesRealWordsAndDecidesGeminiPolish() {
+        val result = com.example.ime.RamblerVoiceProcessor.processDetailed(
+            "uh I need um an umbrella this summer, like, for a human friend er yes"
+        )
+        assertEquals("I need an umbrella this summer, for a human friend yes", result.cleanedText)
+        assertEquals(4, result.fillersRemovedCount)
+        assertFalse(result.appliedSelfCorrection)
+        assertTrue(com.example.ime.RamblerVoiceProcessor.shouldUseGeminiPolish(result, enabled = true))
+        assertFalse(com.example.ime.RamblerVoiceProcessor.shouldUseGeminiPolish(result, enabled = false))
+
+        val shortCmd = com.example.ime.RamblerVoiceProcessor.processDetailed("um open settings")
+        assertEquals("open settings", shortCmd.cleanedText)
+        assertEquals(1, shortCmd.fillersRemovedCount)
+        assertFalse(com.example.ime.RamblerVoiceProcessor.shouldUseGeminiPolish(shortCmd, enabled = true))
+
+        val selfFix = com.example.ime.RamblerVoiceProcessor.processDetailed("call 4, actually make it 5")
+        assertTrue(selfFix.appliedSelfCorrection)
+        assertTrue(com.example.ime.RamblerVoiceProcessor.shouldUseGeminiPolish(selfFix, enabled = true))
+
+        val urdu = com.example.ime.RamblerVoiceProcessor.processDetailed("السلام علیکم آپ کیسے ہیں")
+        assertEquals("السلام علیکم آپ کیسے ہیں", urdu.cleanedText)
+        assertEquals(0, urdu.fillersRemovedCount)
+    }
+
+    @Test
+    fun voiceRotationGraceController_preservesSessionWithinGraceWindow() {
+        val grace = com.example.ime.VoiceRotationGraceController(graceDurationMs = 1_800L)
+        assertFalse(grace.shouldPreserveSession(nowMs = 1_000L))
+
+        // Rotating while idle must NOT arm the grace window
+        grace.onConfigurationChanged(isListeningOrFinishing = false, nowMs = 1_000L)
+        assertFalse(grace.shouldPreserveSession(nowMs = 1_100L))
+        assertEquals(0L, grace.remainingGraceMs(nowMs = 1_100L))
+
+        // Rotating while listening preserves session for the full grace period
+        grace.onConfigurationChanged(isListeningOrFinishing = true, nowMs = 2_000L)
+        assertTrue(grace.shouldPreserveSession(nowMs = 2_500L))
+        assertEquals(1_300L, grace.remainingGraceMs(nowMs = 2_500L))
+        assertTrue(grace.shouldPreserveSession(nowMs = 3_799L))
+        assertFalse(grace.shouldPreserveSession(nowMs = 3_800L))
+
+        // Manual stop clears grace window immediately
+        grace.onConfigurationChanged(isListeningOrFinishing = true, nowMs = 5_000L)
+        assertTrue(grace.shouldPreserveSession(nowMs = 5_200L))
+        grace.clear()
+        assertFalse(grace.shouldPreserveSession(nowMs = 5_200L))
+    }
 }
 
 

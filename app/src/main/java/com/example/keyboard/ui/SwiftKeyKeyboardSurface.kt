@@ -248,10 +248,16 @@ fun SwiftKeyKeyboardSurface(
     onDismissKeyboard: () -> Unit = {},
     multiToneOutputs: Map<RewriteTone, String> = emptyMap(),
     multiToneLoading: Boolean = false,
+    isVoiceRefining: Boolean = false,
+    liveVoiceTranscript: String = "",
+    liveFillersRemovedCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val theme: KeyboardThemeSpec = remember(prefs.activeThemeId) {
-        KeyboardThemeCatalog.getById(prefs.activeThemeId)
+    val theme: KeyboardThemeSpec = remember(prefs.activeThemeId, prefs.amoledPureBlackEnabled) {
+        KeyboardThemeCatalog.applyAmoledOverride(
+            KeyboardThemeCatalog.getById(prefs.activeThemeId),
+            prefs.amoledPureBlackEnabled
+        )
     }
     val activeLanguage = remember(prefs.currentLanguageCode) {
         LanguageCatalog.getByCode(prefs.currentLanguageCode)
@@ -610,6 +616,9 @@ fun SwiftKeyKeyboardSurface(
                         currentEditorText = currentEditorText,
                         predictions = if (prefs.emojiPredictionsEnabled && !isSensitiveField) predictions else predictions.copy(emojiHint = null),
                         isVoiceListening = isVoiceListening,
+                        isVoiceRefining = isVoiceRefining,
+                        liveVoiceTranscript = liveVoiceTranscript,
+                        liveFillersRemovedCount = liveFillersRemovedCount,
                         voiceErrorHint = if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
                         showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = clipboardItems.firstOrNull()?.text,
@@ -1483,6 +1492,9 @@ private fun SwiftKeyTopBar(
     currentEditorText: String,
     predictions: PredictionResult,
     isVoiceListening: Boolean,
+    isVoiceRefining: Boolean = false,
+    liveVoiceTranscript: String = "",
+    liveFillersRemovedCount: Int = 0,
     voiceErrorHint: String? = null,
     showLastClipOnPredictionBar: Boolean = false,
     latestClipboardText: String? = null,
@@ -1578,42 +1590,94 @@ private fun SwiftKeyTopBar(
             }
         }
 
-        // Voice-to-Text Listening & Error Banner
-        AnimatedVisibility(visible = isVoiceListening || !voiceErrorHint.isNullOrBlank()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Gemini Rambler Conversational Voice-to-Text Banner
+        AnimatedVisibility(visible = isVoiceListening || isVoiceRefining || !voiceErrorHint.isNullOrBlank()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(if (isVoiceListening) Color(0xFFEF4444).copy(alpha = 0.16f) else theme.specialKeyBg)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .background(
+                        when {
+                            isVoiceRefining -> theme.accent.copy(alpha = 0.14f)
+                            isVoiceListening -> Color(0xFFEF4444).copy(alpha = 0.14f)
+                            else -> theme.specialKeyBg
+                        }
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("kb_voice_status_banner")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Mic,
-                    contentDescription = null,
-                    tint = if (isVoiceListening) Color(0xFFEF4444) else theme.accent,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = if (isVoiceListening) "Speak now • Listening..." else voiceErrorHint.orEmpty(),
-                    color = theme.keyText.copy(alpha = 0.9f),
-                    fontSize = 11.sp,
-                    fontWeight = if (isVoiceListening) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isVoiceListening) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isVoiceRefining) {
+                        CircularProgressIndicator(
+                            color = theme.accent,
+                            strokeWidth = 1.6.dp,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isVoiceListening) Icons.Default.Mic else Icons.Default.AutoAwesome,
+                            contentDescription = if (isVoiceListening) "Gemini Rambler listening" else "Voice status",
+                            tint = if (isVoiceListening) Color(0xFFEF4444) else theme.accent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                     Text(
-                        text = "Stop",
-                        color = Color(0xFFEF4444),
+                        text = when {
+                            isVoiceRefining -> "Gemini Rambler • Polishing..."
+                            isVoiceListening -> "Gemini Rambler • Listening..."
+                            else -> voiceErrorHint.orEmpty()
+                        },
+                        color = theme.keyText.copy(alpha = 0.92f),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = if (isVoiceListening || isVoiceRefining) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (liveFillersRemovedCount > 0 && (isVoiceListening || isVoiceRefining)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(theme.accent.copy(alpha = 0.18f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .testTag("kb_voice_fillers_badge")
+                        ) {
+                            Text(
+                                text = "$liveFillersRemovedCount filler${if (liveFillersRemovedCount == 1) "" else "s"} removed",
+                                color = theme.accent,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (isVoiceListening) {
+                        Text(
+                            text = "Stop",
+                            color = Color(0xFFEF4444),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onToolbarAction("voice") }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("kb_voice_stop_btn")
+                        )
+                    }
+                }
+                if (liveVoiceTranscript.isNotBlank() && (isVoiceListening || isVoiceRefining)) {
+                    Text(
+                        text = liveVoiceTranscript,
+                        color = theme.keyText.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onToolbarAction("voice") }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .fillMaxWidth()
+                            .testTag("kb_voice_partial_transcript")
                     )
                 }
             }

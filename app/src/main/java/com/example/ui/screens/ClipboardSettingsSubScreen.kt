@@ -44,9 +44,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -169,6 +171,80 @@ internal fun ClipboardSettingsSubScreen(
                             tintColor = SwiftKeyIndigo,
                             testTagName = "clip_quick_paste_bar"
                         ) { viewModel.updateClipboardSettings(showLastClipOnPredictionBar = it) }
+                        SettingsGroupDivider()
+                        val retentionSteps = KeyboardPreferences.CLIPBOARD_RETENTION_STEPS
+                        val currentStepIdx = retentionSteps.indexOfFirst { it.first == prefs.clipboardRetentionHours }
+                            .takeIf { it >= 0 } ?: 1
+                        val currentRetentionLabel = retentionSteps[currentStepIdx].second
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .testTag("clip_retention_section")
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Clipboard retention",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SwiftKeyCobalt.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = currentRetentionLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SwiftKeyCobalt,
+                                        modifier = Modifier
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            .testTag("clip_retention_label")
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = currentStepIdx.toFloat(),
+                                onValueChange = { raw ->
+                                    val idx = raw.roundToInt().coerceIn(0, retentionSteps.lastIndex)
+                                    val hours = retentionSteps[idx].first
+                                    if (hours != prefs.clipboardRetentionHours) {
+                                        viewModel.updateClipboardSettings(clipboardRetentionHours = hours)
+                                    }
+                                },
+                                valueRange = 0f..retentionSteps.lastIndex.toFloat(),
+                                steps = retentionSteps.size - 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("clip_retention_slider")
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                retentionSteps.forEach { (_, label) ->
+                                    Text(
+                                        text = label.replace(" hours", "h").replace(" hour", "h").replace(" days", "d"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (prefs.clipboardRetentionHours <= 0) {
+                                    "Unpinned clips are kept indefinitely (up to 100+ recent clips). Pin important items to sync them."
+                                } else {
+                                    "Unpinned clips are kept for $currentRetentionLabel (up to 100+ recent clips). Pinned clips stay forever."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                     Row(

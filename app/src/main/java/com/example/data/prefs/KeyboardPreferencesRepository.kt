@@ -97,7 +97,12 @@ data class KeyboardPreferences(
     val translateSourceLanguage: String = "Auto-Detect",
     val translateTargetLanguage: String = "Urdu",
     val blockedPredictionWords: Set<String> = emptySet(),
-    val activeFontStyleId: String = "normal"
+    val activeFontStyleId: String = "normal",
+    val amoledPureBlackEnabled: Boolean = false,
+    val ramblerVoiceEnabled: Boolean = true,
+    val clipboardRetentionHours: Int = 24, // 1, 24, 168 (7d), 720 (30d), -1 (Never)
+    val autoCheckUpdatesEnabled: Boolean = true,
+    val lastUpdateCheckTimestampMs: Long = 0L
 ) {
     companion object {
         val ALL_TOOLBAR_TOOLS = listOf(
@@ -136,6 +141,15 @@ data class KeyboardPreferences(
             "resize"
         )
         const val MAX_ACTIVE_LANGUAGES = 5
+        val CLIPBOARD_RETENTION_STEPS: List<Pair<Int, String>> = listOf(
+            1 to "1 hour",
+            24 to "24 hours",
+            168 to "7 days",
+            720 to "30 days",
+            -1 to "Never"
+        )
+        fun clipboardRetentionLabel(hours: Int): String =
+            CLIPBOARD_RETENTION_STEPS.firstOrNull { it.first == hours }?.second ?: "24 hours"
     }
 }
 
@@ -200,6 +214,11 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val TRANSLATE_TARGET_LANG = stringPreferencesKey("translate_target_lang")
         val BLOCKED_PREDICTION_WORDS = stringPreferencesKey("blocked_prediction_words")
         val ACTIVE_FONT_STYLE_ID = stringPreferencesKey("active_font_style_id")
+        val AMOLED_PURE_BLACK_ENABLED = booleanPreferencesKey("amoled_pure_black_enabled")
+        val RAMBLER_VOICE_ENABLED = booleanPreferencesKey("rambler_voice_enabled")
+        val CLIPBOARD_RETENTION_HOURS = intPreferencesKey("clipboard_retention_hours")
+        val AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
+        val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->
@@ -308,7 +327,14 @@ class KeyboardPreferencesRepository(private val context: Context) {
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
                 .toSet(),
-            activeFontStyleId = prefs[Keys.ACTIVE_FONT_STYLE_ID]?.takeIf { it.isNotBlank() } ?: "normal"
+            activeFontStyleId = prefs[Keys.ACTIVE_FONT_STYLE_ID]?.takeIf { it.isNotBlank() } ?: "normal",
+            amoledPureBlackEnabled = prefs[Keys.AMOLED_PURE_BLACK_ENABLED] ?: false,
+            ramblerVoiceEnabled = prefs[Keys.RAMBLER_VOICE_ENABLED] ?: true,
+            clipboardRetentionHours = prefs[Keys.CLIPBOARD_RETENTION_HOURS]?.takeIf { h ->
+                KeyboardPreferences.CLIPBOARD_RETENTION_STEPS.any { it.first == h }
+            } ?: 24,
+            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES_ENABLED] ?: true,
+            lastUpdateCheckTimestampMs = prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] ?: 0L
         )
     }
 
@@ -533,7 +559,8 @@ class KeyboardPreferencesRepository(private val context: Context) {
         rememberScreenshots: Boolean? = null,
         clipboardSingleColumn: Boolean? = null,
         syncClipboardHistory: Boolean? = null,
-        showLastClipOnPredictionBar: Boolean? = null
+        showLastClipOnPredictionBar: Boolean? = null,
+        clipboardRetentionHours: Int? = null
     ) {
         context.swiftKeyDataStore.edit { prefs ->
             rememberCopiedItems?.let { prefs[Keys.REMEMBER_COPIED_ITEMS] = it }
@@ -541,6 +568,11 @@ class KeyboardPreferencesRepository(private val context: Context) {
             clipboardSingleColumn?.let { prefs[Keys.CLIPBOARD_SINGLE_COLUMN] = it }
             syncClipboardHistory?.let { prefs[Keys.SYNC_CLIPBOARD_HISTORY] = it }
             showLastClipOnPredictionBar?.let { prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] = it }
+            clipboardRetentionHours?.let { hours ->
+                if (KeyboardPreferences.CLIPBOARD_RETENTION_STEPS.any { it.first == hours }) {
+                    prefs[Keys.CLIPBOARD_RETENTION_HOURS] = hours
+                }
+            }
         }
     }
 
@@ -614,6 +646,30 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val clean = styleId.trim().ifEmpty { "normal" }
         context.swiftKeyDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_FONT_STYLE_ID] = clean
+        }
+    }
+
+    suspend fun setAmoledPureBlackEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.AMOLED_PURE_BLACK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRamblerVoiceEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.RAMBLER_VOICE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLastUpdateCheckTimestamp(timestampMs: Long) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] = timestampMs
         }
     }
 }

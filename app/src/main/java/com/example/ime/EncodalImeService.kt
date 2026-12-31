@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Bundle
@@ -108,6 +109,10 @@ class EncodalImeService :
     private var multiToneOutput by mutableStateOf<Map<RewriteTone, String>>(emptyMap())
     private var multiToneLoading by mutableStateOf(false)
     private var isVoiceListening by mutableStateOf(false)
+    private var ramblerStage by mutableStateOf(RamblerDictationStage.IDLE)
+    private var liveVoiceTranscript by mutableStateOf("")
+    private var liveFillersRemovedCount by mutableStateOf(0)
+    private var voicePolishJob: Job? = null
     private var predictionJob: Job? = null
     private var previewSyncJob: Job? = null
     private var aiJob: Job? = null
@@ -116,6 +121,7 @@ class EncodalImeService :
     private var pendingSwipesDelta = 0
     private var pendingSavedKeysDelta = 0
     private var speechRecognizer: SpeechRecognizer? = null
+    private val voiceRotationGrace = VoiceRotationGraceController()
     private var latestPrefs: KeyboardPreferences = KeyboardPreferences()
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -181,6 +187,9 @@ class EncodalImeService :
                         multiToneOutputs = multiToneOutput,
                         multiToneLoading = multiToneLoading,
                         isVoiceListening = isVoiceListening,
+                        isVoiceRefining = ramblerStage == RamblerDictationStage.REFINING,
+                        liveVoiceTranscript = liveVoiceTranscript,
+                        liveFillersRemovedCount = liveFillersRemovedCount,
                         letterRows = rows,
                         callbacks = callbacks,
                         isSystemImeHost = true,
@@ -210,33 +219,60 @@ class EncodalImeService :
             copilotError = null
             copilotLoading = false
         }
-        if (isVoiceListening) {
-            runCatching { speechRecognizer?.cancel() }
-            isVoiceListening = false
+        if ((isVoiceListening || ramblerStage == RamblerDictationStage.REFINING) && !voiceRotationGrace.shouldPreserveSession()) {
+            releaseVoiceRecognizer()
         }
         predictionEngine.invalidateShortcutsCache()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
         if (!isSensitiveField && !isNoLearningField && latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
+            serviceScope.launch {
+                runCatching { localRepo.pruneExpiredUnpinnedClipboard(latestPrefs.clipboardRetentionHours) }
+            }
             captureLatestSystemClipIfPresent()
         }
         syncEditorPreview()
         refreshPredictions()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        val activeVoice = isVoiceListening || ramblerStage == RamblerDictationStage.LISTENING || ramblerStage == RamblerDictationStage.REFINING
+        voiceRotationGrace.onConfigurationChanged(isListeningOrFinishing = activeVoice)
+        super.onConfigurationChanged(newConfig)
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         flushTypingStatsAsync()
+        val activeVoice = isVoiceListening || ramblerStage == RamblerDictationStage.REFINING
+        if (activeVoice && !voiceRotationGrace.shouldPreserveSession()) {
+            releaseVoiceRecognizer()
+        }
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
         flushTypingStatsBlockingSafe()
-        speechRecognizer?.destroy()
+        voiceRotationGrace.clear()
+        releaseVoiceRecognizer()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()
         super.onDestroy()
+    }
+
+    private fun releaseVoiceRecognizer(cancelPolishJob: Boolean = true) {
+        isVoiceListening = false
+        if (cancelPolishJob) {
+            voicePolishJob?.cancel()
+            voicePolishJob = null
+            ramblerStage = RamblerDictationStage.IDLE
+            liveVoiceTranscript = ""
+            liveFillersRemovedCount = 0
+        }
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
     }
 
     private fun captureLatestSystemClipIfPresent() {
@@ -1031,9 +1067,10 @@ class EncodalImeService :
     }
 
     private fun startVoiceInput() {
-        if (isVoiceListening) {
+        if (isVoiceListening || ramblerStage == RamblerDictationStage.REFINING) {
             runCatching { speechRecognizer?.stopListening() }
-            isVoiceListening = false
+            voiceRotationGrace.clear()
+            releaseVoiceRecognizer()
             return
         }
         val micGranted = ContextCompat.checkSelfPermission(
@@ -1051,20 +1088,32 @@ class EncodalImeService :
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             copilotError = "Speech recognition is not available on this device."
+            ramblerStage = RamblerDictationStage.ERROR
             return
         }
         copilotError = null
+        liveVoiceTranscript = ""
+        liveFillersRemovedCount = 0
+        val lockedLanguageTag = latestPrefs.currentLanguageCode.replace('_', '-')
+        val activeLanguageName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
         try {
-            speechRecognizer?.destroy()
+            releaseVoiceRecognizer()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { isVoiceListening = true }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isVoiceListening = true
+                        ramblerStage = RamblerDictationStage.LISTENING
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { isVoiceListening = false }
-                    override fun onError(error: Int) {
+                    override fun onEndOfSpeech() {
+                        // Keep recognizer alive until onResults arrives so rotation grace window stays intact
                         isVoiceListening = false
+                    }
+                    override fun onError(error: Int) {
+                        releaseVoiceRecognizer()
+                        ramblerStage = RamblerDictationStage.ERROR
                         copilotError = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
                             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Mic to try again."
@@ -1072,27 +1121,87 @@ class EncodalImeService :
                             else -> "Voice input unavailable (code $error)."
                         }
                     }
-                    override fun onResults(results: Bundle?) {
-                        isVoiceListening = false
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!spoken.isNullOrBlank()) {
-                            currentInputConnection?.commitText("$spoken ", 1)
-                            syncEditorPreview()
-                            refreshPredictions(latestPrefs)
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partialRaw = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partialRaw.isNullOrBlank()) {
+                            val liveResult = RamblerVoiceProcessor.processDetailed(
+                                rawTranscript = partialRaw,
+                                enabled = latestPrefs.ramblerVoiceEnabled
+                            )
+                            liveVoiceTranscript = liveResult.cleanedText
+                            liveFillersRemovedCount = liveResult.fillersRemovedCount
                         }
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onResults(results: Bundle?) {
+                        val rawSpoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (rawSpoken.isNullOrBlank()) {
+                            releaseVoiceRecognizer()
+                            return
+                        }
+                        val detailed = RamblerVoiceProcessor.processDetailed(
+                            rawTranscript = rawSpoken,
+                            enabled = latestPrefs.ramblerVoiceEnabled
+                        )
+                        liveVoiceTranscript = detailed.cleanedText
+                        liveFillersRemovedCount = detailed.fillersRemovedCount
+                        val baseText = detailed.cleanedText
+                        if (baseText.isBlank()) {
+                            releaseVoiceRecognizer()
+                            return
+                        }
+
+                        if (!RamblerVoiceProcessor.shouldUseGeminiPolish(detailed, latestPrefs.ramblerVoiceEnabled)) {
+                            releaseVoiceRecognizer()
+                            currentInputConnection?.commitText("$baseText ", 1)
+                            syncEditorPreview()
+                            refreshPredictions(latestPrefs)
+                            return
+                        }
+
+                        releaseVoiceRecognizer(cancelPolishJob = false)
+                        ramblerStage = RamblerDictationStage.REFINING
+                        voicePolishJob?.cancel()
+                        voicePolishJob = serviceScope.launch {
+                            try {
+                                ensureAppCheckConfigured(applicationContext)
+                                val polished = aiRepo.polishRamblerTranscript(
+                                    transcript = baseText,
+                                    languageName = activeLanguageName
+                                )
+                                val finalText = polished.ifBlank { baseText }
+                                currentInputConnection?.commitText("$finalText ", 1)
+                                syncEditorPreview()
+                                refreshPredictions(latestPrefs)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                Log.w("EncodalImeService", "Rambler Gemini polish failed; committing cleaned transcript", e)
+                                currentInputConnection?.commitText("$baseText ", 1)
+                                syncEditorPreview()
+                                refreshPredictions(latestPrefs)
+                            } finally {
+                                ramblerStage = RamblerDictationStage.IDLE
+                                liveVoiceTranscript = ""
+                                liveFillersRemovedCount = 0
+                            }
+                        }
+                    }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, latestPrefs.currentLanguageCode.replace('_', '-'))
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             }
             isVoiceListening = true
+            ramblerStage = RamblerDictationStage.LISTENING
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
-            isVoiceListening = false
+            releaseVoiceRecognizer()
+            ramblerStage = RamblerDictationStage.ERROR
             copilotError = e.localizedMessage ?: "Unable to start voice input."
             Log.e("EncodalImeService", "Voice input error", e)
         }

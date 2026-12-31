@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,7 +84,8 @@ sealed interface ApkDownloadUiState {
     data class Downloading(
         val fileName: String,
         val bytesDownloaded: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        val speedBytesPerSec: Long = 0L
     ) : ApkDownloadUiState {
         val progressFraction: Float?
             get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
@@ -114,6 +116,8 @@ fun AppUpdateModal(
     onInstallDownloadedApk: (String) -> Unit = {},
     onRedownloadApk: (ReleaseUpdateInfo) -> Unit = {},
     onResumeCheckInstallPermission: () -> Unit = {},
+    autoCheckUpdatesEnabled: Boolean = true,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
@@ -265,6 +269,32 @@ fun AppUpdateModal(
                                 }
                             }
 
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Auto-check every 8 hours",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Checks GitHub Releases silently on app launch",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = autoCheckUpdatesEnabled,
+                                    onCheckedChange = onToggleAutoCheckUpdates,
+                                    modifier = Modifier.testTag("update_modal_auto_check_switch")
+                                )
+                            }
+
                             when (updateState) {
                                 is UpdateCheckUiState.Idle -> {
                                     Text(
@@ -410,6 +440,7 @@ fun AppUpdateModal(
                                                 val progress = dlState.progressFraction
                                                 val downMb = GitHubReleaseUpdater.formatFileSizeMb(dlState.bytesDownloaded).ifBlank { "0.0 MB" }
                                                 val totalMb = GitHubReleaseUpdater.formatFileSizeMb(dlState.totalBytes)
+                                                val speedLabel = GitHubReleaseUpdater.formatSpeedMbps(dlState.speedBytesPerSec)
                                                 val percentText = if (progress != null) " (${(progress * 100).toInt()}%)" else ""
 
                                                 Surface(
@@ -435,9 +466,13 @@ fun AppUpdateModal(
                                                                 color = SwiftKeyCobalt
                                                             )
                                                             Text(
-                                                                text = if (totalMb.isNotBlank()) "$downMb / $totalMb" else downMb,
+                                                                text = buildString {
+                                                                    append(if (totalMb.isNotBlank()) "$downMb / $totalMb" else downMb)
+                                                                    if (speedLabel.isNotBlank()) append(" • $speedLabel")
+                                                                },
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.testTag("update_modal_download_speed_text")
                                                             )
                                                         }
                                                         if (progress != null) {

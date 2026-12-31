@@ -207,11 +207,19 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     private val _imageGenState = MutableStateFlow<ImageGenState>(ImageGenState.Idle)
     val imageGenState: StateFlow<ImageGenState> = _imageGenState.asStateFlow()
 
-    // Voice listening & Contacts
+    // Voice listening (Gemini Rambler) & Contacts
     private val _isVoiceListening = MutableStateFlow(false)
     val isVoiceListening: StateFlow<Boolean> = _isVoiceListening.asStateFlow()
+    private val _ramblerStage = MutableStateFlow(com.example.ime.RamblerDictationStage.IDLE)
+    val ramblerStage: StateFlow<com.example.ime.RamblerDictationStage> = _ramblerStage.asStateFlow()
+    private val _liveVoiceTranscript = MutableStateFlow("")
+    val liveVoiceTranscript: StateFlow<String> = _liveVoiceTranscript.asStateFlow()
+    private val _liveFillersRemovedCount = MutableStateFlow(0)
+    val liveFillersRemovedCount: StateFlow<Int> = _liveFillersRemovedCount.asStateFlow()
     private val _voiceError = MutableStateFlow<String?>(null)
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
+    private val voiceRotationGrace = com.example.ime.VoiceRotationGraceController()
+    private var voicePolishJob: Job? = null
 
     private val _contactSuggestions = MutableStateFlow<List<String>>(emptyList())
     val contactSuggestions: StateFlow<List<String>> = _contactSuggestions.asStateFlow()
@@ -256,19 +264,29 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         refreshImeStatus()
         refreshPredictions()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(viewModelScope)
+        viewModelScope.launch {
+            val initialPrefs = runCatching { prefsRepo.preferences.first() }.getOrNull()
+            if (initialPrefs != null) {
+                runCatching { localRepo.pruneExpiredUnpinnedClipboard(initialPrefs.clipboardRetentionHours) }
+            }
+        }
         autoCheckGitHubReleaseOnStartup()
     }
 
     private fun autoCheckGitHubReleaseOnStartup() {
         viewModelScope.launch {
-            val configuredRepo = runCatching { prefsRepo.preferences.first().githubRepoSlug }.getOrDefault("")
-            if (configuredRepo.isNotBlank()) {
-                val res = GitHubReleaseUpdater.fetchLatestRelease(configuredRepo)
-                res.getOrNull()?.let { release ->
-                    _updateCheckState.value = UpdateCheckUiState.Available(release)
-                    if (release.isNewerThanCurrent) {
-                        _showUpdateModal.value = true
-                    }
+            val p = runCatching { prefsRepo.preferences.first() }.getOrNull() ?: return@launch
+            val configuredRepo = p.githubRepoSlug
+            if (configuredRepo.isBlank() || !p.autoCheckUpdatesEnabled) return@launch
+            val eightHoursMs = 8L * 3_600_000L
+            val now = System.currentTimeMillis()
+            if (now - p.lastUpdateCheckTimestampMs < eightHoursMs) return@launch
+            prefsRepo.setLastUpdateCheckTimestamp(now)
+            val res = GitHubReleaseUpdater.fetchLatestRelease(configuredRepo)
+            res.getOrNull()?.let { release ->
+                _updateCheckState.value = UpdateCheckUiState.Available(release)
+                if (release.isNewerThanCurrent) {
+                    _showUpdateModal.value = true
                 }
             }
         }
@@ -1080,29 +1098,64 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         context.startActivity(Intent.createChooser(intent, "Share AI Creation"))
     }
 
-    // Voice typing (called after RECORD_AUDIO permission granted)
+    fun activateVoiceRotationGrace() {
+        val active = _isVoiceListening.value ||
+            _ramblerStage.value == com.example.ime.RamblerDictationStage.LISTENING ||
+            _ramblerStage.value == com.example.ime.RamblerDictationStage.REFINING
+        voiceRotationGrace.onConfigurationChanged(isListeningOrFinishing = active)
+    }
+
+    private fun releaseVoiceRecognizer(cancelPolishJob: Boolean = true) {
+        _isVoiceListening.value = false
+        if (cancelPolishJob) {
+            voicePolishJob?.cancel()
+            voicePolishJob = null
+            _ramblerStage.value = com.example.ime.RamblerDictationStage.IDLE
+            _liveVoiceTranscript.value = ""
+            _liveFillersRemovedCount.value = 0
+        }
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+    }
+
+    // Voice typing with Gemini Rambler conversational engine (called after RECORD_AUDIO permission granted)
     fun startVoiceRecognition() {
-        if (_isVoiceListening.value) {
+        if (_isVoiceListening.value || _ramblerStage.value == com.example.ime.RamblerDictationStage.REFINING) {
             runCatching { speechRecognizer?.stopListening() }
-            _isVoiceListening.value = false
+            voiceRotationGrace.clear()
+            releaseVoiceRecognizer()
             return
         }
         _voiceError.value = null
+        _liveVoiceTranscript.value = ""
+        _liveFillersRemovedCount.value = 0
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            _ramblerStage.value = com.example.ime.RamblerDictationStage.ERROR
             _voiceError.value = "Speech recognition service is not installed on this device."
             return
         }
+        val lockedLanguageTag = prefs.value.currentLanguageCode.replace('_', '-')
+        val activeLanguageName = LanguageCatalog.getByCode(prefs.value.currentLanguageCode).displayName
+        val ramblerEnabled = prefs.value.ramblerVoiceEnabled
         try {
-            speechRecognizer?.destroy()
+            releaseVoiceRecognizer()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { _isVoiceListening.value = true }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        _isVoiceListening.value = true
+                        _ramblerStage.value = com.example.ime.RamblerDictationStage.LISTENING
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { _isVoiceListening.value = false }
-                    override fun onError(error: Int) {
+                    override fun onEndOfSpeech() {
+                        // Keep session alive until onResults arrives so rotation grace window preserves transcript
                         _isVoiceListening.value = false
+                    }
+                    override fun onError(error: Int) {
+                        releaseVoiceRecognizer()
+                        _ramblerStage.value = com.example.ime.RamblerDictationStage.ERROR
                         _voiceError.value = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
                             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Mic to try again."
@@ -1110,25 +1163,78 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                             else -> "Voice input unavailable (code $error)."
                         }
                     }
-                    override fun onResults(results: Bundle?) {
-                        _isVoiceListening.value = false
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!spoken.isNullOrBlank()) {
-                            pasteToSandbox("$spoken ")
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partialRaw = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partialRaw.isNullOrBlank()) {
+                            val live = com.example.ime.RamblerVoiceProcessor.processDetailed(
+                                rawTranscript = partialRaw,
+                                enabled = ramblerEnabled
+                            )
+                            _liveVoiceTranscript.value = live.cleanedText
+                            _liveFillersRemovedCount.value = live.fillersRemovedCount
                         }
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onResults(results: Bundle?) {
+                        val rawSpoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (rawSpoken.isNullOrBlank()) {
+                            releaseVoiceRecognizer()
+                            return
+                        }
+                        val detailed = com.example.ime.RamblerVoiceProcessor.processDetailed(
+                            rawTranscript = rawSpoken,
+                            enabled = ramblerEnabled
+                        )
+                        _liveVoiceTranscript.value = detailed.cleanedText
+                        _liveFillersRemovedCount.value = detailed.fillersRemovedCount
+                        val baseText = detailed.cleanedText
+                        if (baseText.isBlank()) {
+                            releaseVoiceRecognizer()
+                            return
+                        }
+                        if (!com.example.ime.RamblerVoiceProcessor.shouldUseGeminiPolish(detailed, ramblerEnabled)) {
+                            releaseVoiceRecognizer()
+                            pasteToSandbox("$baseText ")
+                            return
+                        }
+                        releaseVoiceRecognizer(cancelPolishJob = false)
+                        _ramblerStage.value = com.example.ime.RamblerDictationStage.REFINING
+                        voicePolishJob?.cancel()
+                        voicePolishJob = viewModelScope.launch {
+                            try {
+                                ensureAppCheckConfigured(appContext)
+                                val polished = aiRepo.polishRamblerTranscript(
+                                    transcript = baseText,
+                                    languageName = activeLanguageName
+                                )
+                                pasteToSandbox("${polished.ifBlank { baseText }} ")
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                Log.w("SwiftKeyViewModel", "Rambler Gemini polish failed; using cleaned transcript", e)
+                                pasteToSandbox("$baseText ")
+                            } finally {
+                                _ramblerStage.value = com.example.ime.RamblerDictationStage.IDLE
+                                _liveVoiceTranscript.value = ""
+                                _liveFillersRemovedCount.value = 0
+                            }
+                        }
+                    }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.value.currentLanguageCode.replace('_', '-'))
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, lockedLanguageTag)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             }
             _isVoiceListening.value = true
+            _ramblerStage.value = com.example.ime.RamblerDictationStage.LISTENING
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
-            _isVoiceListening.value = false
+            releaseVoiceRecognizer()
+            _ramblerStage.value = com.example.ime.RamblerDictationStage.ERROR
             _voiceError.value = e.localizedMessage ?: "Unable to start microphone."
         }
     }
@@ -1324,6 +1430,24 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setAmoledPureBlackEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAmoledPureBlackEnabled(enabled)
+        }
+    }
+
+    fun setRamblerVoiceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setRamblerVoiceEnabled(enabled)
+        }
+    }
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoCheckUpdatesEnabled(enabled)
+        }
+    }
+
     fun clearPersonalDictionary() {
         viewModelScope.launch {
             localRepo.clearPersonalDictionary()
@@ -1372,7 +1496,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         rememberScreenshots: Boolean? = null,
         clipboardSingleColumn: Boolean? = null,
         syncClipboardHistory: Boolean? = null,
-        showLastClipOnPredictionBar: Boolean? = null
+        showLastClipOnPredictionBar: Boolean? = null,
+        clipboardRetentionHours: Int? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateClipboardSettings(
@@ -1380,8 +1505,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 rememberScreenshots = rememberScreenshots,
                 clipboardSingleColumn = clipboardSingleColumn,
                 syncClipboardHistory = syncClipboardHistory,
-                showLastClipOnPredictionBar = showLastClipOnPredictionBar
+                showLastClipOnPredictionBar = showLastClipOnPredictionBar,
+                clipboardRetentionHours = clipboardRetentionHours
             )
+            if (clipboardRetentionHours != null) {
+                runCatching { localRepo.pruneExpiredUnpinnedClipboard(clipboardRetentionHours) }
+            }
         }
     }
 
@@ -1614,11 +1743,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 apkUrl = url,
                 apkFileName = fileName,
                 expectedSizeBytes = release.apkSizeBytes,
-                onProgress = { down, total ->
+                onSpeedProgress = { down, total, speedBps ->
                     _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Downloading(
                         fileName = fileName,
                         bytesDownloaded = down,
-                        totalBytes = total
+                        totalBytes = total,
+                        speedBytesPerSec = speedBps
                     )
                 }
             )
@@ -1688,7 +1818,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
-        speechRecognizer?.destroy()
+        voiceRotationGrace.clear()
+        releaseVoiceRecognizer()
         val w = pendingWordsDelta
         val s = pendingSwipesDelta
         val k = pendingSavedKeysDelta

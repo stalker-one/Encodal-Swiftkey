@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTouchInput
 import com.example.keyboard.ui.KeyboardView
 import com.example.keyboard.ui.ShiftMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -536,9 +537,10 @@ class KeyboardLayoutUiTest {
         }
         composeTestRule.waitForIdle()
 
-        // Swipeable HorizontalPager renders Smileys initially and bottom bar switches category page
+        // Swipeable HorizontalPager renders Recent initially and bottom bar switches category page
         composeTestRule.onNodeWithTag("kb_emoji_pager").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_emoji_page_label").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recent").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_emoji_cat_4").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Nature").assertIsDisplayed()
@@ -550,6 +552,43 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("kb_kitchen_preview_image").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_kitchen_shuffle_btn").performClick()
         composeTestRule.onNodeWithTag("kb_kitchen_send_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun updateModal_displaysLiveDownloadSpeedAndAutoCheckSwitch() {
+        val sampleRelease = com.example.update.ReleaseUpdateInfo(
+            tagName = "v2.5.0",
+            title = "Speed Update",
+            whatsNewBody = "Faster updates",
+            htmlUrl = "https://github.com/example/repo/releases/tag/v2.5.0",
+            publishedDate = "2026-12-31",
+            apkAssetName = "encodal-v2.5.0.apk",
+            apkDownloadUrl = "https://github.com/example/repo/releases/download/v2.5.0/encodal-v2.5.0.apk",
+            apkSizeBytes = 10_000_000L,
+            isNewerThanCurrent = true
+        )
+        var autoCheck = true
+        composeTestRule.setContent {
+            com.example.ui.components.AppUpdateModal(
+                configuredRepoSlug = "example/repo",
+                updateState = com.example.ui.components.UpdateCheckUiState.Available(sampleRelease),
+                apkDownloadState = com.example.ui.components.ApkDownloadUiState.Downloading(
+                    fileName = "encodal-v2.5.0.apk",
+                    bytesDownloaded = 5_000_000L,
+                    totalBytes = 10_000_000L,
+                    speedBytesPerSec = 1_250_000L
+                ),
+                autoCheckUpdatesEnabled = autoCheck,
+                onToggleAutoCheckUpdates = { autoCheck = it },
+                onSaveAndCheckRepo = {},
+                onDismiss = {},
+                onShowSnackbar = {}
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("update_modal_auto_check_switch").assertIsDisplayed().performClick()
+        assertFalse(autoCheck)
+        composeTestRule.onNodeWithTag("update_modal_download_speed_text").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -578,6 +617,45 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("kb_fonts_reset_btn").performClick()
         composeTestRule.waitForIdle()
         assertEquals("normal", chosenStyle)
+    }
+
+    @Test
+    fun keyboardSurface_displaysGeminiRamblerLiveTranscriptAndFillerBadge() {
+        var listening by mutableStateOf(true)
+        var refining by mutableStateOf(false)
+        composeTestRule.setContent {
+            com.example.keyboard.ui.SwiftKeyKeyboardSurface(
+                prefs = com.example.data.prefs.KeyboardPreferences(),
+                predictions = com.example.keyboard.engine.PredictionResult("The", "I", "Hey"),
+                currentEditorText = "",
+                clipboardItems = emptyList(),
+                topLearnedEmojis = emptyList(),
+                copilotOutput = "",
+                copilotLoading = false,
+                copilotError = null,
+                isVoiceListening = listening,
+                isVoiceRefining = refining,
+                liveVoiceTranscript = "Let's meet at five",
+                liveFillersRemovedCount = 2,
+                letterRows = listOf(listOf("q", "w", "e"), listOf("a", "s", "d")),
+                callbacks = testKeyboardCallbacks()
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_voice_status_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Gemini Rambler • Listening...").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_partial_transcript").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Let's meet at five").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_fillers_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 fillers removed").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertIsDisplayed()
+
+        // Transition to Gemini Rambler polishing state
+        listening = false
+        refining = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Gemini Rambler • Polishing...").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertDoesNotExist()
     }
 
     private fun testKeyboardCallbacks(

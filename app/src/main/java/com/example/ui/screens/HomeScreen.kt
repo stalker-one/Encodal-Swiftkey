@@ -130,7 +130,14 @@ fun HomeScreen(
     val inlineMultiToneOutput by viewModel.inlineMultiToneOutput.collectAsStateWithLifecycle()
     val inlineMultiToneLoading by viewModel.inlineMultiToneLoading.collectAsStateWithLifecycle()
     val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
+    val ramblerStage by viewModel.ramblerStage.collectAsStateWithLifecycle()
+    val liveVoiceTranscript by viewModel.liveVoiceTranscript.collectAsStateWithLifecycle()
+    val liveFillersRemovedCount by viewModel.liveFillersRemovedCount.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+    val currentOrientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    LaunchedEffect(currentOrientation) {
+        viewModel.activateVoiceRotationGrace()
+    }
     val smartFixResult by viewModel.smartFixResult.collectAsStateWithLifecycle()
     val smartFixLoading by viewModel.smartFixLoading.collectAsStateWithLifecycle()
     val smartFixError by viewModel.smartFixError.collectAsStateWithLifecycle()
@@ -708,6 +715,9 @@ fun HomeScreen(
             multiToneOutputs = inlineMultiToneOutput,
             multiToneLoading = inlineMultiToneLoading,
             isVoiceListening = isVoiceListening,
+            isVoiceRefining = ramblerStage == com.example.ime.RamblerDictationStage.REFINING,
+            liveVoiceTranscript = liveVoiceTranscript,
+            liveFillersRemovedCount = liveFillersRemovedCount,
             letterRows = letterRows,
             externalResizeTrigger = resizeTrigger,
             aiCreations = aiCreations,

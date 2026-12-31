@@ -215,6 +215,15 @@ class SwiftKeyLocalRepository(
         dao.clearUnpinnedClipboard()
     }
 
+    suspend fun pruneExpiredUnpinnedClipboard(
+        retentionHours: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        if (retentionHours <= 0) return@withContext // Never expire
+        val cutoffMs = nowMs - (retentionHours.toLong() * 3_600_000L)
+        dao.deleteExpiredUnpinnedClipboard(cutoffMs)
+    }
+
     suspend fun getAllLearnedWordsOnce(): List<LearnedWordEntity> = withContext(Dispatchers.IO) {
         dao.getAllLearnedWordsOnce()
     }

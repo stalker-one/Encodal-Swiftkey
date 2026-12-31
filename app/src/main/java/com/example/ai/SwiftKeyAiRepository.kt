@@ -67,7 +67,8 @@ enum class RewriteTone(val label: String, val instruction: String) {
     WITTY("Funny", "Clever, playful, witty, lighthearted humor"),
     SOCIAL("Social Post", "Engaging, punchy, expressive with tasteful emojis"),
     POLITE("Polite", "Warm, courteous, empathetic, and tactful"),
-    CONCISE("Concise", "Direct, brief, punchy, removing filler words")
+    CONCISE("Concise", "Direct, brief, punchy, removing filler words"),
+    EMOTIVE("Emotive", "Warm, expressive, heartfelt, and emotionally resonant")
 }
 
 enum class TextEnhancement(val label: String, val instruction: String) {
@@ -184,7 +185,8 @@ class SwiftKeyAiRepository {
             "casual" to Schema.string(description = "Friendly, relaxed conversational rewrite"),
             "witty" to Schema.string(description = "Funny, clever, playful, lighthearted rewrite"),
             "social" to Schema.string(description = "Engaging social post rewrite with tasteful emojis"),
-            "polite" to Schema.string(description = "Warm, courteous, tactful rewrite")
+            "polite" to Schema.string(description = "Warm, courteous, tactful rewrite"),
+            "emotive" to Schema.string(description = "Warm, heartfelt, emotionally resonant rewrite")
         )
     )
 
@@ -208,6 +210,22 @@ class SwiftKeyAiRepository {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = multiToneConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val primaryRamblerModel by lazy {
+        createTextModel(
+            modelName = "gemini-4-hydrogen",
+            level = ThinkingLevel.LOW,
+            systemInstructionText = "You are Gemini Rambler, an ultra-fast conversational voice dictation engine inside a mobile keyboard. Clean the spoken transcript by removing any remaining hesitation fillers (uh, um, er, ah, hmm, stutters, repeated false starts), applying any mid-sentence self-corrections, and adding natural punctuation and capitalization. Keep the speaker's exact language, script, meaning, and tone. Return ONLY the final cleaned text with no quotes, markdown, labels, or explanations."
+        )
+    }
+
+    private val fallbackRamblerModel by lazy {
+        createTextModel(
+            modelName = "gemini-3.5-flash-lite",
+            level = ThinkingLevel.MINIMAL,
+            systemInstructionText = "You are Gemini Rambler, an ultra-fast conversational voice dictation engine inside a mobile keyboard. Clean the spoken transcript by removing any remaining hesitation fillers (uh, um, er, ah, hmm, stutters, repeated false starts), applying any mid-sentence self-corrections, and adding natural punctuation and capitalization. Keep the speaker's exact language, script, meaning, and tone. Return ONLY the final cleaned text with no quotes, markdown, labels, or explanations."
         )
     }
 
@@ -397,6 +415,63 @@ class SwiftKeyAiRepository {
         }
     }
 
+    suspend fun polishRamblerTranscript(
+        transcript: String,
+        languageName: String = "English"
+    ): String {
+        val clean = transcript.trim()
+        if (clean.isEmpty()) return ""
+        val prompt = "Language: $languageName\nSpoken transcript:\n$clean"
+        return try {
+            val refined = try {
+                withTimeout(5_500L) {
+                    val buffer = StringBuilder()
+                    primaryRamblerModel.generateContentStream(prompt).collect { chunk ->
+                        chunk.text?.let(buffer::append)
+                    }
+                    buffer.toString()
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Rambler primary timed out; failing over to flash-lite", e)
+                withTimeout(7_500L) {
+                    val buffer = StringBuilder()
+                    fallbackRamblerModel.generateContentStream(prompt).collect { chunk ->
+                        chunk.text?.let(buffer::append)
+                    }
+                    buffer.toString()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (isTransientAiFailure(e)) {
+                    withTimeout(7_500L) {
+                        val buffer = StringBuilder()
+                        fallbackRamblerModel.generateContentStream(prompt).collect { chunk ->
+                            chunk.text?.let(buffer::append)
+                        }
+                        buffer.toString()
+                    }
+                } else {
+                    throw e
+                }
+            }
+            refined.trim().removeSurrounding("\"").ifBlank { clean }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemini Rambler polish unavailable; keeping real-time cleaned transcript", e)
+            runCatching {
+                withTimeout(5_000L) {
+                    queryFreeCopilotAi(
+                        systemPrompt = "Clean spoken voice dictation: remove filler words (uh, um, er, ah), apply self-corrections, add punctuation and capitalization. Keep original language and meaning. Return ONLY the cleaned text.",
+                        userPrompt = prompt
+                    ).trim().removeSurrounding("\"")
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: clean
+        }
+    }
+
     fun streamToneRewrite(
         sourceText: String,
         tone: RewriteTone,
@@ -418,12 +493,13 @@ class SwiftKeyAiRepository {
         languageName: String = "English"
     ): Map<RewriteTone, String> {
         val prompt = """
-            Rewrite the text below in $languageName into 5 distinct tones:
+            Rewrite the text below in $languageName into 6 distinct tones:
             - professional: polished, clear, business-appropriate
             - casual: friendly, relaxed everyday speech
             - witty: funny, clever, playful, lighthearted
             - social: engaging social post style with tasteful emojis
             - polite: warm, courteous, empathetic
+            - emotive: heartfelt, expressive, emotionally resonant
             Keep meaning intact and return only the rewritten versions.
 
             Text:
@@ -446,7 +522,7 @@ class SwiftKeyAiRepository {
         } catch (e: Exception) {
             Log.w(TAG, "Firebase multi-tone unavailable, falling back to free AI", e)
             val raw = queryFreeCopilotAi(
-                systemPrompt = "Return valid raw JSON with keys professional, casual, witty, social, polite only.",
+                systemPrompt = "Return valid raw JSON with keys professional, casual, witty, social, polite, emotive only.",
                 userPrompt = prompt
             )
             extractJsonObjectString(raw)
@@ -458,7 +534,8 @@ class SwiftKeyAiRepository {
             RewriteTone.CASUAL to json.optString("casual").trim(),
             RewriteTone.WITTY to json.optString("witty").trim(),
             RewriteTone.SOCIAL to json.optString("social").trim(),
-            RewriteTone.POLITE to json.optString("polite").trim()
+            RewriteTone.POLITE to json.optString("polite").trim(),
+            RewriteTone.EMOTIVE to json.optString("emotive").trim()
         ).filterValues { it.isNotEmpty() }
     }
 

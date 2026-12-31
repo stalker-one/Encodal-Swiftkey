@@ -419,6 +419,8 @@ private fun EncodalSwiftKeyApp(
                 onInstallDownloadedApk = viewModel::installDownloadedApk,
                 onRedownloadApk = { release -> viewModel.startInAppApkDownload(release, forceRedownload = true) },
                 onResumeCheckInstallPermission = viewModel::onResumeCheckInstallPermission,
+                autoCheckUpdatesEnabled = prefs.autoCheckUpdatesEnabled,
+                onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
                 onDismiss = viewModel::dismissUpdateModal,
                 onShowSnackbar = ::showMessage
             )
