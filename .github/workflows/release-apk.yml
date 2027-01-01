@@ -24,6 +24,7 @@ permissions:
 jobs:
   build-and-release-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -120,6 +121,7 @@ jobs:
           fi
 
       - name: Run JVM unit tests
+        timeout-minutes: 20
         run: |
           if [ -f "./gradlew" ]; then
             GRADLE_CMD="./gradlew"
