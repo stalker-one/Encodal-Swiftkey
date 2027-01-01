@@ -105,7 +105,7 @@ class ReleaseUpdateWorker(
             return Result.success()
         }
 
-        val outcome = GitHubReleaseUpdater.fetchLatestRelease(prefs.githubRepoSlug)
+        val outcome = GitHubReleaseUpdater.fetchLatestRelease(prefs.githubRepoSlug, applicationContext)
         return outcome.fold(
             onSuccess = { release ->
                 prefsRepo.setLastUpdateCheckTimestamp(System.currentTimeMillis())

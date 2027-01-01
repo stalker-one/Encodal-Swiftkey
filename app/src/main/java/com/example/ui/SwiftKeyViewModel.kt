@@ -1928,7 +1928,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 repoSlug = clean
             )
             _updateCheckState.value = UpdateCheckUiState.Checking
-            val res = GitHubReleaseUpdater.fetchLatestRelease(clean)
+            val res = GitHubReleaseUpdater.fetchLatestRelease(clean, appContext)
             _updateCheckState.value = res.fold(
                 onSuccess = { release ->
                     val existingApk = GitHubReleaseUpdater.getExistingDownloadedApk(

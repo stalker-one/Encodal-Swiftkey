@@ -2,6 +2,7 @@ package com.example.update
 
 import android.app.DownloadManager
 import android.content.Context
+import org.json.JSONObject
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -110,6 +111,7 @@ object GitHubReleaseUpdater {
     private data class CachedRelease(val savedAtMs: Long, val info: ReleaseUpdateInfo)
     private val releaseCache = java.util.concurrent.ConcurrentHashMap<String, CachedRelease>()
     private const val RELEASE_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val RELEASE_CACHE_PREFS = "github_release_cache"
 
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
         "github.com",
@@ -264,12 +266,16 @@ object GitHubReleaseUpdater {
         }.toSet()
     }
 
-    suspend fun fetchLatestRelease(repoInput: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
+    suspend fun fetchLatestRelease(
+        repoInput: String,
+        context: Context? = null
+    ): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         val parsed = parseOwnerRepo(repoInput)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid GitHub repo as owner/repo"))
         val (owner, repo) = parsed
         val cacheKey = "$owner/$repo".lowercase()
         val cachedRelease = releaseCache[cacheKey]
+            ?: context?.let { readPersistedReleaseCache(it, cacheKey) }?.also { releaseCache[cacheKey] = it }
         if (cachedRelease != null && System.currentTimeMillis() - cachedRelease.savedAtMs < RELEASE_CACHE_TTL_MS) {
             return@withContext Result.success(cachedRelease.info)
         }
@@ -311,11 +317,14 @@ object GitHubReleaseUpdater {
                 isNewerThanCurrent = isRemoteVersionNewer(dto.tagName, BuildConfig.VERSION_NAME),
                 sha256Digest = parsedDigest
             )
-            releaseCache[cacheKey] = CachedRelease(System.currentTimeMillis(), info)
+            val cached = CachedRelease(System.currentTimeMillis(), info)
+            releaseCache[cacheKey] = cached
+            context?.let { persistReleaseCache(it, cacheKey, cached) }
             Result.success(info)
         } catch (e: HttpException) {
-            if (e.code() == 403) {
+            if (e.code() == 403 || e.code() == 429 || e.code() >= 500) {
                 val stale = releaseCache[cacheKey]
+                    ?: context?.let { readPersistedReleaseCache(it, cacheKey) }?.also { releaseCache[cacheKey] = it }
                 if (stale != null) return@withContext Result.success(stale.info)
             }
             val msg = when (e.code()) {
@@ -325,9 +334,51 @@ object GitHubReleaseUpdater {
             }
             Result.failure(IllegalStateException(msg, e))
         } catch (e: Exception) {
-            Result.failure(e)
+            val stale = releaseCache[cacheKey]
+                ?: context?.let { readPersistedReleaseCache(it, cacheKey) }?.also { releaseCache[cacheKey] = it }
+            if (stale != null) Result.success(stale.info) else Result.failure(e)
         }
     }
+
+    private fun persistReleaseCache(context: Context, key: String, cached: CachedRelease) {
+        runCatching {
+            val info = cached.info
+            val json = JSONObject()
+                .put("savedAtMs", cached.savedAtMs)
+                .put("tagName", info.tagName)
+                .put("title", info.title)
+                .put("whatsNewBody", info.whatsNewBody)
+                .put("htmlUrl", info.htmlUrl)
+                .put("publishedDate", info.publishedDate)
+                .put("apkAssetName", info.apkAssetName ?: JSONObject.NULL)
+                .put("apkDownloadUrl", info.apkDownloadUrl ?: JSONObject.NULL)
+                .put("apkSizeBytes", info.apkSizeBytes)
+                .put("isNewerThanCurrent", info.isNewerThanCurrent)
+                .put("sha256Digest", info.sha256Digest ?: JSONObject.NULL)
+            context.applicationContext.getSharedPreferences(RELEASE_CACHE_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(key, json.toString()).apply()
+        }
+    }
+
+    private fun readPersistedReleaseCache(context: Context, key: String): CachedRelease? = runCatching {
+        val raw = context.applicationContext.getSharedPreferences(RELEASE_CACHE_PREFS, Context.MODE_PRIVATE)
+            .getString(key, null) ?: return@runCatching null
+        val json = JSONObject(raw)
+        val tag = json.optString("tagName").takeIf { it.isNotBlank() } ?: return@runCatching null
+        val info = ReleaseUpdateInfo(
+            tagName = tag,
+            title = json.optString("title", tag),
+            whatsNewBody = json.optString("whatsNewBody", "Latest release notes are cached."),
+            htmlUrl = json.optString("htmlUrl", ""),
+            publishedDate = json.optString("publishedDate", ""),
+            apkAssetName = json.optString("apkAssetName").takeIf { it.isNotBlank() && it != "null" },
+            apkDownloadUrl = json.optString("apkDownloadUrl").takeIf { it.isNotBlank() && it != "null" },
+            apkSizeBytes = json.optLong("apkSizeBytes", 0L),
+            isNewerThanCurrent = json.optBoolean("isNewerThanCurrent", false),
+            sha256Digest = json.optString("sha256Digest").takeIf { it.matches(SHA256_HEX_REGEX) }
+        )
+        CachedRelease(json.optLong("savedAtMs", 0L), info)
+    }.getOrNull()
 
     private fun fetchSidecarSha256(url: String): String? {
         if (!isAllowedDownloadUrl(url)) return null

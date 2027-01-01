@@ -1054,6 +1054,13 @@ class EncodalImeService :
                 queueTypingStats(wordsDelta = 1)
                 serviceScope.launch {
                     localRepo.recordTypedWord(word, prev, langCode)
+                    // Treat a completed keyboard-typed word as a recent clipboard-history
+                    // entry when clipboard history is enabled. This updates duplicate words'
+                    // timestamps so the newest use appears at the top without changing the
+                    // Android system clipboard itself.
+                    if (latestPrefs.rememberCopiedItems) {
+                        localRepo.saveClipboardText(word)
+                    }
                     localRepo.getLearnedWord(word, langCode)?.let { learned ->
                         pinnedClipboardSyncManager.pushLearnedWord(learned)
                     }
