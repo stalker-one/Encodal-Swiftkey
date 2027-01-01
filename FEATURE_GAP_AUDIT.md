@@ -1,0 +1,41 @@
+# Encodal SwiftKey — Feature Gap Audit
+
+Audit basis: source code on `main` at commit `3172fe1c51cd8102fc31b68a65c3acf22b26fbd8`. This is a source-level review; it is not a claim that every Android device/runtime path has been exercised.
+
+## Confirmed gaps and limitations
+
+### P0 — Language catalog overstates functional coverage
+- The catalog combines featured keyboard presets, Android/JVM locale entries, and a manually maintained list of language names.
+- Most catalog entries map to one of a small set of keyboard scripts; listing a locale does not provide a dedicated native layout, dictionary, prediction model, or autocorrect rules for that language.
+- The previous catalog code manufactured regional-dialect entries when the count was below 710. That synthetic padding has been removed.
+- Translation code mapping is a separate, manually maintained map. Unmapped names can fall back to English, which is unsafe for user expectations. Follow-up work should expose the translation provider's actual supported target-language list and disable unsupported targets instead of silently falling back.
+
+### P1 — Grammar coverage is narrow
+- `InlineGrammarEngine` is local/offline and currently English-scoped. Rules cover common spacing, punctuation, capitalization, contractions, repeated words, and a limited set of agreement/context corrections.
+- It is not a full grammar engine and does not provide equivalent grammar correction across every catalog language.
+- Follow-up: add locale-specific rule sets only with regression tests, and preserve URLs, code, usernames, and mixed-script text.
+
+### P1 — Prediction and swipe coverage varies by language
+- The prediction engine has curated core vocabulary for only a subset of languages. Other language choices do not automatically gain a complete dictionary, next-word model, or equivalent swipe decoding.
+- Follow-up: label prediction coverage accurately; add locale-specific fixtures and measure top-3 prediction accuracy before claiming parity.
+
+### P1 — OCR has two different operating modes
+- Latin OCR uses bundled on-device ML Kit.
+- Urdu/Arabic and auto/mixed-script OCR route to Firebase AI Logic only after the user selects that mode. These modes depend on network, Firebase/App Check configuration, and valid project configuration; they are not offline OCR.
+- Follow-up: verify cancellation, permission-denied, offline, oversized-image, and malformed-response behavior on-device.
+
+### P1 — Release/update safety needs end-to-end verification
+- The app checks GitHub Releases and offers APK downloads, but source review alone does not establish that every downloaded APK is cryptographically verified before install.
+- Follow-up: verify URL allowlisting, version comparison, download recovery, package-installer permission flow, and integrity verification using a release-published SHA-256 checked before installation.
+
+### P2 — Test coverage is mostly unit/Robolectric
+- The existing release workflow runs JVM unit tests and builds/publishes the APK.
+- A successful JVM/Robolectric run does not replace physical-device testing of IME lifecycle, keyboard switching, voice permissions, clipboard privacy, cloud sync conflicts, camera/photo-picker behavior, and APK update installation.
+- Follow-up: add focused regression tests for language/translation resolution, grammar protected spans, clipboard expiry/pinning, backup import/export validation, and update version parsing; add a documented manual device QA checklist.
+
+## Changes in this batch
+- Removed synthetic regional-dialect padding that existed only to force a 700+ count.
+- Corrected the release workflow step label to match its actual Java 21 configuration.
+
+## Verification boundary
+Workflow run #35 on the previous `main` commit succeeded, including JVM unit tests, APK build, and GitHub Release publication. These staged changes have not yet been built or tested by CI. The previous successful run must not be treated as validation of this batch.

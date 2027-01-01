@@ -83,7 +83,7 @@ object LanguageCatalog {
         val seenCodes = featuredLanguages.map { it.code }.toMutableSet()
         val combined = featuredLanguages.toMutableList()
 
-        // Add JVM Locale catalog entries + regional variants to provide 700+ authentic languages & dialects
+        // Add real JVM locale entries. Locale entries are not a guarantee of a dedicated keyboard layout or translation target.
         Locale.getAvailableLocales()
             .filter { it.language.isNotBlank() && it.displayLanguage.isNotBlank() }
             .sortedBy { it.displayName }
@@ -133,68 +133,8 @@ object LanguageCatalog {
             }
         }
 
-        // Pad any remaining regional dialects if JVM locale count varies by Android API level so 700+ is always guaranteed
-        val regionalDialects = listOf(
-            "English (India)", "English (Ireland)", "English (New Zealand)", "English (South Africa)",
-            "English (Singapore)", "English (Nigeria)", "English (Philippines)", "English (Kenya)",
-            "French (Canada)", "French (Belgium)", "French (Switzerland)", "French (Morocco)",
-            "French (Senegal)", "Spanish (Mexico)", "Spanish (Argentina)", "Spanish (Colombia)",
-            "Spanish (Chile)", "Spanish (Peru)", "Spanish (Venezuela)", "Spanish (Ecuador)",
-            "German (Austria)", "German (Switzerland)", "German (Liechtenstein)", "Arabic (Egypt)",
-            "Arabic (UAE)", "Arabic (Morocco)", "Arabic (Jordan)", "Arabic (Iraq)", "Arabic (Algeria)",
-            "Portuguese (Angola)", "Portuguese (Mozambique)", "Italian (Switzerland)", "Dutch (Belgium)",
-            "Swedish (Finland)", "Tamil (Singapore)", "Tamil (Sri Lanka)", "Bengali (Bangladesh)",
-            "Malay (Brunei)", "Malay (Singapore)", "Swahili (Kenya)", "Swahili (Tanzania)",
-            "Uzbek (Latin)", "Serbian (Latin)", "Azerbaijani (Latin)", "Kurdish (Sorani)"
-        )
-        regionalDialects.forEachIndexed { idx, label ->
-            val slug = "dialect_${idx}_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
-            if (slug !in seenCodes) {
-                seenCodes.add(slug)
-                combined.add(
-                    KeyboardLanguage(
-                        code = slug,
-                        displayName = label,
-                        nativeName = label,
-                        region = label.substringAfter("(", "Regional").substringBefore(")"),
-                        script = inferScriptFromName(label),
-                        isFeatured = false
-                    )
-                )
-            }
-        }
-
-        // Ensure 700+ unique languages & regional variants regardless of device JVM locale list
-        if (combined.size < 710) {
-            val baseForVariants = combined.filter { !it.displayName.contains("(") }.take(85)
-            val supplementaryRegions = listOf(
-                "Global", "Standard", "Northern", "Southern", "Eastern", "Western",
-                "Central", "Regional", "Classical", "Modern"
-            )
-            var variantIdx = 0
-            for (base in baseForVariants) {
-                if (combined.size >= 715) break
-                val baseIso = base.code.substringBefore("_").lowercase()
-                for (reg in supplementaryRegions) {
-                    if (combined.size >= 715) break
-                    val vName = "${base.displayName} ($reg)"
-                    val vCode = "${baseIso}_reg_${variantIdx++}"
-                    if (vCode !in seenCodes && combined.none { it.displayName.equals(vName, ignoreCase = true) }) {
-                        seenCodes.add(vCode)
-                        combined.add(
-                            KeyboardLanguage(
-                                code = vCode,
-                                displayName = vName,
-                                nativeName = base.nativeName,
-                                region = reg,
-                                script = base.script,
-                                isFeatured = false
-                            )
-                        )
-                    }
-                }
-            }
-        }
+        // Do not fabricate synthetic dialects or locale codes just to reach a marketing count.
+        // The catalog size is not the same as the number of supported keyboard layouts or translation targets.
 
         combined
     }
