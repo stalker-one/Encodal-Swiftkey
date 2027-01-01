@@ -210,7 +210,7 @@ fun AuthScreen(
             }
 
             Text(
-                text = "Guest mode unlocks the full AI keyboard, 700+ languages, free translator & themes locally. Sign in anytime in Settings for cloud sync.",
+                text = "Guest mode unlocks the AI keyboard, multilingual typing, translator & themes locally. Sign in anytime in Settings for cloud sync.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.68f),
                 textAlign = TextAlign.Center
