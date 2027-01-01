@@ -870,7 +870,7 @@ class PredictionAndSwipeEngine(
 
     fun noteLearnedWord(word: String, previousWord: String? = null) {
         val clean = word.trim()
-        if (clean.length < 2 || isBlocked(clean)) return
+        if (clean.isEmpty() || (clean.length < 2 && !clean.all(Char::isDigit)) || isBlocked(clean)) return
         val existing = cachedLearnedWords
         if (existing.isEmpty() || !existing.first().equals(clean, ignoreCase = false)) {
             val next = ArrayList<String>(minOf(existing.size + 1, 2000))

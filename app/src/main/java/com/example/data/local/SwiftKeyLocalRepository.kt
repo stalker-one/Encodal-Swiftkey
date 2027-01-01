@@ -100,7 +100,7 @@ class SwiftKeyLocalRepository(
     ) = withContext(Dispatchers.IO) {
         val clean = word.trim().take(80)
         val lang = languageCode.trim().take(40).ifBlank { "en_us" }
-        if (clean.length < 2) return@withContext
+        if (clean.isEmpty() || (clean.length < 2 && !clean.all(Char::isDigit))) return@withContext
         val lower = clean.lowercase()
         val existing = dao.getLearnedWord(lower, lang)
         val now = System.currentTimeMillis()
@@ -191,7 +191,7 @@ class SwiftKeyLocalRepository(
     ) = withContext(Dispatchers.IO) {
         words.forEach { (word, lang, isSlang) ->
             val clean = word.trim()
-            if (clean.length >= 2) {
+            if (clean.length >= 2 || (clean.isNotEmpty() && clean.all(Char::isDigit))) {
                 val lower = clean.lowercase()
                 val existing = dao.getLearnedWord(lower, lang)
                 if (existing == null) {

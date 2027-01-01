@@ -1065,7 +1065,7 @@ class EncodalImeService :
             }
         }
 
-        if (word.length >= 2) {
+        if (word.length >= 2 || (word.isNotEmpty() && word.all(Char::isDigit))) {
             val prev = previousCommittedWord
             previousCommittedWord = word
             if (!incognito && !isSensitiveField && !isNoLearningField && !latestPrefs.incognitoMode) {

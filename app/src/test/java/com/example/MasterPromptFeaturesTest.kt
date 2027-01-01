@@ -244,6 +244,25 @@ class MasterPromptFeaturesTest {
     }
 
     @Test
+    fun learnedVocabulary_supportsNumericTokensAndPredictsThemByPrefix() = runTest {
+        localRepo.recordTypedWord("2027", null, "en_us")
+        localRepo.recordTypedWord("7", null, "en_us")
+        assertNotNull("Multi-digit values should be learned", localRepo.getLearnedWord("2027", "en_us"))
+        assertNotNull("Single-digit values should be learned", localRepo.getLearnedWord("7", "en_us"))
+
+        predictionEngine.noteLearnedWord("2027")
+        predictionEngine.noteLearnedWord("7")
+        val twoZero = predictionEngine.predictFast(
+            currentToken = "20",
+            previousWord = null,
+            activeLanguageCodes = listOf("en_us"),
+            autoCorrectEnabled = false,
+            currentLanguageCode = "en_us"
+        )
+        assertTrue("Expected learned numeric completion in $twoZero", listOf(twoZero.left, twoZero.center, twoZero.right).any { it == "2027" })
+    }
+
+    @Test
     fun clipboardRepository_preservesLargeTextWithoutTruncatingAndSupportsExpiry() = runTest {
         val largeText = buildString {
             repeat(120_000) { append(('a'.code + (it % 26)).toChar()) }
