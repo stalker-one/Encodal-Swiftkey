@@ -114,6 +114,7 @@ class EncodalImeService :
     private var ramblerStage by mutableStateOf(RamblerDictationStage.IDLE)
     private var liveVoiceTranscript by mutableStateOf("")
     private var liveFillersRemovedCount by mutableStateOf(0)
+    private var voiceRmsLevel by mutableStateOf(0f)
     private var voiceErrorHint by mutableStateOf<String?>(null)
     private var pendingVoicePolish by mutableStateOf<String?>(null)
     private var grammarSuggestion by mutableStateOf<GrammarSuggestion?>(null)
@@ -209,6 +210,7 @@ class EncodalImeService :
                         isVoiceRefining = ramblerStage == RamblerDictationStage.REFINING,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
+                        voiceRmsLevel = voiceRmsLevel,
                         voiceErrorHint = voiceErrorHint,
                         pendingVoicePolish = pendingVoicePolish,
                         grammarSuggestion = grammarSuggestion,
@@ -306,6 +308,7 @@ class EncodalImeService :
             liveVoiceTranscript = ""
             liveFillersRemovedCount = 0
         }
+        voiceRmsLevel = 0f
         runCatching { speechRecognizer?.cancel() }
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
@@ -1279,7 +1282,10 @@ class EncodalImeService :
                         ramblerStage = RamblerDictationStage.LISTENING
                     }
                     override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val normalized = RamblerVoiceProcessor.normalizeRmsDb(rmsdB)
+                        voiceRmsLevel = (voiceRmsLevel * 0.45f) + (normalized * 0.55f)
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
                         // Keep recognizer alive until onResults arrives so rotation grace window stays intact

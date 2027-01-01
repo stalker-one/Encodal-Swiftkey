@@ -7,6 +7,12 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -160,6 +166,7 @@ import com.example.keyboard.model.LanguageCatalog
 import com.example.keyboard.model.ReactionGifSticker
 import java.io.File
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class ShiftMode { OFF, ONCE, CAPS_LOCK }
 
@@ -262,6 +269,7 @@ fun SwiftKeyKeyboardSurface(
     isVoiceRefining: Boolean = false,
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
+    voiceRmsLevel: Float = 0f,
     voiceErrorHint: String? = null,
     pendingVoicePolish: String? = null,
     grammarSuggestion: GrammarSuggestion? = null,
@@ -636,6 +644,8 @@ fun SwiftKeyKeyboardSurface(
                         isVoiceRefining = isVoiceRefining,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
+                        voiceRmsLevel = voiceRmsLevel,
+                        fillerRemovalEnabled = prefs.ramblerVoiceEnabled,
                         voiceErrorHint = voiceErrorHint ?: if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
                         pendingVoicePolish = if (!isSensitiveField) pendingVoicePolish else null,
                         grammarSuggestion = if (!isSensitiveField && prefs.grammarCheckEnabled) grammarSuggestion else null,
@@ -650,6 +660,13 @@ fun SwiftKeyKeyboardSurface(
                         onDismissPendingVoicePolish = callbacks.onDismissPendingVoicePolish,
                         showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = recentCopiedText?.takeIf { it.isNotBlank() },
+                        recentClipboardSnippets = remember(clipboardItems, recentCopiedText, prefs.incognitoMode, isSensitiveField) {
+                            if (prefs.incognitoMode || isSensitiveField) emptyList()
+                            else com.example.ime.SystemClipboardMonitor.selectRecentClipboardSnippets(
+                                items = clipboardItems,
+                                activeCopiedText = recentCopiedText
+                            )
+                        },
                         liveTranslateEnabled = liveTranslateBarEnabled,
                         isTranslatorActive = liveTranslateBarEnabled ||
                             activePanel == KeyboardInlinePanel.TRANSLATOR ||
@@ -1525,6 +1542,8 @@ private fun SwiftKeyTopBar(
     isVoiceRefining: Boolean = false,
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
+    voiceRmsLevel: Float = 0f,
+    fillerRemovalEnabled: Boolean = true,
     voiceErrorHint: String? = null,
     pendingVoicePolish: String? = null,
     grammarSuggestion: GrammarSuggestion? = null,
@@ -1539,6 +1558,7 @@ private fun SwiftKeyTopBar(
     onDismissPendingVoicePolish: () -> Unit = {},
     showLastClipOnPredictionBar: Boolean = false,
     latestClipboardText: String? = null,
+    recentClipboardSnippets: List<String> = emptyList(),
     liveTranslateEnabled: Boolean,
     isTranslatorActive: Boolean = false,
     translatorSourceLang: String,
@@ -1572,6 +1592,7 @@ private fun SwiftKeyTopBar(
     var pendingRemoveWord by remember { mutableStateOf<String?>(null) }
     var pickingLangSlot by remember { mutableStateOf<String?>(null) } // "source" | "target" | null
     var pickerSearchQuery by remember { mutableStateOf("") }
+    var showWordCandidatesOverride by remember(latestClipboardText) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1634,35 +1655,38 @@ private fun SwiftKeyTopBar(
         // Conversational Voice-to-Text Banner (Android SpeechRecognizer + Firebase AI Logic)
         AnimatedVisibility(visible = isVoiceListening || isVoiceRefining || !voiceErrorHint.isNullOrBlank()) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        when {
-                            isVoiceRefining -> theme.accent.copy(alpha = 0.14f)
-                            isVoiceListening -> Color(0xFFEF4444).copy(alpha = 0.14f)
-                            else -> theme.specialKeyBg
-                        }
+                        Brush.horizontalGradient(
+                            when {
+                                isVoiceRefining -> listOf(theme.accent.copy(alpha = 0.20f), theme.accent.copy(alpha = 0.08f))
+                                isVoiceListening -> listOf(Color(0xFFEF4444).copy(alpha = 0.20f), Color(0xFFEF4444).copy(alpha = 0.07f))
+                                else -> listOf(theme.specialKeyBg, theme.specialKeyBg)
+                            }
+                        )
                     )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("kb_voice_status_banner")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isVoiceRefining) {
-                        CircularProgressIndicator(
-                            color = theme.accent,
-                            strokeWidth = 1.6.dp,
-                            modifier = Modifier.size(13.dp)
+                    if (isVoiceListening || isVoiceRefining) {
+                        VoiceListeningWaveform(
+                            isRefining = isVoiceRefining,
+                            rmsLevel = voiceRmsLevel,
+                            accentColor = if (isVoiceRefining) theme.accent else Color(0xFFEF4444),
+                            modifier = Modifier.testTag("kb_voice_waveform")
                         )
                     } else {
                         Icon(
-                            imageVector = if (isVoiceListening) Icons.Default.Mic else Icons.Default.AutoAwesome,
-                            contentDescription = if (isVoiceListening) "Voice typing listening" else "Voice status",
-                            tint = if (isVoiceListening) Color(0xFFEF4444) else theme.accent,
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Voice status",
+                            tint = theme.accent,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -1672,8 +1696,8 @@ private fun SwiftKeyTopBar(
                             isVoiceListening -> "Voice Typing • Listening..."
                             else -> voiceErrorHint.orEmpty()
                         },
-                        color = theme.keyText.copy(alpha = 0.92f),
-                        fontSize = 11.sp,
+                        color = theme.keyText.copy(alpha = 0.94f),
+                        fontSize = 11.5.sp,
                         fontWeight = if (isVoiceListening || isVoiceRefining) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1683,14 +1707,15 @@ private fun SwiftKeyTopBar(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(theme.accent.copy(alpha = 0.18f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .background(theme.accent.copy(alpha = 0.20f))
+                                .border(0.6.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("kb_voice_fillers_badge")
                         ) {
                             Text(
                                 text = "$liveFillersRemovedCount filler${if (liveFillersRemovedCount == 1) "" else "s"} removed",
                                 color = theme.accent,
-                                fontSize = 9.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1734,15 +1759,49 @@ private fun SwiftKeyTopBar(
                         )
                     }
                 }
+                if ((isVoiceListening || isVoiceRefining) && fillerRemovalEnabled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("kb_voice_filler_status_row")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (liveFillersRemovedCount > 0) Color(0xFF10B981)
+                                    else theme.accent.copy(alpha = 0.75f)
+                                )
+                        )
+                        Text(
+                            text = when {
+                                isVoiceRefining -> "Polishing grammar & punctuation after live cleanup"
+                                liveFillersRemovedCount > 0 -> "Live speech filler removal active — transcript cleaned automatically"
+                                else -> "Filler filter live ('uh', 'um', 'er', 'like')"
+                            },
+                            color = theme.keyText.copy(alpha = 0.68f),
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 if (liveVoiceTranscript.isNotBlank() && (isVoiceListening || isVoiceRefining)) {
                     Text(
                         text = liveVoiceTranscript,
-                        color = theme.keyText.copy(alpha = 0.85f),
-                        fontSize = 11.sp,
+                        color = theme.keyText.copy(alpha = 0.90f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(theme.barBg.copy(alpha = 0.5f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                             .testTag("kb_voice_partial_transcript")
                     )
                 }
@@ -2486,63 +2545,122 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
-                val showCenterPaste = showLastClipOnPredictionBar &&
-                    !latestClipboardText.isNullOrBlank() &&
+                val hasActiveCopied = !latestClipboardText.isNullOrBlank()
+                val showClipboardStrip = showLastClipOnPredictionBar &&
+                    (hasActiveCopied || recentClipboardSnippets.isNotEmpty()) &&
                     !predictions.isActivelyTyping &&
                     !liveTranslateEnabled &&
-                    !isTranslatorActive
+                    !isTranslatorActive &&
+                    !showWordCandidatesOverride
 
-                val hasLeftSlot = predictions.left.isNotBlank() &&
-                    !predictions.left.equals(predictions.center, ignoreCase = true)
-                val hasRightSlot = predictions.right.isNotBlank() &&
-                    !predictions.right.equals(predictions.center, ignoreCase = true) &&
-                    !predictions.right.equals(predictions.left, ignoreCase = true)
-
-                if (hasLeftSlot) {
-                    PredictionSlot(
-                        text = predictions.left,
-                        isCenter = false,
-                        theme = theme,
-                        modifier = Modifier.weight(1f).testTag("kb_pred_left"),
-                        onClick = { onPredictionClick(predictions.left) },
-                        onLongClick = { pendingRemoveWord = predictions.left }
-                    )
-                    Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-                }
-                if (showCenterPaste) {
-                    val clipText = latestClipboardText.orEmpty()
-                    val isCopiedLink = remember(clipText) {
-                        com.example.ime.SystemClipboardMonitor.isLink(clipText)
-                    }
+                if (showClipboardStrip) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .weight(1.25f)
-                            .padding(horizontal = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(theme.specialKeyBg)
-                            .clickable { onQuickPasteClipboard(clipText) }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                            .testTag("kb_pred_quick_paste")
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 2.dp)
+                            .testTag("kb_clipboard_candidate_strip")
                     ) {
-                        Icon(
-                            imageVector = if (isCopiedLink) Icons.Default.Link else Icons.Default.ContentPaste,
-                            contentDescription = if (isCopiedLink) "Paste copied link" else "Paste copied text",
-                            tint = theme.accent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = clipText.replace('\n', ' ').take(20),
-                            color = theme.keyText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (hasActiveCopied) {
+                            val clipText = latestClipboardText.orEmpty()
+                            val isCopiedLink = remember(clipText) {
+                                com.example.ime.SystemClipboardMonitor.isLink(clipText)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(theme.accent.copy(alpha = 0.18f))
+                                    .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable { onQuickPasteClipboard(clipText) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("kb_pred_quick_paste")
+                            ) {
+                                Icon(
+                                    imageVector = if (isCopiedLink) Icons.Default.Link else Icons.Default.ContentPaste,
+                                    contentDescription = if (isCopiedLink) "Paste copied link" else "Paste copied text",
+                                    tint = theme.accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = clipText.replace('\n', ' ').take(24),
+                                    color = theme.keyText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        recentClipboardSnippets.forEachIndexed { idx, snippet ->
+                            val isSnippetLink = remember(snippet) {
+                                com.example.ime.SystemClipboardMonitor.isLink(snippet)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(theme.specialKeyBg)
+                                    .clickable { onQuickPasteClipboard(snippet) }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .testTag("kb_recent_clip_chip_$idx")
+                            ) {
+                                if (isSnippetLink) {
+                                    Icon(
+                                        imageVector = Icons.Default.Link,
+                                        contentDescription = "Paste recent link",
+                                        tint = theme.keyText.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = snippet.replace('\n', ' ').take(18),
+                                    color = theme.keyText.copy(alpha = 0.88f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showWordCandidatesOverride = true }
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
+                                .testTag("kb_clip_strip_show_words")
+                        ) {
+                            Text(
+                                text = "Words",
+                                color = theme.keyText.copy(alpha = 0.58f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 } else {
+                    val hasLeftSlot = predictions.left.isNotBlank() &&
+                        !predictions.left.equals(predictions.center, ignoreCase = true)
+                    val hasRightSlot = predictions.right.isNotBlank() &&
+                        !predictions.right.equals(predictions.center, ignoreCase = true) &&
+                        !predictions.right.equals(predictions.left, ignoreCase = true)
+
+                    if (hasLeftSlot) {
+                        PredictionSlot(
+                            text = predictions.left,
+                            isCenter = false,
+                            theme = theme,
+                            modifier = Modifier.weight(1f).testTag("kb_pred_left"),
+                            onClick = { onPredictionClick(predictions.left) },
+                            onLongClick = { pendingRemoveWord = predictions.left }
+                        )
+                        Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                    }
                     PredictionSlot(
                         text = predictions.center,
                         isCenter = true,
@@ -2551,17 +2669,17 @@ private fun SwiftKeyTopBar(
                         onClick = { onPredictionClick(predictions.center) },
                         onLongClick = { if (predictions.center.isNotBlank()) pendingRemoveWord = predictions.center }
                     )
-                }
-                if (hasRightSlot) {
-                    Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
-                    PredictionSlot(
-                        text = predictions.right,
-                        isCenter = false,
-                        theme = theme,
-                        modifier = Modifier.weight(1f).testTag("kb_pred_right"),
-                        onClick = { onPredictionClick(predictions.right) },
-                        onLongClick = { pendingRemoveWord = predictions.right }
-                    )
+                    if (hasRightSlot) {
+                        Box(modifier = Modifier.width(1.dp).height(18.dp).background(theme.keyText.copy(alpha = 0.14f)))
+                        PredictionSlot(
+                            text = predictions.right,
+                            isCenter = false,
+                            theme = theme,
+                            modifier = Modifier.weight(1f).testTag("kb_pred_right"),
+                            onClick = { onPredictionClick(predictions.right) },
+                            onLongClick = { pendingRemoveWord = predictions.right }
+                        )
+                    }
                 }
 
                 if (!predictions.emojiHint.isNullOrBlank()) {
@@ -2744,4 +2862,51 @@ private fun PredictionSlot(
         )
     }
 }
+
+@Composable
+private fun VoiceListeningWaveform(
+    isRefining: Boolean,
+    rmsLevel: Float,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "voice_wave")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isRefining) 1100 else 760, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "voice_wave_phase"
+    )
+    val barCount = 7
+    val weights = remember { listOf(0.55f, 0.8f, 1.0f, 0.9f, 1.0f, 0.78f, 0.52f) }
+    val safeRms = rmsLevel.coerceIn(0f, 1f)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        modifier = modifier.height(18.dp)
+    ) {
+        for (i in 0 until barCount) {
+            val wave = ((sin(phase + i * 0.78f) + 1f) * 0.5f)
+            val amplitude = if (isRefining) {
+                0.30f + wave * 0.45f
+            } else {
+                0.24f + wave * (0.34f + safeRms * 0.42f)
+            }
+            val barHeightDp = (5f + amplitude * 13f * weights[i]).dp
+            val barAlpha = (0.55f + amplitude * 0.45f).coerceIn(0.45f, 1f)
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(barHeightDp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accentColor.copy(alpha = barAlpha))
+            )
+        }
+    }
+}
+
 

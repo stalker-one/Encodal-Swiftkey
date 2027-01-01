@@ -57,6 +57,38 @@ object SystemClipboardMonitor {
         return LINK_REGEX.matches(clean)
     }
 
+    const val RECENT_SNIPPET_WINDOW_MS = 24L * 3_600_000L
+
+    /**
+     * Selects up to [maxCount] distinct recent unpinned clipboard snippets for instant pasting
+     * in the candidate strip. Pinned or expired saved notes are intentionally excluded.
+     */
+    fun selectRecentClipboardSnippets(
+        items: List<com.example.data.local.ClipboardItemEntity>,
+        activeCopiedText: String?,
+        nowMs: Long = System.currentTimeMillis(),
+        maxCount: Int = 3,
+        maxAgeMs: Long = RECENT_SNIPPET_WINDOW_MS
+    ): List<String> {
+        if (maxCount <= 0 || items.isEmpty()) return emptyList()
+        val activeNormalized = activeCopiedText?.trim()?.lowercase()
+        val cutoff = nowMs - maxAgeMs
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        for (item in items.sortedByDescending { it.createdAt }) {
+            if (item.isPinned) continue
+            if (item.createdAt < cutoff) continue
+            val clean = sanitizeCopiedCandidate(item.text) ?: continue
+            val key = clean.lowercase()
+            if (activeNormalized != null && key == activeNormalized) continue
+            if (seen.add(key)) {
+                result.add(clean)
+                if (result.size >= maxCount) break
+            }
+        }
+        return result
+    }
+
     private fun isSensitiveClip(description: ClipDescription?): Boolean {
         if (description == null) return false
         val extras = description.extras ?: return false

@@ -644,6 +644,8 @@ class KeyboardLayoutUiTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("kb_voice_status_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_waveform").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_voice_filler_status_row").assertIsDisplayed()
         composeTestRule.onNodeWithText("Voice Typing • Listening...").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_partial_transcript").assertIsDisplayed()
         composeTestRule.onNodeWithText("Let's meet at five").assertIsDisplayed()
@@ -655,6 +657,7 @@ class KeyboardLayoutUiTest {
         listening = false
         refining = true
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_voice_waveform").assertIsDisplayed()
         composeTestRule.onNodeWithText("Voice Typing • Polishing...").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertDoesNotExist()
     }
@@ -667,14 +670,22 @@ class KeyboardLayoutUiTest {
             isPinned = true,
             createdAt = 1_000L
         )
+        val recentUnpinned = com.example.data.local.ClipboardItemEntity(
+            id = 100L,
+            text = "Recent snippet note",
+            isPinned = false,
+            createdAt = System.currentTimeMillis() - 60_000L
+        )
+        var clips by mutableStateOf(listOf(savedPinnedClip))
         var activeCopied by mutableStateOf<String?>(null)
+        var pastedText: String? = null
 
         composeTestRule.setContent {
             com.example.keyboard.ui.SwiftKeyKeyboardSurface(
                 prefs = com.example.data.prefs.KeyboardPreferences(showLastClipOnPredictionBar = true),
                 predictions = com.example.keyboard.engine.PredictionResult("I", "the", "you", isActivelyTyping = false),
                 currentEditorText = "",
-                clipboardItems = listOf(savedPinnedClip),
+                clipboardItems = clips,
                 recentCopiedText = activeCopied,
                 topLearnedEmojis = emptyList(),
                 copilotOutput = "",
@@ -682,22 +693,32 @@ class KeyboardLayoutUiTest {
                 copilotError = null,
                 isVoiceListening = false,
                 letterRows = listOf(listOf("q", "w", "e"), listOf("a", "s", "d")),
-                callbacks = testKeyboardCallbacks()
+                callbacks = testKeyboardCallbacks(onPasteClipboard = { pastedText = it })
             )
         }
         composeTestRule.waitForIdle()
         // Saved/pinned clip must NOT appear when nothing is actively copied
         composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
 
-        // Actively copied link MUST appear with link content description
+        // Actively copied link MUST appear alongside recent unpinned clipboard snippets
+        clips = listOf(savedPinnedClip, recentUnpinned)
         activeCopied = "https://github.com/stalker-one/Encodal-Swiftkey"
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_clipboard_candidate_strip").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Paste copied link").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_recent_clip_chip_0").assertIsDisplayed().performClick()
+        assertEquals("Recent snippet note", pastedText)
+
+        // Switching to Words restores prediction slots cleanly
+        composeTestRule.onNodeWithTag("kb_clip_strip_show_words").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_pred_center").assertIsDisplayed()
     }
 
     private fun testKeyboardCallbacks(
-        onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit = { _, _, _, _ -> }
+        onTranslateText: (text: String, sourceLang: String, targetLang: String, preferFreeGoogle: Boolean) -> Unit = { _, _, _, _ -> },
+        onPasteClipboard: (String) -> Unit = {}
     ) = com.example.keyboard.ui.KeyboardCallbacks(
         onKeyText = {},
         onBackspace = {},
@@ -725,7 +746,7 @@ class KeyboardLayoutUiTest {
         onMoveToolbarItem = { _, _ -> },
         onToggleToolbarItem = {},
         onResetToolbarOrder = {},
-        onPasteClipboard = {},
+        onPasteClipboard = onPasteClipboard,
         onToggleClipboardPin = {},
         onDeleteClipboard = {},
         onClearUnpinnedClipboard = {},

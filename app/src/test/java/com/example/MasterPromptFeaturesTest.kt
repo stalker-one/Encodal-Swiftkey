@@ -292,4 +292,32 @@ class MasterPromptFeaturesTest {
         }
         assertNull(com.example.ime.SystemClipboardMonitor.extractCopiedTextOrLink(sensitiveClip, context))
     }
+
+    @Test
+    fun systemClipboardMonitor_selectsOnlyRecentDistinctUnpinnedSnippets() {
+        val now = 1_750_000_000_000L
+        val items = listOf(
+            ClipboardItemEntity(id = 1, text = "Old pinned note", isPinned = true, createdAt = now - 60_000L),
+            ClipboardItemEntity(id = 2, text = "Active duplicate", isPinned = false, createdAt = now - 30_000L),
+            ClipboardItemEntity(id = 3, text = "Expired clip", isPinned = false, createdAt = now - (30L * 3_600_000L)),
+            ClipboardItemEntity(id = 4, text = "Newest snippet", isPinned = false, createdAt = now - 10_000L),
+            ClipboardItemEntity(id = 5, text = "Second snippet", isPinned = false, createdAt = now - 20_000L),
+            ClipboardItemEntity(id = 6, text = "newest snippet", isPinned = false, createdAt = now - 25_000L)
+        )
+        val snippets = com.example.ime.SystemClipboardMonitor.selectRecentClipboardSnippets(
+            items = items,
+            activeCopiedText = "active duplicate",
+            nowMs = now,
+            maxCount = 3
+        )
+        assertEquals(listOf("Newest snippet", "Second snippet"), snippets)
+    }
+
+    @Test
+    fun ramblerVoiceProcessor_normalizesRmsDbSafely() {
+        assertEquals(0f, RamblerVoiceProcessor.normalizeRmsDb(-5f), 0.001f)
+        assertEquals(0f, RamblerVoiceProcessor.normalizeRmsDb(Float.NaN), 0.001f)
+        assertEquals(0.5f, RamblerVoiceProcessor.normalizeRmsDb(4f), 0.001f)
+        assertEquals(1f, RamblerVoiceProcessor.normalizeRmsDb(15f), 0.001f)
+    }
 }

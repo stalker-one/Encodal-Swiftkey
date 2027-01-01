@@ -219,6 +219,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val liveVoiceTranscript: StateFlow<String> = _liveVoiceTranscript.asStateFlow()
     private val _liveFillersRemovedCount = MutableStateFlow(0)
     val liveFillersRemovedCount: StateFlow<Int> = _liveFillersRemovedCount.asStateFlow()
+    private val _voiceRmsLevel = MutableStateFlow(0f)
+    val voiceRmsLevel: StateFlow<Float> = _voiceRmsLevel.asStateFlow()
     private val _voiceError = MutableStateFlow<String?>(null)
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
     private val _pendingVoicePolish = MutableStateFlow<String?>(null)
@@ -1223,6 +1225,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _liveVoiceTranscript.value = ""
             _liveFillersRemovedCount.value = 0
         }
+        _voiceRmsLevel.value = 0f
         runCatching { speechRecognizer?.cancel() }
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
@@ -1279,7 +1282,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                         _ramblerStage.value = com.example.ime.RamblerDictationStage.LISTENING
                     }
                     override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val normalized = com.example.ime.RamblerVoiceProcessor.normalizeRmsDb(rmsdB)
+                        _voiceRmsLevel.value = (_voiceRmsLevel.value * 0.45f) + (normalized * 0.55f)
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
                         // Keep session alive until onResults arrives so rotation grace window preserves transcript

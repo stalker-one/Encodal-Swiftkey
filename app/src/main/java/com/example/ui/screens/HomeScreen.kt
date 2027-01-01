@@ -137,6 +137,7 @@ fun HomeScreen(
     val ramblerStage by viewModel.ramblerStage.collectAsStateWithLifecycle()
     val liveVoiceTranscript by viewModel.liveVoiceTranscript.collectAsStateWithLifecycle()
     val liveFillersRemovedCount by viewModel.liveFillersRemovedCount.collectAsStateWithLifecycle()
+    val voiceRmsLevel by viewModel.voiceRmsLevel.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
     val pendingVoicePolish by viewModel.pendingVoicePolish.collectAsStateWithLifecycle()
     val grammarSuggestion by viewModel.grammarSuggestion.collectAsStateWithLifecycle()
@@ -756,6 +757,7 @@ fun HomeScreen(
             isVoiceRefining = ramblerStage == com.example.ime.RamblerDictationStage.REFINING,
             liveVoiceTranscript = liveVoiceTranscript,
             liveFillersRemovedCount = liveFillersRemovedCount,
+            voiceRmsLevel = voiceRmsLevel,
             voiceErrorHint = voiceError,
             pendingVoicePolish = pendingVoicePolish,
             grammarSuggestion = grammarSuggestion,

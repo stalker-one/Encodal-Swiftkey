@@ -200,6 +200,11 @@ object RamblerVoiceProcessor {
         }
     }
 
+    fun normalizeRmsDb(rmsdB: Float): Float {
+        if (rmsdB.isNaN() || rmsdB.isInfinite()) return 0f
+        return ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+    }
+
     fun process(rawTranscript: String, enabled: Boolean = true): String {
         return processDetailed(rawTranscript, enabled).cleanedText
     }
