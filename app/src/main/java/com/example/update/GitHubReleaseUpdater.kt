@@ -107,6 +107,10 @@ sealed interface InstallLaunchResult {
 
 object GitHubReleaseUpdater {
 
+    private data class CachedRelease(val savedAtMs: Long, val info: ReleaseUpdateInfo)
+    private val releaseCache = java.util.concurrent.ConcurrentHashMap<String, CachedRelease>()
+    private const val RELEASE_CACHE_TTL_MS = 5 * 60 * 1000L
+
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
         "github.com",
         "objects.githubusercontent.com",
@@ -264,6 +268,11 @@ object GitHubReleaseUpdater {
         val parsed = parseOwnerRepo(repoInput)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid GitHub repo as owner/repo"))
         val (owner, repo) = parsed
+        val cacheKey = "$owner/$repo".lowercase()
+        val cachedRelease = releaseCache[cacheKey]
+        if (cachedRelease != null && System.currentTimeMillis() - cachedRelease.savedAtMs < RELEASE_CACHE_TTL_MS) {
+            return@withContext Result.success(cachedRelease.info)
+        }
 
         return@withContext try {
             val dto = try {
@@ -302,8 +311,13 @@ object GitHubReleaseUpdater {
                 isNewerThanCurrent = isRemoteVersionNewer(dto.tagName, BuildConfig.VERSION_NAME),
                 sha256Digest = parsedDigest
             )
+            releaseCache[cacheKey] = CachedRelease(System.currentTimeMillis(), info)
             Result.success(info)
         } catch (e: HttpException) {
+            if (e.code() == 403) {
+                val stale = releaseCache[cacheKey]
+                if (stale != null) return@withContext Result.success(stale.info)
+            }
             val msg = when (e.code()) {
                 404 -> "Repository or releases not found for $owner/$repo."
                 403 -> "GitHub API rate limit reached. Try again shortly."

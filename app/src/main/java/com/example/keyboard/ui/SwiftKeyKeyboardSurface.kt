@@ -384,7 +384,7 @@ fun SwiftKeyKeyboardSurface(
 
     val translatorSourceLang = prefs.translateSourceLanguage
     val translatorTargetLang = prefs.translateTargetLanguage
-    var translatorPreferFreeGoogle by remember { mutableStateOf(false) }
+    var translatorPreferFreeGoogle by remember { mutableStateOf(true) }
     var liveTranslateBarEnabled by remember { mutableStateOf(false) }
     var liveTranslateCustomInput by remember { mutableStateOf<String?>(null) }
     val effectiveLiveTranslateText = liveTranslateCustomInput ?: currentEditorText

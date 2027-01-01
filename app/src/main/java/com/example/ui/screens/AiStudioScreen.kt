@@ -307,7 +307,7 @@ private fun TranslateStudioTab(
     var inputText by remember(sandboxText) { mutableStateOf(sandboxText) }
     val sourceLang = prefs.translateSourceLanguage
     val targetLang = prefs.translateTargetLanguage
-    var preferFreeGoogle by remember { mutableStateOf(false) }
+    var preferFreeGoogle by remember { mutableStateOf(true) }
     var liveAutoTranslate by remember { mutableStateOf(true) }
     var pickingFor by remember { mutableStateOf<String?>(null) } // "source" or "target"
     var searchQuery by remember { mutableStateOf("") }

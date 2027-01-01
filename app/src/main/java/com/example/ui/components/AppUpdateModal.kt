@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.BuildConfig
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
 import com.example.ui.theme.SwiftKeyCyan
@@ -129,7 +128,6 @@ fun AppUpdateModal(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var repoInput by remember(configuredRepoSlug) { mutableStateOf(configuredRepoSlug) }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -248,20 +246,9 @@ fun AppUpdateModal(
                                 )
                             }
 
-                            OutlinedTextField(
-                                value = repoInput,
-                                onValueChange = { repoInput = it },
-                                label = { Text("GitHub Repository (owner/repo)") },
-                                placeholder = { Text("e.g. myname/encodal-swiftkey") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_modal_repo_input")
-                            )
-
                             Button(
-                                onClick = { onSaveAndCheckRepo(repoInput) },
-                                enabled = repoInput.isNotBlank() && updateState !is UpdateCheckUiState.Checking,
+                                onClick = { onSaveAndCheckRepo(configuredRepoSlug) },
+                                enabled = updateState !is UpdateCheckUiState.Checking,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("update_modal_check_btn")
@@ -746,38 +733,45 @@ fun AppUpdateModal(
                         }
                     }
 
-                    // Built-in What's New Changelog for Installed Version
+                    // Show release notes from the latest GitHub release, not a stale
+                    // hard-coded changelog for a different installed version.
                     Text(
-                        text = "What's New in Encodal SwiftKey v${BuildConfig.VERSION_NAME}",
+                        text = "What's New",
                         style = MaterialTheme.typography.titleMedium
                     )
-
-                    GitHubReleaseUpdater.builtInWhatsNew.forEach { item ->
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = SwiftKeyCobalt,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(16.dp)
+                    when (val state = updateState) {
+                        is UpdateCheckUiState.Available -> {
+                            Text(
+                                text = "${state.release.title} • ${state.release.tagName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = item.detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = state.release.whatsNewBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        is UpdateCheckUiState.Checking -> {
+                            Text(
+                                text = "Loading the latest release notes…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        is UpdateCheckUiState.Error -> {
+                            Text(
+                                text = "Latest release notes are temporarily unavailable. Check again shortly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        UpdateCheckUiState.Idle -> {
+                            Text(
+                                text = "Check for updates to load the latest release notes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
