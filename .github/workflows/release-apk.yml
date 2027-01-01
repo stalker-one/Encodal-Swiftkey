@@ -119,6 +119,16 @@ jobs:
             chmod +x ./gradlew
           fi
 
+      - name: Run JVM unit tests
+        run: |
+          if [ -f "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+            chmod +x ./gradlew
+          else
+            GRADLE_CMD="gradle"
+          fi
+          "${GRADLE_CMD}" :app:testDebugUnitTest --no-daemon
+
       - name: Build Android APK
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
