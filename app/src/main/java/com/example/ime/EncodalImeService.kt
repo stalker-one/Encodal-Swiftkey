@@ -1057,8 +1057,13 @@ class EncodalImeService :
         // visible on the suggestion strip without waiting for a clipboard system event.
         if (canStoreTypedText) {
             serviceScope.launch {
+                // Expire old unpinned entries before adding a newly completed word.
+                // Pinned clips are preserved by the repository's pruning contract.
+                runCatching { localRepo.pruneExpiredUnpinnedClipboard(latestPrefs.clipboardRetentionHours) }
                 val saved = runCatching { localRepo.saveClipboardText(word) }.getOrNull()
                 if (saved != null && !isSensitiveField && !isNoLearningField && !latestPrefs.incognitoMode) {
+                    // Update Compose state immediately so the newly typed word becomes the
+                    // first quick-paste candidate without waiting for a system clipboard event.
                     recentCopiedText = saved.text
                 }
             }

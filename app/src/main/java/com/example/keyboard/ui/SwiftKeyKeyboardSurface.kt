@@ -682,7 +682,7 @@ fun SwiftKeyKeyboardSurface(
                         onUndoGrammarSuggestion = callbacks.onUndoGrammarSuggestion,
                         onApplyPendingVoicePolish = callbacks.onApplyPendingVoicePolish,
                         onDismissPendingVoicePolish = callbacks.onDismissPendingVoicePolish,
-                        showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
+                        showLastClipOnPredictionBar = !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = recentCopiedText?.takeIf { it.isNotBlank() },
                         recentClipboardSnippets = remember(clipboardItems, recentCopiedText, prefs.incognitoMode, isSensitiveField) {
                             if (prefs.incognitoMode || isSensitiveField) emptyList()
@@ -2829,7 +2829,7 @@ private fun SwiftKeyTopBar(
                 // The full clipboard strip is reserved for the idle candidate row so typing
                 // never hides learned-word predictions.
                 if (predictions.isActivelyTyping && showLastClipOnPredictionBar && hasActiveCopied &&
-                    !liveTranslateEnabled && !isTranslatorActive && !showWordCandidatesOverride
+                    !liveTranslateEnabled && !isTranslatorActive
                 ) {
                     val clipText = activeClipboardText.orEmpty()
                     val clipKind = remember(clipText) {
