@@ -578,7 +578,7 @@ fun SettingsScreen(
             SettingsHubDestination(
                 id = "about",
                 title = "About Encodal SwiftKey",
-                subtitle = "v${BuildConfig.VERSION_NAME} • 700+ languages & fast engine",
+                subtitle = "v${BuildConfig.VERSION_NAME} • multilingual support & fast engine",
                 icon = Icons.Default.Info,
                 tintColor = SwiftKeyIndigo,
                 testTagName = "settings_hub_about",
