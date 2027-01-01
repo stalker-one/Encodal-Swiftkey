@@ -7,6 +7,7 @@ import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardPreferences
+import com.example.ime.SystemClipboardMonitor
 import com.example.ime.RamblerVoiceProcessor
 import com.example.ime.EditorSnapshot
 import com.example.ime.TextEditHistory
@@ -219,6 +220,25 @@ class MasterPromptFeaturesTest {
 
         val cleanWord = predictionEngine.suggestSpellingCandidates("hello", listOf("en_us"), limit = 3)
         assertTrue("Expected empty candidates for already-correct word, got $cleanWord", cleanWord.isEmpty())
+    }
+
+    @Test
+    fun clipboardSuggestions_keepSystemClipboardSeparateAndSortHistoryNewestFirst() {
+        val now = System.currentTimeMillis()
+        val items = listOf(
+            ClipboardItemEntity(text = "older typed word", createdAt = now - 2_000L),
+            ClipboardItemEntity(text = "copied link https://example.com", createdAt = now - 3_000L),
+            ClipboardItemEntity(text = "newest typed word", createdAt = now - 1_000L)
+        )
+
+        val snippets = SystemClipboardMonitor.selectRecentClipboardSnippets(
+            items = items,
+            activeCopiedText = "copied link https://example.com",
+            nowMs = now
+        )
+
+        assertEquals(listOf("newest typed word", "older typed word"), snippets)
+        assertFalse(snippets.contains("copied link https://example.com"))
     }
 
     @Test
