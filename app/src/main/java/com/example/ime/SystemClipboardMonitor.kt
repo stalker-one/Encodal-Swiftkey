@@ -153,7 +153,7 @@ object SystemClipboardMonitor {
         val cutoff = nowMs - maxAgeMs
         val seen = LinkedHashSet<String>()
         val result = mutableListOf<String>()
-        for (item in items.sortedByDescending { it.createdAt }) {
+        for (item in items.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenByDescending { it.id })) {
             if (item.isPinned) continue
             if (item.createdAt < cutoff) continue
             val clean = sanitizeCopiedCandidate(item.text) ?: continue

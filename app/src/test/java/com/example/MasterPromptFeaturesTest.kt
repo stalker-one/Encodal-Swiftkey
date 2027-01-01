@@ -226,9 +226,11 @@ class MasterPromptFeaturesTest {
     fun clipboardSuggestions_keepSystemClipboardSeparateAndSortHistoryNewestFirst() {
         val now = System.currentTimeMillis()
         val items = listOf(
-            ClipboardItemEntity(text = "older typed word", createdAt = now - 2_000L),
-            ClipboardItemEntity(text = "copied link https://example.com", createdAt = now - 3_000L),
-            ClipboardItemEntity(text = "newest typed word", createdAt = now - 1_000L)
+            ClipboardItemEntity(id = 11L, text = "older typed word", createdAt = now - 2_000L),
+            ClipboardItemEntity(id = 12L, text = "copied link https://example.com", createdAt = now - 3_000L),
+            ClipboardItemEntity(id = 13L, text = "newest typed word", createdAt = now - 1_000L),
+            ClipboardItemEntity(id = 15L, text = "same-time newer id", createdAt = now - 1_000L),
+            ClipboardItemEntity(id = 14L, text = "same-time older id", createdAt = now - 1_000L)
         )
 
         val snippets = SystemClipboardMonitor.selectRecentClipboardSnippets(
@@ -237,7 +239,7 @@ class MasterPromptFeaturesTest {
             nowMs = now
         )
 
-        assertEquals(listOf("newest typed word", "older typed word"), snippets)
+        assertEquals(listOf("same-time newer id", "same-time older id", "newest typed word"), snippets)
         assertFalse(snippets.contains("copied link https://example.com"))
     }
 

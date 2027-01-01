@@ -268,7 +268,8 @@ object GitHubReleaseUpdater {
 
     suspend fun fetchLatestRelease(
         repoInput: String,
-        context: Context? = null
+        context: Context? = null,
+        forceRefresh: Boolean = false
     ): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         val parsed = parseOwnerRepo(repoInput)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid GitHub repo as owner/repo"))
@@ -276,7 +277,7 @@ object GitHubReleaseUpdater {
         val cacheKey = "$owner/$repo".lowercase()
         val cachedRelease = releaseCache[cacheKey]
             ?: context?.let { readPersistedReleaseCache(it, cacheKey) }?.also { releaseCache[cacheKey] = it }
-        if (cachedRelease != null && System.currentTimeMillis() - cachedRelease.savedAtMs < RELEASE_CACHE_TTL_MS) {
+        if (!forceRefresh && cachedRelease != null && System.currentTimeMillis() - cachedRelease.savedAtMs < RELEASE_CACHE_TTL_MS) {
             return@withContext Result.success(cachedRelease.info)
         }
 

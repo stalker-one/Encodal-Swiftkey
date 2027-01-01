@@ -1909,8 +1909,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun openUpdateModal() {
         _showUpdateModal.value = true
         val configuredRepo = prefs.value.githubRepoSlug
-        if (configuredRepo.isNotBlank() && _updateCheckState.value is UpdateCheckUiState.Idle) {
-            checkForGitHubUpdate(configuredRepo)
+        // Always refresh on opening the modal so cached release metadata cannot hide a newer release.
+        if (configuredRepo.isNotBlank()) {
+            checkForGitHubUpdate(configuredRepo, forceRefresh = true)
         }
     }
 
@@ -1918,7 +1919,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         _showUpdateModal.value = false
     }
 
-    fun checkForGitHubUpdate(repoSlugInput: String) {
+    fun checkForGitHubUpdate(repoSlugInput: String, forceRefresh: Boolean = true) {
         val clean = repoSlugInput.trim()
         viewModelScope.launch {
             prefsRepo.setGithubRepoSlug(clean)
@@ -1928,7 +1929,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 repoSlug = clean
             )
             _updateCheckState.value = UpdateCheckUiState.Checking
-            val res = GitHubReleaseUpdater.fetchLatestRelease(clean, appContext)
+            val res = GitHubReleaseUpdater.fetchLatestRelease(clean, appContext, forceRefresh = forceRefresh)
             _updateCheckState.value = res.fold(
                 onSuccess = { release ->
                     val existingApk = GitHubReleaseUpdater.getExistingDownloadedApk(
