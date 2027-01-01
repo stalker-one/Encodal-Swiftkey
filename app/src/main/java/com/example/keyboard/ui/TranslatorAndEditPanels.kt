@@ -596,7 +596,7 @@ fun RealTimeTranslatorContent(
                 }
                 else -> {
                     Text(
-                        "Real-time translation across ${LanguageCatalog.allLanguages.size}+ languages. Start typing to translate automatically.",
+                        "Translate text across supported target languages. Start typing to translate automatically.",
                         color = theme.keyText.copy(alpha = 0.55f),
                         fontSize = 11.5.sp
                     )
@@ -666,7 +666,7 @@ fun TextEditInlinePanel(
     onResetToolbarOrder: () -> Unit,
     onClose: () -> Unit
 ) {
-    var subTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Edit, 1 = Translate (700+), 2 = Top Bar
+    var subTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Edit, 1 = Translate, 2 = Top Bar
 
     Column(
         modifier = Modifier
