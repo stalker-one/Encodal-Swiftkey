@@ -39,3 +39,12 @@ Audit basis: source code on `main` at commit `3172fe1c51cd8102fc31b68a65c3acf22b
 
 ## Verification boundary
 Workflow run #35 on the previous `main` commit succeeded, including JVM unit tests, APK build, and GitHub Release publication. These staged changes have not yet been built or tested by CI. The previous successful run must not be treated as validation of this batch.
+
+
+## Consolidated follow-up batch (January 2027)
+
+- Added bounded editor-context undo/redo history with stale-state checks, redo invalidation after a new edit, selection/sensitive-field safeguards, and visible Undo/Redo controls. The first integration tracks ordinary character input, backspace, emoji insertion, and full-editor replacement; not every possible editor action is yet tracked.
+- Language cycling now de-duplicates active language codes case-insensitively, trims whitespace, and persists the normalized list.
+- Added regression tests for undo/redo history and 120,000-character clipboard preservation plus expiry.
+- Voice rotation/retry/error handling, HTTPS GitHub-host allowlisting, release SHA-256/signature verification, RTL OCR detection, protected-span grammar behavior, and Urdu/Arabic grammar/voice tests already existed in the source and were retained. These are not newly implemented by this batch.
+- Manual device validation remains necessary for app-specific editor integrations, speech recognizer behavior, OCR service availability, and clipboard cloud sync.

@@ -407,12 +407,16 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun cycleNextLanguage() {
         context.swiftKeyDataStore.edit { prefs ->
             val langs = (prefs[Keys.ACTIVE_LANGUAGES] ?: "en_us,ur_pk")
-                .split(",").filter { it.isNotBlank() }
-            if (langs.size > 1) {
-                val cur = prefs[Keys.CURRENT_LANGUAGE] ?: langs.first()
-                val idx = langs.indexOf(cur)
-                val next = langs[(idx + 1) % langs.size]
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+            if (langs.isNotEmpty()) {
+                val cur = prefs[Keys.CURRENT_LANGUAGE]?.trim()
+                val idx = langs.indexOfFirst { it.equals(cur, ignoreCase = true) }
+                val next = if (langs.size == 1) langs.first() else langs[(idx + 1).mod(langs.size)]
                 prefs[Keys.CURRENT_LANGUAGE] = next
+                prefs[Keys.ACTIVE_LANGUAGES] = langs.joinToString(",")
             }
         }
     }

@@ -8,6 +8,8 @@ import com.example.data.local.SwiftKeyDatabase
 import com.example.data.local.SwiftKeyLocalRepository
 import com.example.data.prefs.KeyboardPreferences
 import com.example.ime.RamblerVoiceProcessor
+import com.example.ime.EditorSnapshot
+import com.example.ime.TextEditHistory
 import com.example.ime.VoiceCommandType
 import com.example.ime.VoiceEditGuard
 import com.example.keyboard.engine.InlineGrammarEngine
@@ -52,6 +54,39 @@ class MasterPromptFeaturesTest {
     @After
     fun tearDown() {
         db.close()
+    }
+
+    @Test
+    fun textEditHistory_preservesCursorContextAndRejectsStaleUndoRedo() {
+        val history = TextEditHistory(maxEntries = 3)
+        val before = EditorSnapshot("hello ", "world")
+        val after = EditorSnapshot("hello brave ", "world")
+        history.record(before, after)
+        assertTrue(history.canUndo)
+        assertFalse(history.canRedo)
+        assertEquals(before, history.undo(after))
+        assertFalse(history.canUndo)
+        assertTrue(history.canRedo)
+        assertEquals(after, history.redo(before))
+        assertTrue(history.canUndo)
+        assertNull(history.undo(EditorSnapshot("unrelated", "text")))
+        assertTrue(history.canUndo)
+    }
+
+    @Test
+    fun textEditHistory_boundsEntriesAndClearsRedoOnNewEdit() {
+        val history = TextEditHistory(maxEntries = 2)
+        val a = EditorSnapshot("", "a")
+        val b = EditorSnapshot("a", "")
+        val c = EditorSnapshot("b", "")
+        val d = EditorSnapshot("c", "")
+        history.record(a, b)
+        history.record(b, c)
+        history.record(c, d)
+        assertEquals(2, history.undoCount)
+        assertEquals(c, history.undo(d))
+        history.record(c, EditorSnapshot("new", ""))
+        assertFalse(history.canRedo)
     }
 
     // --- A. Voice commands, spoken punctuation & edit guard ---
@@ -167,6 +202,22 @@ class MasterPromptFeaturesTest {
 
         val cleanWord = predictionEngine.suggestSpellingCandidates("hello", listOf("en_us"), limit = 3)
         assertTrue("Expected empty candidates for already-correct word, got $cleanWord", cleanWord.isEmpty())
+    }
+
+    @Test
+    fun clipboardRepository_preservesLargeTextWithoutTruncatingAndSupportsExpiry() = runTest {
+        val largeText = buildString {
+            repeat(120_000) { append(('a'.code + (it % 26)).toChar()) }
+        }
+        val saved = localRepo.saveClipboardText(largeText)
+        assertNotNull(saved)
+        assertEquals("Large clipboard entry must remain intact", largeText.length, saved!!.text.length)
+        assertEquals("Large clipboard content must not be truncated", largeText, saved.text)
+
+        val old = localRepo.saveClipboardText("expired unpinned item")!!
+        db.swiftKeyDao().updateClipboardPinnedAndTime(old.id, false, System.currentTimeMillis() - 72L * 3_600_000L)
+        localRepo.pruneExpiredUnpinnedClipboard(retentionHours = 24)
+        assertNull(db.swiftKeyDao().getClipboardItemById(old.id))
     }
 
     // --- D. Clipboard storage cap preserving pinned items ---

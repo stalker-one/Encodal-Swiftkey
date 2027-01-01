@@ -255,6 +255,8 @@ data class KeyboardCallbacks(
     val onApplyGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
     val onDismissGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
     val onUndoGrammarSuggestion: () -> Unit = {},
+    val onUndoEdit: () -> Unit = {},
+    val onRedoEdit: () -> Unit = {},
     val onApplyPendingVoicePolish: () -> Unit = {},
     val onDismissPendingVoicePolish: () -> Unit = {}
 )
@@ -288,6 +290,8 @@ fun SwiftKeyKeyboardSurface(
     pendingVoicePolish: String? = null,
     grammarSuggestion: GrammarSuggestion? = null,
     canUndoGrammar: Boolean = false,
+    canUndoEdit: Boolean = false,
+    canRedoEdit: Boolean = false,
     spellingCandidates: List<String> = emptyList(),
     recentCopiedText: String? = null,
     modifier: Modifier = Modifier
@@ -2448,6 +2452,33 @@ private fun SwiftKeyTopBar(
                         .clickable(onClick = onDismissPendingVoicePolish)
                         .padding(horizontal = 6.dp, vertical = 3.dp)
                         .testTag("kb_voice_pending_dismiss_btn")
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = canUndoEdit || canRedoEdit) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(theme.specialKeyBg).padding(horizontal = 10.dp, vertical = 3.dp).testTag("kb_edit_history_strip"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "Undo",
+                    color = if (canUndoEdit) theme.accent else theme.keyText.copy(alpha = 0.35f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = canUndoEdit) { callbacks.onUndoEdit() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp).testTag("kb_edit_undo")
+                )
+                Text(
+                    text = "Redo",
+                    color = if (canRedoEdit) theme.accent else theme.keyText.copy(alpha = 0.35f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = canRedoEdit) { callbacks.onRedoEdit() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp).testTag("kb_edit_redo")
                 )
             }
         }

@@ -120,6 +120,9 @@ class EncodalImeService :
     private var pendingVoicePolish by mutableStateOf<String?>(null)
     private var grammarSuggestion by mutableStateOf<GrammarSuggestion?>(null)
     private var canUndoGrammar by mutableStateOf(false)
+    private val editHistory = com.example.ime.TextEditHistory()
+    private var canUndoEdit by mutableStateOf(false)
+    private var canRedoEdit by mutableStateOf(false)
     private var spellingCandidates by mutableStateOf<List<String>>(emptyList())
     private val dismissedGrammarKeys = mutableSetOf<String>()
     private var lastGrammarUndoOriginal: String? = null
@@ -217,6 +220,8 @@ class EncodalImeService :
                         pendingVoicePolish = pendingVoicePolish,
                         grammarSuggestion = grammarSuggestion,
                         canUndoGrammar = canUndoGrammar,
+                        canUndoEdit = canUndoEdit,
+                        canRedoEdit = canRedoEdit,
                         spellingCandidates = spellingCandidates,
                         recentCopiedText = if (isSensitiveField || prefs.incognitoMode) null else recentCopiedText,
                         letterRows = rows,
@@ -235,6 +240,9 @@ class EncodalImeService :
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
         activeEditorInfo = editorInfo
+        editHistory.clear()
+        canUndoEdit = false
+        canRedoEdit = false
         val privacy = RichContentCommitHelper.inspectEditorPrivacy(editorInfo)
         isSensitiveField = privacy.isPasswordField
         isNoLearningField = privacy.isNoPersonalizedLearning
@@ -398,7 +406,7 @@ class EncodalImeService :
                 val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
                 if (!before.endsWith(" ")) "$ch " else ch
             } else ch
-            ic.commitText(textToCommit, 1)
+            trackEditorEdit(ic) { ic.commitText(textToCommit, 1) }
             if (ch.length == 1 && ch[0].isLetterOrDigit()) {
                 currentWordBuffer.append(ch)
             } else {
@@ -428,7 +436,7 @@ class EncodalImeService :
             }
             lastAutocorrectOriginal = null
             lastAutocorrectReplacement = null
-            ic.deleteSurroundingText(1, 0)
+            trackEditorEdit(ic) { ic.deleteSurroundingText(1, 0) }
             if (currentWordBuffer.isNotEmpty()) {
                 currentWordBuffer.deleteCharAt(currentWordBuffer.lastIndex)
             }
@@ -555,7 +563,7 @@ class EncodalImeService :
         },
         onEmojiClick = { emoji ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
-            ic.commitText(emoji, 1)
+            trackEditorEdit(ic) { ic.commitText(emoji, 1) }
             val prev = previousCommittedWord
             if (!latestPrefs.incognitoMode && !isSensitiveField && !isNoLearningField) {
                 predictionEngine.noteEmojiUsed(emoji, prev)
@@ -683,10 +691,12 @@ class EncodalImeService :
         },
         onReplaceEditorText = { newText ->
             val ic = currentInputConnection ?: return@KeyboardCallbacks
-            val before = ic.getTextBeforeCursor(2000, 0)?.length ?: 0
-            val after = ic.getTextAfterCursor(2000, 0)?.length ?: 0
-            ic.deleteSurroundingText(before, after)
-            ic.commitText(newText, 1)
+            val before = ic.getTextBeforeCursor(20000, 0)?.length ?: 0
+            val after = ic.getTextAfterCursor(20000, 0)?.length ?: 0
+            trackEditorEdit(ic) {
+                ic.deleteSurroundingText(before, after)
+                ic.commitText(newText, 1)
+            }
             syncEditorPreview()
         },
         onSelectAll = {
@@ -695,7 +705,7 @@ class EncodalImeService :
         onCopyAll = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             val selected = ic.getSelectedText(0)?.toString()
-            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(20000, 0)?.toString().orEmpty()
             ic.performContextMenuAction(android.R.id.copy)
             val p = latestPrefs
             if (text.isNotBlank() && !p.incognitoMode && p.rememberCopiedItems && !isSensitiveField && !isNoLearningField) {
@@ -705,11 +715,11 @@ class EncodalImeService :
         onCutAll = {
             val ic = currentInputConnection ?: return@KeyboardCallbacks
             val selected = ic.getSelectedText(0)?.toString()
-            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+            val text = if (!selected.isNullOrBlank()) selected else ic.getTextBeforeCursor(20000, 0)?.toString().orEmpty()
             val performed = ic.performContextMenuAction(android.R.id.cut)
             if (!performed || selected.isNullOrBlank()) {
-                val before = ic.getTextBeforeCursor(2000, 0)?.length ?: 0
-                val after = ic.getTextAfterCursor(2000, 0)?.length ?: 0
+                val before = ic.getTextBeforeCursor(20000, 0)?.length ?: 0
+                val after = ic.getTextAfterCursor(20000, 0)?.length ?: 0
                 if (before + after > 0) ic.deleteSurroundingText(before, after)
             }
             if (text.isNotBlank()) {
@@ -971,6 +981,8 @@ class EncodalImeService :
         onUndoGrammarSuggestion = {
             undoInlineGrammarSuggestion()
         },
+        onUndoEdit = { applyEditorHistory(undo = true) },
+        onRedoEdit = { applyEditorHistory(undo = false) },
         onApplyPendingVoicePolish = {
             val pending = pendingVoicePolish ?: return@KeyboardCallbacks
             pendingVoicePolish = null
@@ -982,6 +994,50 @@ class EncodalImeService :
             pendingVoicePolish = null
         }
     )
+
+    private fun captureEditorSnapshot(ic: android.view.inputmethod.InputConnection): com.example.ime.EditorSnapshot? {
+        if (!ic.getSelectedText(0).isNullOrEmpty()) return null
+        val before = ic.getTextBeforeCursor(20000, 0)?.toString() ?: return null
+        val after = ic.getTextAfterCursor(20000, 0)?.toString() ?: return null
+        // If either side reaches the cap, it may be truncated. Never offer destructive undo then.
+        if (before.length >= 20000 || after.length >= 20000) return null
+        return com.example.ime.EditorSnapshot(before, after)
+    }
+
+    private fun trackEditorEdit(ic: android.view.inputmethod.InputConnection, edit: () -> Unit) {
+        if (isSensitiveField || isNoLearningField || latestPrefs.incognitoMode) {
+            edit()
+            return
+        }
+        val before = captureEditorSnapshot(ic)
+        edit()
+        val after = captureEditorSnapshot(ic)
+        if (before != null && after != null) {
+            editHistory.record(before, after)
+            canUndoEdit = editHistory.canUndo
+            canRedoEdit = editHistory.canRedo
+        }
+    }
+
+    private fun applyEditorHistory(undo: Boolean) {
+        val ic = currentInputConnection ?: return
+        if (isSensitiveField || isNoLearningField || latestPrefs.incognitoMode) return
+        val current = captureEditorSnapshot(ic) ?: return
+        val target = if (undo) editHistory.undo(current) else editHistory.redo(current)
+        if (target == null) {
+            canUndoEdit = editHistory.canUndo
+            canRedoEdit = editHistory.canRedo
+            return
+        }
+        ic.deleteSurroundingText(current.beforeCursor.length, current.afterCursor.length)
+        ic.commitText(target.beforeCursor + target.afterCursor, 1)
+        val cursor = target.beforeCursor.length
+        ic.setSelection(cursor, cursor)
+        canUndoEdit = editHistory.canUndo
+        canRedoEdit = editHistory.canRedo
+        syncEditorPreview()
+        refreshPredictions(latestPrefs)
+    }
 
     private fun commitWordAndLearn(langCode: String, incognito: Boolean = false) {
         val word = currentWordBuffer.toString().trim()
