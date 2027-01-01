@@ -1046,21 +1046,32 @@ class EncodalImeService :
 
     private fun commitWordAndLearn(langCode: String, incognito: Boolean = false) {
         val word = currentWordBuffer.toString().trim()
+        val canStoreTypedText = word.isNotEmpty() &&
+            !incognito &&
+            !latestPrefs.incognitoMode &&
+            !isSensitiveField &&
+            !isNoLearningField
+
+        // Keep completed keyboard-typed text in the app's 24-hour clipboard history.
+        // Update the active candidate immediately as well as Room, so the new entry is
+        // visible on the suggestion strip without waiting for a clipboard system event.
+        if (canStoreTypedText) {
+            serviceScope.launch {
+                val saved = runCatching { localRepo.saveClipboardText(word) }.getOrNull()
+                if (saved != null && !isSensitiveField && !isNoLearningField && !latestPrefs.incognitoMode) {
+                    recentCopiedText = saved.text
+                }
+            }
+        }
+
         if (word.length >= 2) {
             val prev = previousCommittedWord
             previousCommittedWord = word
-            if (!incognito) {
+            if (!incognito && !isSensitiveField && !isNoLearningField && !latestPrefs.incognitoMode) {
                 predictionEngine.noteLearnedWord(word, prev)
                 queueTypingStats(wordsDelta = 1)
                 serviceScope.launch {
                     localRepo.recordTypedWord(word, prev, langCode)
-                    // Treat a completed keyboard-typed word as a recent clipboard-history
-                    // entry when clipboard history is enabled. This updates duplicate words'
-                    // timestamps so the newest use appears at the top without changing the
-                    // Android system clipboard itself.
-                    if (latestPrefs.rememberCopiedItems) {
-                        localRepo.saveClipboardText(word)
-                    }
                     localRepo.getLearnedWord(word, langCode)?.let { learned ->
                         pinnedClipboardSyncManager.pushLearnedWord(learned)
                     }
