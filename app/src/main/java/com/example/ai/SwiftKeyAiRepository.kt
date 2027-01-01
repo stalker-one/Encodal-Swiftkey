@@ -747,7 +747,7 @@ class SwiftKeyAiRepository {
         while (start < text.length) {
             var end = minOf(start + maxChars, text.length)
             if (end < text.length) {
-                val newline = text.lastIndexOf('\\n', end)
+                val newline = text.lastIndexOf('\n', end)
                 val space = text.lastIndexOf(' ', end)
                 val boundary = maxOf(newline, space)
                 if (boundary > start + maxChars / 2) end = boundary + 1
