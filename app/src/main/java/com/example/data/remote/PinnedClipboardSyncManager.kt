@@ -25,7 +25,8 @@ private const val TAG = "PinnedClipSync"
  */
 class PinnedClipboardSyncManager(
     context: Context,
-    private val localRepo: SwiftKeyLocalRepository
+    private val localRepo: SwiftKeyLocalRepository,
+    private val onVocabularyUpdated: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private var syncJob: Job? = null
@@ -66,6 +67,7 @@ class PinnedClipboardSyncManager(
                         Log.w(TAG, "Auto-sync cloud vocabulary listener paused: ${error.message}")
                     }
                     .collectLatest { words ->
+                        var mergedAny = false
                         for (word in words) {
                             if (word.word.isNotBlank()) {
                                 localRepo.mergeCloudLearnedWord(
@@ -74,8 +76,12 @@ class PinnedClipboardSyncManager(
                                     frequency = word.frequency.coerceIn(1L, 1_000_000L).toInt(),
                                     isSlangOrNickname = word.slangOrNickname
                                 )
+                                mergedAny = true
                             }
                         }
+                        // Tell the live IME to rebuild prediction indexes as soon as cloud
+                        // vocabulary arrives; otherwise the cached keyboard can miss it.
+                        if (mergedAny) onVocabularyUpdated()
                     }
             }
 

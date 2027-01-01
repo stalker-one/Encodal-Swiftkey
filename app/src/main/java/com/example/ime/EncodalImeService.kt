@@ -156,7 +156,12 @@ class EncodalImeService :
 
         prefsRepo = KeyboardPreferencesRepository(applicationContext)
         localRepo = SwiftKeyLocalRepository(applicationContext)
-        pinnedClipboardSyncManager = PinnedClipboardSyncManager(applicationContext, localRepo)
+        pinnedClipboardSyncManager = PinnedClipboardSyncManager(applicationContext, localRepo) {
+            if (::predictionEngine.isInitialized) {
+                predictionEngine.invalidateLearnedCache()
+                refreshPredictions()
+            }
+        }
         predictionEngine = PredictionAndSwipeEngine(localRepo)
         serviceScope.launch(Dispatchers.IO) {
             predictionEngine.warmUp()

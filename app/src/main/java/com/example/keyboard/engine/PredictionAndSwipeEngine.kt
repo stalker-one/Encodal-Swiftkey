@@ -822,6 +822,12 @@ class PredictionAndSwipeEngine(
     }
 
     fun invalidateLearnedCache() {
+        // Cloud imports and database learning must become visible immediately, not after
+        // the old 15-second cache window. Force the next suspend prediction to rebuild indexes.
+        isWarmedUp = false
+        cachedLearnedWords = emptyList()
+        learnedPrefix1 = emptyMap()
+        learnedPrefix2 = emptyMap()
         lastCacheRefreshMs = 0L
         lastShortcutRefreshMs = 0L
         bigramCache.clear()
