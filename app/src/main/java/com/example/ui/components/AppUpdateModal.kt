@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
 import com.example.ui.theme.SwiftKeyCyan

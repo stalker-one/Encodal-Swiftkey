@@ -1786,6 +1786,8 @@ fun EmojiKitchenMixerView(
                     }
                     }
                 }
+            }
+        }
 
         // Mashup style selector chips
         Row(
