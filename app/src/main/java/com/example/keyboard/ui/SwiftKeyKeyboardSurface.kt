@@ -670,6 +670,10 @@ fun SwiftKeyKeyboardSurface(
                         pendingVoicePolish = if (!isSensitiveField) pendingVoicePolish else null,
                         grammarSuggestion = if (!isSensitiveField && prefs.grammarCheckEnabled) grammarSuggestion else null,
                         canUndoGrammar = !isSensitiveField && canUndoGrammar,
+                        canUndoEdit = !isSensitiveField && !prefs.incognitoMode && canUndoEdit,
+                        canRedoEdit = !isSensitiveField && !prefs.incognitoMode && canRedoEdit,
+                        onUndoEdit = callbacks.onUndoEdit,
+                        onRedoEdit = callbacks.onRedoEdit,
                         spellingCandidates = if (!isSensitiveField && prefs.inlineSpellingEnabled) spellingCandidates else emptyList(),
                         onCancelVoice = callbacks.onCancelVoice,
                         onRetryVoice = callbacks.onRetryVoice,
@@ -1570,6 +1574,10 @@ private fun SwiftKeyTopBar(
     pendingVoicePolish: String? = null,
     grammarSuggestion: GrammarSuggestion? = null,
     canUndoGrammar: Boolean = false,
+    canUndoEdit: Boolean = false,
+    canRedoEdit: Boolean = false,
+    onUndoEdit: () -> Unit = {},
+    onRedoEdit: () -> Unit = {},
     spellingCandidates: List<String> = emptyList(),
     onCancelVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -2468,7 +2476,7 @@ private fun SwiftKeyTopBar(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = canUndoEdit) { callbacks.onUndoEdit() }
+                        .clickable(enabled = canUndoEdit) { onUndoEdit() }
                         .padding(horizontal = 10.dp, vertical = 4.dp).testTag("kb_edit_undo")
                 )
                 Text(
@@ -2477,7 +2485,7 @@ private fun SwiftKeyTopBar(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = canRedoEdit) { callbacks.onRedoEdit() }
+                        .clickable(enabled = canRedoEdit) { onRedoEdit() }
                         .padding(horizontal = 10.dp, vertical = 4.dp).testTag("kb_edit_redo")
                 )
             }
