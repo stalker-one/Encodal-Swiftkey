@@ -56,3 +56,10 @@ Workflow run #35 on the previous `main` commit succeeded, including JVM unit tes
 - Offline translation requires a specific source language; Auto-Detect remains an online capability. ML Kit downloads the selected language pair's model on first use, so first-time setup requires internet. Cached models can be used offline afterwards.
 - Long offline input is split into ordered chunks below the per-request size threshold. Online provider quotas and rate limits remain outside the app's control; unlimited free online AI is not guaranteed.
 - CI build and unit-test status must be checked for the commit that contains these changes. No physical-device tests are implied by CI success.
+
+
+## January 2027 consolidated follow-up batch
+
+- Clipboard candidate behavior: keep learned-word prediction slots visible while the user is actively typing and show a compact one-tap paste control for the latest copied text/link in the same candidate row. The full clipboard strip remains available while idle. This control respects the existing clipboard-strip setting and sensitive/incognito suppression.
+- Cloud vocabulary: the IME now listens for the signed-in user's cloud learned-word collection and merges words into Room's local learned-word table, preserving language code, slang/nickname status, and the stronger local frequency. Newly committed words are pushed to the cloud after local persistence. Local prediction remains available offline after words have synced/downloaded.
+- Regression coverage: added a local merge test for cloud vocabulary language/frequency metadata. CI must verify compilation and tests; real-device clipboard row layout and signed-in Firestore sync still require device/account QA.

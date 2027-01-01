@@ -1049,6 +1049,9 @@ class EncodalImeService :
                 queueTypingStats(wordsDelta = 1)
                 serviceScope.launch {
                     localRepo.recordTypedWord(word, prev, langCode)
+                    localRepo.getLearnedWord(word, langCode)?.let { learned ->
+                        pinnedClipboardSyncManager.pushLearnedWord(learned)
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.data.local.ClipboardItemEntity
+import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SwiftKeyLocalRepository
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -56,24 +57,57 @@ class PinnedClipboardSyncManager(
                 }
             }
 
-            // 2. Listen continuously to cloud clipboard clips and persist pinned ones locally
-            cloudRepo.observeClipboardClips(uid)
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    Log.w(TAG, "Auto-sync cloud clipboard listener paused: ${error.message}")
-                }
-                .collectLatest { cloudClips ->
-                    for (cc in cloudClips) {
-                        if (cc.pinned && cc.text.isNotBlank()) {
-                            localRepo.saveOrMergeCloudClip(
-                                text = cc.text,
-                                isPinned = true,
-                                createdAt = cc.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                            )
+            // 2. Restore the signed-in user's vocabulary into the local prediction database.
+            // This runs independently of clipboard sync so one listener cannot block the other.
+            launch {
+                cloudRepo.observeLearnedWords(uid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Auto-sync cloud vocabulary listener paused: ${error.message}")
+                    }
+                    .collectLatest { words ->
+                        for (word in words) {
+                            if (word.word.isNotBlank()) {
+                                localRepo.mergeCloudLearnedWord(
+                                    word = word.word,
+                                    languageCode = word.languageCode,
+                                    frequency = word.frequency.coerceIn(1L, 1_000_000L).toInt(),
+                                    isSlangOrNickname = word.slangOrNickname
+                                )
+                            }
                         }
                     }
-                }
+            }
+
+            // 3. Listen continuously to cloud clipboard clips and persist pinned ones locally.
+            launch {
+                cloudRepo.observeClipboardClips(uid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Auto-sync cloud clipboard listener paused: ${error.message}")
+                    }
+                    .collectLatest { cloudClips ->
+                        for (cc in cloudClips) {
+                            if (cc.pinned && cc.text.isNotBlank()) {
+                                localRepo.saveOrMergeCloudClip(
+                                    text = cc.text,
+                                    isPinned = true,
+                                    createdAt = cc.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                                )
+                            }
+                        }
+                    }
+            }
         }
+    }
+
+    suspend fun pushLearnedWord(word: LearnedWordEntity) {
+        val (cloudRepo, _) = resolveCloudRepo() ?: return
+        runCatching { cloudRepo.syncLearnedWord(word) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Failed to sync learned vocabulary", it)
+            }
     }
 
     suspend fun pushClipboardPinChange(clip: ClipboardItemEntity) {

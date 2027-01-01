@@ -57,6 +57,22 @@ class KeyboardFeaturesRobolectricTest {
     }
 
     @Test
+    fun cloudVocabularyMerge_preservesLanguageAndMakesWordAvailableLocally() = runTest {
+        localRepo.mergeCloudLearnedWord(
+            word = "ZqCloudVocabulary",
+            languageCode = "en_us",
+            frequency = 12,
+            isSlangOrNickname = true
+        )
+
+        val learned = localRepo.getLearnedWord("zqcloudvocabulary", "en_us")
+        assertEquals("ZqCloudVocabulary", learned?.word)
+        assertEquals("en_us", learned?.languageCode)
+        assertEquals(12, learned?.frequency)
+        assertTrue(learned?.isSlangOrNickname == true)
+    }
+
+    @Test
     fun inspectEditorPrivacy_detectsPasswordsAndNoPersonalizedLearning() {
         val none = RichContentCommitHelper.inspectEditorPrivacy(null)
         assertFalse(none.isPasswordField)

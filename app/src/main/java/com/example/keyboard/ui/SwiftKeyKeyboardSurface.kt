@@ -2821,6 +2821,35 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
+                // Keep a one-tap clipboard action beside word predictions while typing.
+                // The full clipboard strip is reserved for the idle candidate row so typing
+                // never hides learned-word predictions.
+                if (predictions.isActivelyTyping && showLastClipOnPredictionBar && hasActiveCopied &&
+                    !liveTranslateEnabled && !isTranslatorActive && !showWordCandidatesOverride
+                ) {
+                    val clipText = latestClipboardText.orEmpty()
+                    val clipKind = remember(clipText) {
+                        com.example.ime.SystemClipboardMonitor.classifyClip(clipText)
+                    }
+                    val (clipIcon, clipContentDesc) = when (clipKind) {
+                        com.example.ime.ClipboardSnippetKind.LINK -> Icons.Default.Link to "Paste copied link"
+                        com.example.ime.ClipboardSnippetKind.EMAIL -> Icons.Default.Email to "Paste copied text"
+                        com.example.ime.ClipboardSnippetKind.PHONE -> Icons.Default.Phone to "Paste copied text"
+                        com.example.ime.ClipboardSnippetKind.TEXT -> Icons.Default.ContentPaste to "Paste copied text"
+                    }
+                    IconButton(
+                        onClick = { onQuickPasteClipboard(clipText) },
+                        modifier = Modifier.size(32.dp).testTag("kb_pred_quick_paste_while_typing")
+                    ) {
+                        Icon(
+                            imageVector = clipIcon,
+                            contentDescription = clipContentDesc,
+                            tint = theme.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
                 if (!predictions.emojiHint.isNullOrBlank()) {
                     Box(
                         contentAlignment = Alignment.Center,

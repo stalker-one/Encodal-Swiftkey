@@ -87,6 +87,36 @@ class SwiftKeyLocalRepository(
         dao.searchLearnedWords(prefix.lowercase(), limit)
     }
 
+    suspend fun getLearnedWord(word: String, languageCode: String): LearnedWordEntity? = withContext(Dispatchers.IO) {
+        dao.getLearnedWord(word.trim().lowercase(), languageCode)
+    }
+
+    /** Merge cloud vocabulary into local prediction storage without discarding stronger local learning. */
+    suspend fun mergeCloudLearnedWord(
+        word: String,
+        languageCode: String,
+        frequency: Int,
+        isSlangOrNickname: Boolean
+    ) = withContext(Dispatchers.IO) {
+        val clean = word.trim().take(80)
+        val lang = languageCode.trim().take(40).ifBlank { "en_us" }
+        if (clean.length < 2) return@withContext
+        val lower = clean.lowercase()
+        val existing = dao.getLearnedWord(lower, lang)
+        val now = System.currentTimeMillis()
+        dao.upsertLearnedWord(
+            LearnedWordEntity(
+                id = existing?.id ?: 0L,
+                word = clean,
+                wordLower = lower,
+                languageCode = lang,
+                frequency = maxOf(existing?.frequency ?: 0, frequency.coerceIn(1, 1_000_000)),
+                isSlangOrNickname = existing?.isSlangOrNickname == true || isSlangOrNickname,
+                lastUsedAt = maxOf(existing?.lastUsedAt ?: 0L, now)
+            )
+        )
+    }
+
     suspend fun queryNextWords(prevWord: String, limit: Int = 5): List<BigramEntity> = withContext(Dispatchers.IO) {
         dao.getNextWordPredictions(prevWord.lowercase(), limit)
     }
