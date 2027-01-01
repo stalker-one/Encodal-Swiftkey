@@ -231,7 +231,9 @@ private val SYMBOL_LONG_PRESS_VARIANTS: Map<String, List<String>> = mapOf(
     "€" to listOf("€", "$", "£", "¥"),
     "£" to listOf("£", "$", "€", "¥")
 )
-private val KEY_SHAPE = RoundedCornerShape(8.dp)
+private val ROUNDED_KEY_SHAPE = RoundedCornerShape(10.dp)
+private val CLASSIC_KEY_SHAPE = RoundedCornerShape(4.dp)
+private val LocalKeycapShape = androidx.compose.runtime.compositionLocalOf { ROUNDED_KEY_SHAPE }
 
 /**
  * Core customizable Jetpack Compose KeyboardView featuring:
@@ -259,6 +261,7 @@ fun KeyboardView(
     showQuickEmojiStrip: Boolean = false,
     quickEmojiList: List<String> = emptyList(),
     showKeyBorders: Boolean = true,
+    roundedKeycapsEnabled: Boolean = true,
     swipeEnabled: Boolean = true,
     dedicatedEmojiKey: Boolean = true,
     emojiOnEnterKey: Boolean = false,
@@ -289,7 +292,9 @@ fun KeyboardView(
     val dispatchFeedback: (KeySoundType) -> Unit = { soundType ->
         if (onKeyFeedback != null) onKeyFeedback(soundType) else onFeedback()
     }
+    val keycapShape = if (roundedKeycapsEnabled) ROUNDED_KEY_SHAPE else CLASSIC_KEY_SHAPE
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalKeycapShape provides keycapShape) {
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
@@ -590,15 +595,16 @@ fun KeyboardView(
             val latestLongFeedback by rememberUpdatedState { dispatchFeedback(KeySoundType.LONG_PRESS) }
             var isCursorScrubbing by remember { mutableStateOf(false) }
 
+            val spaceShape = LocalKeycapShape.current
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(if (dedicatedEmojiKey) 3.8f else 4.75f)
                     .height(keyRowHeight)
-                    .background(if (isCursorScrubbing) theme.accent.copy(alpha = 0.24f) else keyBg, KEY_SHAPE)
+                    .background(if (isCursorScrubbing) theme.accent.copy(alpha = 0.24f) else keyBg, spaceShape)
                     .then(
                         if (showKeyBorders) {
-                            Modifier.border(0.6.dp, theme.keyText.copy(alpha = 0.14f), KEY_SHAPE)
+                            Modifier.border(0.6.dp, theme.keyText.copy(alpha = 0.14f), spaceShape)
                         } else Modifier
                     )
                     .pointerInput(Unit) {
@@ -752,7 +758,7 @@ fun KeyboardView(
                         scaleX = if (enterPressed) 0.94f else 1f
                         scaleY = if (enterPressed) 0.94f else 1f
                     }
-                    .background(if (enterPressed) theme.accent.copy(alpha = 0.82f) else theme.accent, KEY_SHAPE)
+                    .background(if (enterPressed) theme.accent.copy(alpha = 0.82f) else theme.accent, LocalKeycapShape.current)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -843,6 +849,7 @@ fun KeyboardView(
                 }
             }
         }
+    }
     }
 }
 
@@ -1264,6 +1271,7 @@ private fun FastTapIconKey(
     val latestPressFeedback by rememberUpdatedState(onPressDownFeedback)
     val latestDelay by rememberUpdatedState(longPressDelayMs)
 
+    val keyShape = LocalKeycapShape.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -1271,10 +1279,10 @@ private fun FastTapIconKey(
                 scaleX = if (isPressed) 0.94f else 1f
                 scaleY = if (isPressed) 0.94f else 1f
             }
-            .background(if (isPressed) bgColor.copy(alpha = 0.78f) else bgColor, KEY_SHAPE)
+            .background(if (isPressed) bgColor.copy(alpha = 0.78f) else bgColor, keyShape)
             .then(
                 if (borderColor != null) {
-                    Modifier.border(1.dp, borderColor.copy(alpha = 0.75f), KEY_SHAPE)
+                    Modifier.border(1.dp, borderColor.copy(alpha = 0.75f), keyShape)
                 } else Modifier
             )
             .pointerInput(Unit) {
@@ -1356,7 +1364,7 @@ fun RepeatableBackspaceKey(
                     isPressed -> bgColor.copy(alpha = 0.76f)
                     else -> bgColor
                 },
-                KEY_SHAPE
+                LocalKeycapShape.current
             )
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1463,6 +1471,7 @@ private fun KeyboardKeyCap(
     val scope = sharedScope ?: rememberCoroutineScope()
     val density = LocalDensity.current
 
+    val keycapShape = LocalKeycapShape.current
     Box(
         modifier = modifier
             .onSizeChanged { keySize = it }
@@ -1471,13 +1480,13 @@ private fun KeyboardKeyCap(
                 scaleX = s
                 scaleY = s
             }
-            .background(if (isPressed) accentColor.copy(alpha = 0.28f) else bgColor, KEY_SHAPE)
+            .background(if (isPressed) accentColor.copy(alpha = 0.28f) else bgColor, keycapShape)
             .then(
                 if (showBorder) {
                     Modifier.border(
                         width = if (isPressed) 1.dp else 0.6.dp,
                         color = if (isPressed) accentColor.copy(alpha = 0.7f) else textColor.copy(alpha = 0.14f),
-                        shape = KEY_SHAPE
+                        shape = keycapShape
                     )
                 } else Modifier
             )

@@ -329,36 +329,90 @@ fun ThemesScreen(
         Spacer(Modifier.height(10.dp))
 
         ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "AMOLED Pure Black Mode",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Override dark themes with true #000000 OLED surfaces",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "AMOLED Pure Black Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Override dark themes with true #000000 OLED surfaces",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.amoledPureBlackEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setAmoledPureBlackEnabled(enabled)
+                            onShowSnackbar(
+                                if (enabled) "AMOLED Pure Black enabled for dark themes"
+                                else "AMOLED Pure Black disabled"
+                            )
+                        },
+                        modifier = Modifier.testTag("themes_amoled_toggle")
                     )
                 }
-                Switch(
-                    checked = prefs.amoledPureBlackEnabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.setAmoledPureBlackEnabled(enabled)
-                        onShowSnackbar(
-                            if (enabled) "AMOLED Pure Black enabled for dark themes"
-                            else "AMOLED Pure Black disabled"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Material You Dynamic Colors",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    },
-                    modifier = Modifier.testTag("themes_amoled_toggle")
-                )
+                        Text(
+                            text = "Match app surfaces to wallpaper palette on Android 12+",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.dynamicColorEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setDynamicColorEnabled(enabled)
+                            onShowSnackbar(
+                                if (enabled) "Material You dynamic colors enabled"
+                                else "Using default Encodal SwiftKey colors"
+                            )
+                        },
+                        modifier = Modifier.testTag("themes_dynamic_color_toggle")
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Rounded Keycaps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Switch between modern rounded keys and crisp classic corners",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.roundedKeycapsEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setRoundedKeycapsEnabled(enabled)
+                        },
+                        modifier = Modifier.testTag("themes_rounded_keycaps_toggle")
+                    )
+                }
             }
         }
 

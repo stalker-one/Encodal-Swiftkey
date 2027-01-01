@@ -92,6 +92,16 @@ private enum class SwiftKeyDest(
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_UPDATE_MODAL = "open_update_modal"
+        const val EXTRA_OPEN_OCR = "open_ocr"
+    }
+
+    private var launchTabState = mutableStateOf<String?>(null)
+    private var launchSectionState = mutableStateOf<String?>(null)
+    private var launchUpdateModalState = mutableStateOf(false)
+    private var launchOcrState = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -99,13 +109,17 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
-        val initialTab = intent?.getStringExtra("open_tab")
-        val initialSection = intent?.getStringExtra("open_section")
+        consumeLaunchIntent(intent)
 
         setContent {
-            EncodalSwiftKeyTheme {
-                AppContent(initialRoute = initialTab, initialSection = initialSection)
-            }
+            AppContent(
+                initialRoute = launchTabState.value,
+                initialSection = launchSectionState.value,
+                openUpdateModalOnLaunch = launchUpdateModalState.value,
+                onConsumeUpdateModalLaunch = { launchUpdateModalState.value = false },
+                openOcrOnLaunch = launchOcrState.value,
+                onConsumeOcrLaunch = { launchOcrState.value = false }
+            )
         }
     }
 
@@ -113,17 +127,41 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         configureAppCheck(this, intent)
+        consumeLaunchIntent(intent)
+    }
+
+    private fun consumeLaunchIntent(intent: Intent?) {
+        intent ?: return
+        intent.getStringExtra("open_tab")?.let { launchTabState.value = it }
+        intent.getStringExtra("open_section")?.let { launchSectionState.value = it }
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE_MODAL, false)) {
+            launchUpdateModalState.value = true
+            intent.removeExtra(EXTRA_OPEN_UPDATE_MODAL)
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_OCR, false)) {
+            launchOcrState.value = true
+            launchTabState.value = SwiftKeyDest.HOME.route
+            intent.removeExtra(EXTRA_OPEN_OCR)
+        }
     }
 }
 
 @Composable
-private fun AppContent(initialRoute: String?, initialSection: String?) {
+private fun AppContent(
+    initialRoute: String?,
+    initialSection: String?,
+    openUpdateModalOnLaunch: Boolean = false,
+    onConsumeUpdateModalLaunch: () -> Unit = {},
+    openOcrOnLaunch: Boolean = false,
+    onConsumeOcrLaunch: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsRepo = remember(context) {
         KeyboardPreferencesRepository(context.applicationContext)
     }
     val localPrefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = null)
+    EncodalSwiftKeyTheme(dynamicColor = localPrefs?.dynamicColorEnabled == true) {
     val firebaseAuth = remember(context) {
         runCatching {
             if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
@@ -138,6 +176,10 @@ private fun AppContent(initialRoute: String?, initialSection: String?) {
         EncodalSwiftKeyApp(
             initialRoute = initialRoute,
             initialSection = initialSection,
+            openUpdateModalOnLaunch = openUpdateModalOnLaunch,
+            onConsumeUpdateModalLaunch = onConsumeUpdateModalLaunch,
+            openOcrOnLaunch = openOcrOnLaunch,
+            onConsumeOcrLaunch = onConsumeOcrLaunch,
             currentUser = null,
             isFirebaseAvailable = false,
             viewModel = swiftKeyViewModel,
@@ -145,7 +187,7 @@ private fun AppContent(initialRoute: String?, initialSection: String?) {
             onSignOut = {},
             onRequestSignIn = {}
         )
-        return
+        return@EncodalSwiftKeyTheme
     }
 
     val authFlow = remember(firebaseAuth) { firebaseAuth.authStateFlow() }
@@ -200,6 +242,10 @@ private fun AppContent(initialRoute: String?, initialSection: String?) {
         EncodalSwiftKeyApp(
             initialRoute = initialRoute,
             initialSection = initialSection,
+            openUpdateModalOnLaunch = openUpdateModalOnLaunch,
+            onConsumeUpdateModalLaunch = onConsumeUpdateModalLaunch,
+            openOcrOnLaunch = openOcrOnLaunch,
+            onConsumeOcrLaunch = onConsumeOcrLaunch,
             currentUser = null,
             isFirebaseAvailable = true,
             viewModel = swiftKeyViewModel,
@@ -219,6 +265,10 @@ private fun AppContent(initialRoute: String?, initialSection: String?) {
             EncodalSwiftKeyApp(
                 initialRoute = initialRoute,
                 initialSection = initialSection,
+                openUpdateModalOnLaunch = openUpdateModalOnLaunch,
+                onConsumeUpdateModalLaunch = onConsumeUpdateModalLaunch,
+                openOcrOnLaunch = openOcrOnLaunch,
+                onConsumeOcrLaunch = onConsumeOcrLaunch,
                 currentUser = signedInUser,
                 isFirebaseAvailable = true,
                 viewModel = swiftKeyViewModel,
@@ -237,12 +287,17 @@ private fun AppContent(initialRoute: String?, initialSection: String?) {
             )
         }
     }
+    }
 }
 
 @Composable
 private fun EncodalSwiftKeyApp(
     initialRoute: String?,
     initialSection: String?,
+    openUpdateModalOnLaunch: Boolean = false,
+    onConsumeUpdateModalLaunch: () -> Unit = {},
+    openOcrOnLaunch: Boolean = false,
+    onConsumeOcrLaunch: () -> Unit = {},
     currentUser: FirebaseUser?,
     isFirebaseAvailable: Boolean,
     viewModel: SwiftKeyViewModel,
@@ -261,6 +316,27 @@ private fun EncodalSwiftKeyApp(
     val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
     var launchHomeInResizeMode by remember { mutableStateOf(false) }
     var pendingSettingsSection by remember { mutableStateOf(initialSection) }
+
+    LaunchedEffect(openUpdateModalOnLaunch) {
+        if (openUpdateModalOnLaunch) {
+            viewModel.openUpdateModal()
+            onConsumeUpdateModalLaunch()
+        }
+    }
+    LaunchedEffect(initialRoute) {
+        if (initialRoute in SwiftKeyDest.entries.map { it.route } && initialRoute != null && currentRoute != initialRoute) {
+            navController.navigate(initialRoute) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+    LaunchedEffect(initialSection) {
+        if (!initialSection.isNullOrBlank()) {
+            pendingSettingsSection = initialSection
+        }
+    }
 
     val accountLabel = currentUser?.email?.takeIf { it.isNotBlank() }
         ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
@@ -347,6 +423,8 @@ private fun EncodalSwiftKeyApp(
                                 userAccountLabel = accountLabel,
                                 startInResizeMode = launchHomeInResizeMode,
                                 onConsumeStartResizeMode = { launchHomeInResizeMode = false },
+                                openOcrOnStart = openOcrOnLaunch,
+                                onConsumeOpenOcr = onConsumeOcrLaunch,
                                 onNavigateToThemes = { navigateTo(SwiftKeyDest.THEMES.route) },
                                 onNavigateToSettings = { navigateTo(SwiftKeyDest.SETTINGS.route) },
                                 onNavigateToClipboardSettings = {
@@ -421,6 +499,8 @@ private fun EncodalSwiftKeyApp(
                 onResumeCheckInstallPermission = viewModel::onResumeCheckInstallPermission,
                 autoCheckUpdatesEnabled = prefs.autoCheckUpdatesEnabled,
                 onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
+                updateNotificationsEnabled = prefs.updateNotificationsEnabled,
+                onToggleUpdateNotifications = viewModel::setUpdateNotificationsEnabled,
                 onDismiss = viewModel::dismissUpdateModal,
                 onShowSnackbar = ::showMessage
             )

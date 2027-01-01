@@ -70,6 +70,7 @@ data class KeyboardPreferences(
     val spacebarCursorControl: Boolean = true,
     val quickDeleteEnabled: Boolean = true,
     val grammarCheckEnabled: Boolean = false,
+    val inlineSpellingEnabled: Boolean = true,
     val incognitoMode: Boolean = false,
     val soundOnKeypress: Boolean = false,
     val hapticOnKeypress: Boolean = true,
@@ -99,9 +100,12 @@ data class KeyboardPreferences(
     val blockedPredictionWords: Set<String> = emptySet(),
     val activeFontStyleId: String = "normal",
     val amoledPureBlackEnabled: Boolean = false,
+    val dynamicColorEnabled: Boolean = false,
+    val roundedKeycapsEnabled: Boolean = true,
     val ramblerVoiceEnabled: Boolean = true,
     val clipboardRetentionHours: Int = 24, // 1, 24, 168 (7d), 720 (30d), -1 (Never)
     val autoCheckUpdatesEnabled: Boolean = true,
+    val updateNotificationsEnabled: Boolean = true,
     val lastUpdateCheckTimestampMs: Long = 0L
 ) {
     companion object {
@@ -119,6 +123,7 @@ data class KeyboardPreferences(
             "voice",
             "fonts",
             "kitchen",
+            "ocr",
             "autocorrect",
             "theme",
             "resize"
@@ -137,6 +142,7 @@ data class KeyboardPreferences(
             "gif",
             "stickers",
             "kitchen",
+            "ocr",
             "theme",
             "resize"
         )
@@ -199,6 +205,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val QUICK_DELETE_ENABLED = booleanPreferencesKey("quick_delete_enabled")
         val SHOW_PREDICTIONS_AFTER_FLOW = booleanPreferencesKey("show_predictions_after_flow")
         val GRAMMAR_CHECK_ENABLED = booleanPreferencesKey("grammar_check_enabled")
+        val INLINE_SPELLING_ENABLED = booleanPreferencesKey("inline_spelling_enabled")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val REMEMBER_COPIED_ITEMS = booleanPreferencesKey("remember_copied_items")
         val REMEMBER_SCREENSHOTS = booleanPreferencesKey("remember_screenshots")
@@ -215,9 +222,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val BLOCKED_PREDICTION_WORDS = stringPreferencesKey("blocked_prediction_words")
         val ACTIVE_FONT_STYLE_ID = stringPreferencesKey("active_font_style_id")
         val AMOLED_PURE_BLACK_ENABLED = booleanPreferencesKey("amoled_pure_black_enabled")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
+        val ROUNDED_KEYCAPS_ENABLED = booleanPreferencesKey("rounded_keycaps_enabled")
         val RAMBLER_VOICE_ENABLED = booleanPreferencesKey("rambler_voice_enabled")
         val CLIPBOARD_RETENTION_HOURS = intPreferencesKey("clipboard_retention_hours")
         val AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
+        val UPDATE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("update_notifications_enabled")
         val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
     }
 
@@ -250,6 +260,10 @@ class KeyboardPreferencesRepository(private val context: Context) {
             if ("fonts" !in saved && saved.contains("emoji")) {
                 val emojiIdx = saved.indexOf("emoji")
                 saved.add((emojiIdx + 1).coerceAtMost(saved.size), "fonts")
+            }
+            if ("ocr" !in saved && saved.contains("clipboard")) {
+                val clipIdx = saved.indexOf("clipboard")
+                saved.add((clipIdx + 1).coerceAtMost(saved.size), "ocr")
             }
             saved
         }
@@ -296,6 +310,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             spacebarCursorControl = prefs[Keys.SPACEBAR_CURSOR_CONTROL] ?: true,
             quickDeleteEnabled = prefs[Keys.QUICK_DELETE_ENABLED] ?: true,
             grammarCheckEnabled = prefs[Keys.GRAMMAR_CHECK_ENABLED] ?: false,
+            inlineSpellingEnabled = prefs[Keys.INLINE_SPELLING_ENABLED] ?: true,
             incognitoMode = prefs[Keys.INCOGNITO_MODE] ?: false,
             soundOnKeypress = prefs[Keys.SOUND_ON_KEY] ?: false,
             hapticOnKeypress = prefs[Keys.HAPTIC_ON_KEY] ?: true,
@@ -329,11 +344,14 @@ class KeyboardPreferencesRepository(private val context: Context) {
                 .toSet(),
             activeFontStyleId = prefs[Keys.ACTIVE_FONT_STYLE_ID]?.takeIf { it.isNotBlank() } ?: "normal",
             amoledPureBlackEnabled = prefs[Keys.AMOLED_PURE_BLACK_ENABLED] ?: false,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false,
+            roundedKeycapsEnabled = prefs[Keys.ROUNDED_KEYCAPS_ENABLED] ?: true,
             ramblerVoiceEnabled = prefs[Keys.RAMBLER_VOICE_ENABLED] ?: true,
             clipboardRetentionHours = prefs[Keys.CLIPBOARD_RETENTION_HOURS]?.takeIf { h ->
                 KeyboardPreferences.CLIPBOARD_RETENTION_STEPS.any { it.first == h }
             } ?: 24,
             autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES_ENABLED] ?: true,
+            updateNotificationsEnabled = prefs[Keys.UPDATE_NOTIFICATIONS_ENABLED] ?: true,
             lastUpdateCheckTimestampMs = prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] ?: 0L
         )
     }
@@ -457,6 +475,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         quickDeleteEnabled: Boolean? = null,
         showPredictionsAfterFlow: Boolean? = null,
         grammarCheckEnabled: Boolean? = null,
+        inlineSpellingEnabled: Boolean? = null,
         incognitoMode: Boolean? = null,
         showAlternateSymbolRow: Boolean? = null
     ) {
@@ -483,6 +502,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             quickDeleteEnabled?.let { prefs[Keys.QUICK_DELETE_ENABLED] = it }
             showPredictionsAfterFlow?.let { prefs[Keys.SHOW_PREDICTIONS_AFTER_FLOW] = it }
             grammarCheckEnabled?.let { prefs[Keys.GRAMMAR_CHECK_ENABLED] = it }
+            inlineSpellingEnabled?.let { prefs[Keys.INLINE_SPELLING_ENABLED] = it }
             incognitoMode?.let { prefs[Keys.INCOGNITO_MODE] = it }
         }
     }
@@ -655,6 +675,18 @@ class KeyboardPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRoundedKeycapsEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.ROUNDED_KEYCAPS_ENABLED] = enabled
+        }
+    }
+
     suspend fun setRamblerVoiceEnabled(enabled: Boolean) {
         context.swiftKeyDataStore.edit { prefs ->
             prefs[Keys.RAMBLER_VOICE_ENABLED] = enabled
@@ -664,6 +696,12 @@ class KeyboardPreferencesRepository(private val context: Context) {
     suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
         context.swiftKeyDataStore.edit { prefs ->
             prefs[Keys.AUTO_CHECK_UPDATES_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUpdateNotificationsEnabled(enabled: Boolean) {
+        context.swiftKeyDataStore.edit { prefs ->
+            prefs[Keys.UPDATE_NOTIFICATIONS_ENABLED] = enabled
         }
     }
 

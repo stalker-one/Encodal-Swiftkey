@@ -166,8 +166,17 @@ internal fun TypingSettingsSubScreen(
                 ) { viewModel.updateToggles(undoAutocorrectOnBackspace = it) }
                 SettingsGroupDivider()
                 ModernSettingSwitchRow(
+                    title = "Inline spelling suggestions",
+                    subtitle = "Highlight misspelled words with tap-to-correct candidates in the bar",
+                    checked = prefs.inlineSpellingEnabled,
+                    icon = Icons.Default.Spellcheck,
+                    tintColor = AccentEmerald,
+                    testTagName = "typing_inline_spelling"
+                ) { viewModel.updateToggles(inlineSpellingEnabled = it) }
+                SettingsGroupDivider()
+                ModernSettingSwitchRow(
                     title = "Grammar check suggestions",
-                    subtitle = "Show grammar improvements in the prediction bar and Playground AI",
+                    subtitle = "On-device English capitalization, spacing, and agreement chips (skips passwords)",
                     checked = prefs.grammarCheckEnabled,
                     icon = Icons.Default.Spellcheck,
                     tintColor = SwiftKeyCobalt,

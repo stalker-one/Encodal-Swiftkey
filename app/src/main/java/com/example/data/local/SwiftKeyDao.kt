@@ -111,6 +111,13 @@ interface SwiftKeyDao {
     @Query("DELETE FROM clipboard_items WHERE isPinned = 0 AND createdAt < :cutoffMs")
     suspend fun deleteExpiredUnpinnedClipboard(cutoffMs: Long)
 
+    @Query(
+        "DELETE FROM clipboard_items WHERE isPinned = 0 AND id NOT IN (" +
+            "SELECT id FROM clipboard_items WHERE isPinned = 0 ORDER BY createdAt DESC LIMIT :maxKeep" +
+        ")"
+    )
+    suspend fun pruneUnpinnedClipboardBeyondLimit(maxKeep: Int)
+
     // Saved AI Creations
     @Query("SELECT * FROM saved_ai_creations ORDER BY createdAt DESC")
     fun observeAiCreations(): Flow<List<SavedAiCreationEntity>>

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
@@ -94,6 +95,7 @@ import com.example.R
 import com.example.keyboard.ui.KeyboardCallbacks
 import com.example.keyboard.ui.SwiftKeyKeyboardSurface
 import com.example.ui.SwiftKeyViewModel
+import com.example.ui.components.OcrScannerDialog
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.SwiftKeyCobalt
 import com.example.ui.theme.SwiftKeyCyan
@@ -105,6 +107,8 @@ fun HomeScreen(
     userAccountLabel: String = "Account",
     startInResizeMode: Boolean = false,
     onConsumeStartResizeMode: () -> Unit = {},
+    openOcrOnStart: Boolean = false,
+    onConsumeOpenOcr: () -> Unit = {},
     onNavigateToThemes: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
     onNavigateToClipboardSettings: () -> Unit = onNavigateToSettings,
@@ -134,6 +138,11 @@ fun HomeScreen(
     val liveVoiceTranscript by viewModel.liveVoiceTranscript.collectAsStateWithLifecycle()
     val liveFillersRemovedCount by viewModel.liveFillersRemovedCount.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+    val pendingVoicePolish by viewModel.pendingVoicePolish.collectAsStateWithLifecycle()
+    val grammarSuggestion by viewModel.grammarSuggestion.collectAsStateWithLifecycle()
+    val canUndoGrammar by viewModel.canUndoGrammar.collectAsStateWithLifecycle()
+    val spellingCandidates by viewModel.spellingCandidates.collectAsStateWithLifecycle()
+    val recentCopiedText by viewModel.recentCopiedText.collectAsStateWithLifecycle()
     val currentOrientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     LaunchedEffect(currentOrientation) {
         viewModel.activateVoiceRotationGrace()
@@ -144,12 +153,20 @@ fun HomeScreen(
     val contactSuggestions by viewModel.contactSuggestions.collectAsStateWithLifecycle()
 
     var showContactsRow by remember { mutableStateOf(false) }
+    var showOcrDialog by remember { mutableStateOf(false) }
     var resizeTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(startInResizeMode) {
         if (startInResizeMode) {
             resizeTrigger++
             onConsumeStartResizeMode()
+        }
+    }
+
+    LaunchedEffect(openOcrOnStart) {
+        if (openOcrOnStart) {
+            showOcrDialog = true
+            onConsumeOpenOcr()
         }
     }
 
@@ -178,6 +195,7 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshImeStatus()
+                viewModel.refreshRecentCopiedClipboard()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -411,11 +429,13 @@ fun HomeScreen(
                         }
                     }
 
-                    // Action row: Smart AI Check & Voice Status
+                    // Action row: Smart AI Check, Resize, OCR & Voice Status
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         FilledTonalButton(
                             onClick = { viewModel.runSmartFixOnSandbox() },
@@ -438,6 +458,16 @@ fun HomeScreen(
                             modifier = Modifier.height(36.dp).testTag("sandbox_resize_btn")
                         ) {
                             Text("Select size", fontSize = 12.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = { showOcrDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp).testTag("home_scan_ocr_btn")
+                        ) {
+                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Scan Text", fontSize = 12.sp)
                         }
 
                         if (isVoiceListening) {
@@ -700,7 +730,15 @@ fun HomeScreen(
                 },
                 onSetActiveFontStyle = { styleId ->
                     viewModel.setActiveFontStyle(styleId)
-                }
+                },
+                onCancelVoice = viewModel::cancelVoiceRecognition,
+                onRetryVoice = viewModel::retryVoiceRecognition,
+                onOpenOcr = { showOcrDialog = true },
+                onApplyGrammarSuggestion = viewModel::applyGrammarSuggestion,
+                onDismissGrammarSuggestion = viewModel::dismissGrammarSuggestion,
+                onUndoGrammarSuggestion = viewModel::undoGrammarSuggestion,
+                onApplyPendingVoicePolish = viewModel::applyPendingVoicePolish,
+                onDismissPendingVoicePolish = viewModel::dismissPendingVoicePolish
             )
         }
         SwiftKeyKeyboardSurface(
@@ -718,10 +756,27 @@ fun HomeScreen(
             isVoiceRefining = ramblerStage == com.example.ime.RamblerDictationStage.REFINING,
             liveVoiceTranscript = liveVoiceTranscript,
             liveFillersRemovedCount = liveFillersRemovedCount,
+            voiceErrorHint = voiceError,
+            pendingVoicePolish = pendingVoicePolish,
+            grammarSuggestion = grammarSuggestion,
+            canUndoGrammar = canUndoGrammar,
+            spellingCandidates = spellingCandidates,
+            recentCopiedText = recentCopiedText,
             letterRows = letterRows,
             externalResizeTrigger = resizeTrigger,
             aiCreations = aiCreations,
             callbacks = keyboardCallbacks
+        )
+    }
+
+    if (showOcrDialog) {
+        OcrScannerDialog(
+            onDismiss = { showOcrDialog = false },
+            onInsertText = { text ->
+                viewModel.pasteToSandbox(text)
+                showOcrDialog = false
+                onShowSnackbar("Inserted scanned text")
+            }
         )
     }
 }

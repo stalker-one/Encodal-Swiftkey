@@ -1,7 +1,8 @@
 package com.example.ime
 
 /**
- * State machine stages for the Gemini Rambler conversational voice typing engine.
+ * State machine stages for the conversational voice typing engine
+ * (Android SpeechRecognizer + optional Firebase AI Logic cleanup).
  */
 enum class RamblerDictationStage {
     IDLE,
@@ -11,13 +12,40 @@ enum class RamblerDictationStage {
 }
 
 /**
- * Structured output from real-time on-device Rambler transcript cleanup.
+ * Actionable voice editing commands recognized directly in transcripts.
+ */
+enum class VoiceCommandType {
+    NONE,
+    DELETE_LAST_WORD,
+    DELETE_LAST_SENTENCE,
+    NEW_LINE,
+    NEW_PARAGRAPH,
+    AI_REWRITE
+}
+
+data class VoiceCommandResult(
+    val type: VoiceCommandType,
+    val payload: String = ""
+)
+
+/**
+ * Structured output from real-time on-device conversational transcript cleanup.
  */
 data class RamblerProcessResult(
     val cleanedText: String,
     val fillersRemovedCount: Int,
     val appliedSelfCorrection: Boolean
 )
+
+/**
+ * Guards async AI voice polishing so it never overwrites text the user manually edited
+ * while a remote Firebase AI Logic refinement call was in flight.
+ */
+object VoiceEditGuard {
+    fun canAutoApply(snapshotBeforePolish: String, currentText: String): Boolean {
+        return snapshotBeforePolish == currentText
+    }
+}
 
 /**
  * Manages the screen rotation grace period for active voice dictation sessions
@@ -53,12 +81,14 @@ class VoiceRotationGraceController(
 }
 
 /**
- * Rambler conversational voice dictation post-processor.
+ * Conversational voice dictation post-processor.
  *
- * Performs ultra-fast, real-time on-device cleanup for BOTH streaming partial results
- * and final transcripts before optional Gemini Rambler refinement:
+ * Performs fast, real-time on-device cleanup for BOTH streaming partial results
+ * and final transcripts before optional Firebase AI Logic refinement:
  * - Removes hesitation fillers ('uh', 'um', 'er', 'erm', 'ah', 'hmm', 'mm', hesitation ', like,', 'you know')
  * - Counts every removed filler for live UI feedback
+ * - Converts spoken punctuation ("period", "comma", "question mark", "exclamation mark", etc.)
+ * - Detects editing voice commands ("delete last word", "delete last sentence", "new line", "new paragraph", "rewrite this ...")
  * - Applies mid-sentence self-corrections (e.g. "let's meet at 4, actually make it 5" -> "let's meet at 5")
  * - Handles explicit voice replace commands ("... replace X with Y")
  * - Normalizes whitespace and punctuation spacing without disturbing Urdu/Arabic or other scripts.
@@ -89,10 +119,86 @@ object RamblerVoiceProcessor {
         pattern = "(?i)^(.+?)\\s*,?\\s*\\breplace\\s+([\\p{L}\\p{N}'\\-]+(?:\\s+[\\p{L}\\p{N}'\\-]+){0,2})\\s+with\\s+([\\p{L}\\p{N}'\\-]+(?:\\s+[\\p{L}\\p{N}'\\-]+){0,2})\\s*$"
     )
 
-    private val MULTI_SPACE_REGEX = Regex("\\s{2,}")
-    private val SPACE_BEFORE_PUNCT_REGEX = Regex("\\s+([,.!?;:])")
+    private val SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
+        Regex("(?i)\\b(?:new paragraph|next paragraph)\\b") to "\n\n",
+        Regex("(?i)\\b(?:new line|next line)\\b") to "\n",
+        Regex("(?i)\\bquestion mark\\b") to "?",
+        Regex("(?i)\\b(?:exclamation mark|exclamation point)\\b") to "!",
+        Regex("(?i)\\bsemicolon\\b") to ";",
+        Regex("(?i)\\bcolon\\b") to ":",
+        Regex("(?i)\\bcomma\\b") to ",",
+        Regex("(?i)\\bfull stop\\b|\\bperiod\\b") to "."
+    )
+
+    private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
+    private val SPACE_BEFORE_PUNCT_REGEX = Regex("[ \\t]+([,.!?;:])")
+    private val SPACE_AROUND_NEWLINE_REGEX = Regex("[ \\t]*\\n[ \\t]*")
     private val DOUBLE_PUNCT_REGEX = Regex(",\\s*,+")
     private val LEADING_PUNCT_REGEX = Regex("^[,;:\\s]+")
+
+    fun parseVoiceCommand(rawTranscript: String): VoiceCommandResult {
+        val normalized = rawTranscript.trim().lowercase().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        return when {
+            normalized == "delete last word" ||
+                normalized == "delete previous word" ||
+                normalized == "remove last word" ||
+                normalized == "scratch that word" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_WORD)
+
+            normalized == "delete last sentence" ||
+                normalized == "delete previous sentence" ||
+                normalized == "remove last sentence" ||
+                normalized == "clear last sentence" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_SENTENCE)
+
+            normalized == "new line" || normalized == "next line" ->
+                VoiceCommandResult(VoiceCommandType.NEW_LINE)
+
+            normalized == "new paragraph" || normalized == "next paragraph" ->
+                VoiceCommandResult(VoiceCommandType.NEW_PARAGRAPH)
+
+            normalized.startsWith("rewrite this ") ||
+                normalized.startsWith("rewrite as ") ||
+                normalized.startsWith("make it sound ") ||
+                normalized == "rewrite this" ||
+                normalized == "polish this" ->
+                VoiceCommandResult(
+                    type = VoiceCommandType.AI_REWRITE,
+                    payload = rawTranscript.trim()
+                )
+
+            else -> VoiceCommandResult(VoiceCommandType.NONE)
+        }
+    }
+
+    fun applySpokenPunctuation(input: String): String {
+        var result = input
+        for ((regex, symbol) in SPOKEN_PUNCTUATION_RULES) {
+            result = regex.replace(result, symbol)
+        }
+        return result
+    }
+
+    fun deleteLastWord(text: String): String {
+        if (text.isEmpty()) return ""
+        val trimmedEnd = text.trimEnd()
+        if (trimmedEnd.isEmpty()) return ""
+        val lastBreak = trimmedEnd.indexOfLast { it.isWhitespace() }
+        return if (lastBreak < 0) "" else trimmedEnd.substring(0, lastBreak + 1)
+    }
+
+    fun deleteLastSentence(text: String): String {
+        if (text.isEmpty()) return ""
+        val trimmedEnd = text.trimEnd()
+        if (trimmedEnd.isEmpty()) return ""
+        val searchEnd = if (trimmedEnd.last() in ".!?\n") trimmedEnd.length - 2 else trimmedEnd.length - 1
+        if (searchEnd < 0) return ""
+        val prevBoundary = (searchEnd downTo 0).firstOrNull { trimmedEnd[it] in ".!?\n" } ?: -1
+        return if (prevBoundary < 0) {
+            ""
+        } else {
+            val keep = trimmedEnd.substring(0, prevBoundary + 1)
+            if (keep.endsWith('\n')) keep else "$keep "
+        }
+    }
 
     fun process(rawTranscript: String, enabled: Boolean = true): String {
         return processDetailed(rawTranscript, enabled).cleanedText
@@ -125,6 +231,7 @@ object RamblerVoiceProcessor {
             fillersRemoved++
             " "
         }
+        text = applySpokenPunctuation(text)
         text = cleanupSpacing(text)
 
         // 2. Apply explicit voice "replace X with Y" command
@@ -176,7 +283,7 @@ object RamblerVoiceProcessor {
     }
 
     /**
-     * Returns true when a transcript benefits from cloud Gemini Rambler conversational polish
+     * Returns true when a transcript benefits from cloud Firebase AI Logic conversational polish
      * (punctuation, capitalization, natural phrasing, complex self-corrections).
      * Short 1-3 word commands commit instantly with zero network latency.
      */
@@ -202,6 +309,7 @@ object RamblerVoiceProcessor {
         return input
             .replace(DOUBLE_PUNCT_REGEX, ",")
             .replace(SPACE_BEFORE_PUNCT_REGEX, "$1")
+            .replace(SPACE_AROUND_NEWLINE_REGEX, "\n")
             .replace(MULTI_SPACE_REGEX, " ")
             .replace(LEADING_PUNCT_REGEX, "")
             .trim()

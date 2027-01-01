@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,12 +122,24 @@ fun AppUpdateModal(
     onResumeCheckInstallPermission: () -> Unit = {},
     autoCheckUpdatesEnabled: Boolean = true,
     onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    updateNotificationsEnabled: Boolean = true,
+    onToggleUpdateNotifications: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var repoInput by remember(configuredRepoSlug) { mutableStateOf(configuredRepoSlug) }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onToggleUpdateNotifications(granted)
+        onShowSnackbar(
+            if (granted) "Update notifications enabled"
+            else "Notifications denied — checks will stay silent inside the app"
+        )
+    }
 
     DisposableEffect(lifecycleOwner, apkDownloadState) {
         val observer = LifecycleEventObserver { _, event ->
@@ -283,7 +299,7 @@ fun AppUpdateModal(
                                         fontWeight = FontWeight.Medium
                                     )
                                     Text(
-                                        text = "Checks GitHub Releases silently on app launch",
+                                        text = "Checks GitHub Releases in the background via WorkManager",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -292,6 +308,40 @@ fun AppUpdateModal(
                                     checked = autoCheckUpdatesEnabled,
                                     onCheckedChange = onToggleAutoCheckUpdates,
                                     modifier = Modifier.testTag("update_modal_auto_check_switch")
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Update notifications",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Alert when a newer compatible APK is published",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = updateNotificationsEnabled,
+                                    onCheckedChange = { enable ->
+                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !com.example.update.UpdateCheckScheduler.canPostNotifications(context)
+                                        ) {
+                                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            onToggleUpdateNotifications(enable)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("update_modal_notifications_switch")
                                 )
                             }
 

@@ -1490,6 +1490,57 @@ class PredictionAndSwipeEngine(
         return sb.toString()
     }
 
+    /**
+     * Returns up to [limit] ranked spelling correction candidates for a single word token,
+     * or an empty list if the word is already spelled correctly in the active languages.
+     */
+    fun suggestSpellingCandidates(
+        word: String,
+        activeLanguageCodes: List<String> = listOf("en_us"),
+        limit: Int = 3
+    ): List<String> {
+        val clean = word.trim()
+        if (clean.length < 2 || limit <= 0) return emptyList()
+        if (clean.any { !it.isLetter() && it != '\'' }) return emptyList()
+        val lower = clean.lowercase()
+        if (isBlocked(lower)) return emptyList()
+
+        val langPrefixes = activeLanguageCodes.map { it.substringBefore("_").lowercase() }.distinct()
+        val lexicon = (langPrefixes.flatMap { coreWordsByLang[it].orEmpty() } +
+            romanUrduWords.takeIf { "ur" in langPrefixes }.orEmpty() +
+            cachedLearnedWords).distinct()
+        val lexiconLower = lexicon.map { it.lowercase() }.toHashSet()
+        if (lower in lexiconLower) return emptyList()
+
+        val results = LinkedHashSet<String>()
+        commonTypoCorrections[lower]
+            ?.takeUnless { isBlocked(it) }
+            ?.let { results.add(preserveCase(clean, it)) }
+
+        lexicon
+            .asSequence()
+            .filter { abs(it.length - lower.length) <= 2 && !isBlocked(it) }
+            .map { candidate -> candidate to editDistance(lower, candidate.lowercase()) }
+            .filter { (_, dist) -> dist in 1..2 }
+            .sortedWith(
+                compareBy<Pair<String, Int>>(
+                    { it.second },
+                    { if (it.first.firstOrNull()?.lowercaseChar() == lower.firstOrNull()) 0 else 1 },
+                    { if (it.first.lastOrNull()?.lowercaseChar() == lower.lastOrNull()) 0 else 1 },
+                    { abs(it.first.length - lower.length) },
+                    { englishFrequencyRank[it.first.lowercase()] ?: Int.MAX_VALUE }
+                )
+            )
+            .map { preserveCase(clean, it.first) }
+            .forEach { candidate ->
+                if (results.size < limit && !candidate.equals(clean, ignoreCase = true)) {
+                    results.add(candidate)
+                }
+            }
+
+        return results.toList().take(limit)
+    }
+
     private fun editDistance(a: String, b: String): Int {
         val m = a.length
         val n = b.length

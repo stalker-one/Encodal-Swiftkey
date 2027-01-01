@@ -127,6 +127,7 @@ class SwiftKeyLocalRepository(
         } else {
             val entity = ClipboardItemEntity(text = trimmed, createdAt = now)
             val newId = dao.insertClipboardItem(entity)
+            dao.pruneUnpinnedClipboardBeyondLimit(MAX_UNPINNED_CLIPS)
             entity.copy(id = newId)
         }
     }
@@ -219,9 +220,15 @@ class SwiftKeyLocalRepository(
         retentionHours: Int,
         nowMs: Long = System.currentTimeMillis()
     ) = withContext(Dispatchers.IO) {
-        if (retentionHours <= 0) return@withContext // Never expire
-        val cutoffMs = nowMs - (retentionHours.toLong() * 3_600_000L)
-        dao.deleteExpiredUnpinnedClipboard(cutoffMs)
+        if (retentionHours > 0) {
+            val cutoffMs = nowMs - (retentionHours.toLong() * 3_600_000L)
+            dao.deleteExpiredUnpinnedClipboard(cutoffMs)
+        }
+        dao.pruneUnpinnedClipboardBeyondLimit(MAX_UNPINNED_CLIPS)
+    }
+
+    suspend fun enforceUnpinnedClipboardCap(maxKeep: Int = MAX_UNPINNED_CLIPS) = withContext(Dispatchers.IO) {
+        dao.pruneUnpinnedClipboardBeyondLimit(maxKeep.coerceAtLeast(1))
     }
 
     suspend fun getAllLearnedWordsOnce(): List<LearnedWordEntity> = withContext(Dispatchers.IO) {
@@ -371,6 +378,10 @@ class SwiftKeyLocalRepository(
 
     suspend fun deleteTextShortcut(id: Long) = withContext(Dispatchers.IO) {
         dao.deleteTextShortcut(id)
+    }
+
+    companion object {
+        const val MAX_UNPINNED_CLIPS = 200
     }
 }
 

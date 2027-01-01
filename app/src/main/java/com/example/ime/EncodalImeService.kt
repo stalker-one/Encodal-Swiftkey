@@ -53,6 +53,8 @@ import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.data.prefs.SpacebarBehavior
 import com.example.data.remote.PinnedClipboardSyncManager
+import com.example.keyboard.engine.GrammarSuggestion
+import com.example.keyboard.engine.InlineGrammarEngine
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.LanguageCatalog
@@ -112,6 +114,16 @@ class EncodalImeService :
     private var ramblerStage by mutableStateOf(RamblerDictationStage.IDLE)
     private var liveVoiceTranscript by mutableStateOf("")
     private var liveFillersRemovedCount by mutableStateOf(0)
+    private var voiceErrorHint by mutableStateOf<String?>(null)
+    private var pendingVoicePolish by mutableStateOf<String?>(null)
+    private var grammarSuggestion by mutableStateOf<GrammarSuggestion?>(null)
+    private var canUndoGrammar by mutableStateOf(false)
+    private var spellingCandidates by mutableStateOf<List<String>>(emptyList())
+    private val dismissedGrammarKeys = mutableSetOf<String>()
+    private var lastGrammarUndoOriginal: String? = null
+    private var lastGrammarUndoReplacement: String? = null
+    private var lastGrammarUndoStartIndex: Int = 0
+    private var inlineCheckJob: Job? = null
     private var voicePolishJob: Job? = null
     private var predictionJob: Job? = null
     private var previewSyncJob: Job? = null
@@ -123,6 +135,11 @@ class EncodalImeService :
     private var speechRecognizer: SpeechRecognizer? = null
     private val voiceRotationGrace = VoiceRotationGraceController()
     private var latestPrefs: KeyboardPreferences = KeyboardPreferences()
+    private var recentCopiedText by mutableStateOf<String?>(null)
+    private var clipboardManager: ClipboardManager? = null
+    private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        refreshRecentCopiedClip(saveToHistoryIfAllowed = true)
+    }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
@@ -140,6 +157,8 @@ class EncodalImeService :
             predictionEngine.warmUp()
         }
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        runCatching { clipboardManager?.addPrimaryClipChangedListener(primaryClipListener) }
     }
 
     override fun onCreateInputView(): View {
@@ -174,7 +193,7 @@ class EncodalImeService :
                 }
                 val callbacks = remember { createCallbacks() }
 
-                EncodalSwiftKeyTheme {
+                EncodalSwiftKeyTheme(dynamicColor = prefs.dynamicColorEnabled) {
                     SwiftKeyKeyboardSurface(
                         prefs = prefs,
                         predictions = predictionsState,
@@ -190,6 +209,12 @@ class EncodalImeService :
                         isVoiceRefining = ramblerStage == RamblerDictationStage.REFINING,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
+                        voiceErrorHint = voiceErrorHint,
+                        pendingVoicePolish = pendingVoicePolish,
+                        grammarSuggestion = grammarSuggestion,
+                        canUndoGrammar = canUndoGrammar,
+                        spellingCandidates = spellingCandidates,
+                        recentCopiedText = if (isSensitiveField || prefs.incognitoMode) null else recentCopiedText,
                         letterRows = rows,
                         callbacks = callbacks,
                         isSystemImeHost = true,
@@ -215,20 +240,30 @@ class EncodalImeService :
         lastSwipedWordWithSpace = null
         if (isSensitiveField) {
             aiJob?.cancel()
+            inlineCheckJob?.cancel()
             copilotOutput = ""
             copilotError = null
             copilotLoading = false
+            grammarSuggestion = null
+            spellingCandidates = emptyList()
+            canUndoGrammar = false
+            pendingVoicePolish = null
+            recentCopiedText = null
         }
         if ((isVoiceListening || ramblerStage == RamblerDictationStage.REFINING) && !voiceRotationGrace.shouldPreserveSession()) {
             releaseVoiceRecognizer()
         }
         predictionEngine.invalidateShortcutsCache()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(serviceScope)
-        if (!isSensitiveField && !isNoLearningField && latestPrefs.rememberCopiedItems && !latestPrefs.incognitoMode) {
-            serviceScope.launch {
-                runCatching { localRepo.pruneExpiredUnpinnedClipboard(latestPrefs.clipboardRetentionHours) }
+        if (!isSensitiveField && !isNoLearningField && !latestPrefs.incognitoMode) {
+            if (latestPrefs.rememberCopiedItems) {
+                serviceScope.launch {
+                    runCatching { localRepo.pruneExpiredUnpinnedClipboard(latestPrefs.clipboardRetentionHours) }
+                }
             }
-            captureLatestSystemClipIfPresent()
+            refreshRecentCopiedClip(saveToHistoryIfAllowed = true)
+        } else {
+            recentCopiedText = null
         }
         syncEditorPreview()
         refreshPredictions()
@@ -250,6 +285,7 @@ class EncodalImeService :
     }
 
     override fun onDestroy() {
+        runCatching { clipboardManager?.removePrimaryClipChangedListener(primaryClipListener) }
         flushTypingStatsBlockingSafe()
         voiceRotationGrace.clear()
         releaseVoiceRecognizer()
@@ -275,14 +311,16 @@ class EncodalImeService :
         speechRecognizer = null
     }
 
-    private fun captureLatestSystemClipIfPresent() {
-        runCatching {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-            if (!clipText.isNullOrBlank() && clipText.length <= 4000) {
-                serviceScope.launch {
-                    localRepo.saveClipboardText(clipText)
-                }
+    private fun refreshRecentCopiedClip(saveToHistoryIfAllowed: Boolean) {
+        if (isSensitiveField || isNoLearningField || latestPrefs.incognitoMode) {
+            recentCopiedText = null
+            return
+        }
+        val copied = SystemClipboardMonitor.readCurrentCopiedTextOrLink(this)
+        recentCopiedText = copied
+        if (saveToHistoryIfAllowed && latestPrefs.rememberCopiedItems && !copied.isNullOrBlank()) {
+            serviceScope.launch {
+                localRepo.saveClipboardText(copied)
             }
         }
     }
@@ -894,6 +932,48 @@ class EncodalImeService :
         },
         onSetActiveFontStyle = { styleId ->
             serviceScope.launch { prefsRepo.setActiveFontStyle(styleId) }
+        },
+        onCancelVoice = {
+            voiceRotationGrace.clear()
+            voiceErrorHint = null
+            pendingVoicePolish = null
+            releaseVoiceRecognizer(cancelPolishJob = true)
+        },
+        onRetryVoice = {
+            voiceRotationGrace.clear()
+            voiceErrorHint = null
+            pendingVoicePolish = null
+            releaseVoiceRecognizer(cancelPolishJob = true)
+            startVoiceInput()
+        },
+        onOpenOcr = {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MainActivity.EXTRA_OPEN_OCR, true)
+            }
+            startActivity(intent)
+        },
+        onApplyGrammarSuggestion = { suggestion ->
+            applyInlineGrammarSuggestion(suggestion)
+        },
+        onDismissGrammarSuggestion = { suggestion ->
+            dismissedGrammarKeys.add(suggestion.stableKey)
+            if (grammarSuggestion?.stableKey == suggestion.stableKey) {
+                grammarSuggestion = null
+            }
+        },
+        onUndoGrammarSuggestion = {
+            undoInlineGrammarSuggestion()
+        },
+        onApplyPendingVoicePolish = {
+            val pending = pendingVoicePolish ?: return@KeyboardCallbacks
+            pendingVoicePolish = null
+            currentInputConnection?.commitText("$pending ", 1)
+            syncEditorPreview()
+            refreshPredictions(latestPrefs)
+        },
+        onDismissPendingVoicePolish = {
+            pendingVoicePolish = null
         }
     )
 
@@ -938,6 +1018,7 @@ class EncodalImeService :
             currentLanguageCode = currentLangCode
         )
         predictionsState = instant
+        scheduleInlineChecks(token = token, prefs = activePrefs)
 
         val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
         val needsRemoteBilingual = token.length >= 2 && activeLangs.size > 1
@@ -1014,12 +1095,103 @@ class EncodalImeService :
     private fun syncEditorPreview() {
         if (isSensitiveField) {
             currentEditorPreview = ""
+            grammarSuggestion = null
+            spellingCandidates = emptyList()
             return
         }
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
         val after = ic.getTextAfterCursor(200, 0)?.toString().orEmpty()
         currentEditorPreview = before + after
+        scheduleInlineChecks(token = currentWordBuffer.toString(), prefs = latestPrefs)
+    }
+
+    private fun scheduleInlineChecks(token: String, prefs: KeyboardPreferences) {
+        if (isSensitiveField || isNoLearningField) {
+            inlineCheckJob?.cancel()
+            grammarSuggestion = null
+            spellingCandidates = emptyList()
+            return
+        }
+        val textSnapshot = currentEditorPreview
+        inlineCheckJob?.cancel()
+        inlineCheckJob = serviceScope.launch(Dispatchers.Default) {
+            val grammar = if (prefs.grammarCheckEnabled) {
+                InlineGrammarEngine.analyze(
+                    text = textSnapshot,
+                    languageCode = prefs.currentLanguageCode,
+                    enabled = true,
+                    dismissedKeys = dismissedGrammarKeys.toSet(),
+                    maxSuggestions = 1
+                ).firstOrNull()
+            } else {
+                null
+            }
+            val spelling = if (prefs.inlineSpellingEnabled && token.length >= 2) {
+                predictionEngine.suggestSpellingCandidates(
+                    word = token,
+                    activeLanguageCodes = prefs.activeLanguageCodes,
+                    limit = 3
+                )
+            } else {
+                emptyList()
+            }
+            withContext(Dispatchers.Main) {
+                grammarSuggestion = grammar
+                spellingCandidates = spelling
+            }
+        }
+    }
+
+    private fun applyInlineGrammarSuggestion(suggestion: GrammarSuggestion) {
+        val ic = currentInputConnection ?: return
+        if (isSensitiveField || isNoLearningField) return
+        val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(200, 0)?.toString().orEmpty()
+        val combined = before + after
+        if (InlineGrammarEngine.applySuggestion(combined, suggestion) == null) {
+            grammarSuggestion = null
+            return
+        }
+        val cursorPos = before.length
+        ic.beginBatchEdit()
+        try {
+            val moveBefore = (cursorPos - suggestion.startIndex)
+            val moveAfter = (suggestion.endIndex - cursorPos)
+            if (moveBefore >= 0 && moveAfter >= 0) {
+                ic.deleteSurroundingText(moveBefore, moveAfter)
+                ic.commitText(suggestion.replacement, 1)
+            } else {
+                // Suggestion lies completely before or after cursor: adjust via composing region replacement
+                val newCursor = suggestion.endIndex
+                ic.setSelection(newCursor, newCursor)
+                ic.deleteSurroundingText(suggestion.original.length, 0)
+                ic.commitText(suggestion.replacement, 1)
+            }
+            lastGrammarUndoOriginal = suggestion.original
+            lastGrammarUndoReplacement = suggestion.replacement
+            lastGrammarUndoStartIndex = suggestion.startIndex
+            canUndoGrammar = true
+            grammarSuggestion = null
+        } finally {
+            ic.endBatchEdit()
+        }
+        syncEditorPreview()
+    }
+
+    private fun undoInlineGrammarSuggestion() {
+        val orig = lastGrammarUndoOriginal ?: return
+        val repl = lastGrammarUndoReplacement ?: return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(repl.length + 10, 0)?.toString().orEmpty()
+        if (before.endsWith(repl)) {
+            ic.deleteSurroundingText(repl.length, 0)
+            ic.commitText(orig, 1)
+        }
+        lastGrammarUndoOriginal = null
+        lastGrammarUndoReplacement = null
+        canUndoGrammar = false
+        syncEditorPreview()
     }
 
     private fun runAiFlow(
@@ -1092,6 +1264,8 @@ class EncodalImeService :
             return
         }
         copilotError = null
+        voiceErrorHint = null
+        pendingVoicePolish = null
         liveVoiceTranscript = ""
         liveFillersRemovedCount = 0
         val lockedLanguageTag = latestPrefs.currentLanguageCode.replace('_', '-')
@@ -1114,12 +1288,14 @@ class EncodalImeService :
                     override fun onError(error: Int) {
                         releaseVoiceRecognizer()
                         ramblerStage = RamblerDictationStage.ERROR
-                        copilotError = when (error) {
+                        val msg = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Mic to try again."
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Retry to try again."
                             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice input network error."
                             else -> "Voice input unavailable (code $error)."
                         }
+                        copilotError = msg
+                        voiceErrorHint = msg
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
                         val partialRaw = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -1138,6 +1314,58 @@ class EncodalImeService :
                             releaseVoiceRecognizer()
                             return
                         }
+                        val command = RamblerVoiceProcessor.parseVoiceCommand(rawSpoken)
+                        when (command.type) {
+                            VoiceCommandType.DELETE_LAST_WORD -> {
+                                releaseVoiceRecognizer()
+                                val ic = currentInputConnection ?: return
+                                val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+                                val trimmed = RamblerVoiceProcessor.deleteLastWord(before)
+                                val deleteLen = before.length - trimmed.length
+                                if (deleteLen > 0) ic.deleteSurroundingText(deleteLen, 0)
+                                syncEditorPreview()
+                                refreshPredictions(latestPrefs)
+                                return
+                            }
+                            VoiceCommandType.DELETE_LAST_SENTENCE -> {
+                                releaseVoiceRecognizer()
+                                val ic = currentInputConnection ?: return
+                                val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                                val trimmed = RamblerVoiceProcessor.deleteLastSentence(before)
+                                val deleteLen = before.length - trimmed.length
+                                if (deleteLen > 0) ic.deleteSurroundingText(deleteLen, 0)
+                                syncEditorPreview()
+                                refreshPredictions(latestPrefs)
+                                return
+                            }
+                            VoiceCommandType.NEW_LINE -> {
+                                releaseVoiceRecognizer()
+                                currentInputConnection?.commitText("\n", 1)
+                                syncEditorPreview()
+                                return
+                            }
+                            VoiceCommandType.NEW_PARAGRAPH -> {
+                                releaseVoiceRecognizer()
+                                currentInputConnection?.commitText("\n\n", 1)
+                                syncEditorPreview()
+                                return
+                            }
+                            VoiceCommandType.AI_REWRITE -> {
+                                releaseVoiceRecognizer()
+                                if (!isSensitiveField && currentEditorPreview.isNotBlank()) {
+                                    ensureAppCheckConfigured(applicationContext)
+                                    runAiFlow {
+                                        aiRepo.streamCopilotChat(
+                                            emptyList(),
+                                            "${command.payload}: $currentEditorPreview"
+                                        )
+                                    }
+                                }
+                                return
+                            }
+                            VoiceCommandType.NONE -> Unit
+                        }
+
                         val detailed = RamblerVoiceProcessor.processDetailed(
                             rawTranscript = rawSpoken,
                             enabled = latestPrefs.ramblerVoiceEnabled
@@ -1158,6 +1386,7 @@ class EncodalImeService :
                             return
                         }
 
+                        val snapshotBeforePolish = currentEditorPreview
                         releaseVoiceRecognizer(cancelPolishJob = false)
                         ramblerStage = RamblerDictationStage.REFINING
                         voicePolishJob?.cancel()
@@ -1169,16 +1398,24 @@ class EncodalImeService :
                                     languageName = activeLanguageName
                                 )
                                 val finalText = polished.ifBlank { baseText }
-                                currentInputConnection?.commitText("$finalText ", 1)
-                                syncEditorPreview()
-                                refreshPredictions(latestPrefs)
+                                if (VoiceEditGuard.canAutoApply(snapshotBeforePolish, currentEditorPreview)) {
+                                    currentInputConnection?.commitText("$finalText ", 1)
+                                    syncEditorPreview()
+                                    refreshPredictions(latestPrefs)
+                                } else {
+                                    pendingVoicePolish = finalText
+                                }
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (e: Exception) {
-                                Log.w("EncodalImeService", "Rambler Gemini polish failed; committing cleaned transcript", e)
-                                currentInputConnection?.commitText("$baseText ", 1)
-                                syncEditorPreview()
-                                refreshPredictions(latestPrefs)
+                                Log.w("EncodalImeService", "Voice AI polish failed; committing cleaned transcript", e)
+                                if (VoiceEditGuard.canAutoApply(snapshotBeforePolish, currentEditorPreview)) {
+                                    currentInputConnection?.commitText("$baseText ", 1)
+                                    syncEditorPreview()
+                                    refreshPredictions(latestPrefs)
+                                } else {
+                                    pendingVoicePolish = baseText
+                                }
                             } finally {
                                 ramblerStage = RamblerDictationStage.IDLE
                                 liveVoiceTranscript = ""

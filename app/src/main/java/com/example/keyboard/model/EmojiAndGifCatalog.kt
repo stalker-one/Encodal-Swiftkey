@@ -823,12 +823,113 @@ object EmojiAndGifCatalog {
         "(っ˘̩╭╮˘̩)っ" to "Comfort"
     )
 
+    val skinToneModifiers: List<Pair<String, String>> = listOf(
+        "" to "Default",
+        "\uD83C\uDFFB" to "Light",
+        "\uD83C\uDFFC" to "Medium-Light",
+        "\uD83C\uDFFD" to "Medium",
+        "\uD83C\uDFFE" to "Medium-Dark",
+        "\uD83C\uDFFF" to "Dark"
+    )
+
+    private val skinToneSupportedBases: Set<String> = setOf(
+        "👍", "👎", "👏", "🙌", "🙏", "🤝", "✌️", "🤞", "🤟", "🤘",
+        "👌", "🤌", "🤏", "👈", "👉", "👆", "👇", "☝️", "✋", "🤚",
+        "🖐️", "🖖", "👋", "🤙", "💪", "✍️", "💅", "🤳", "🫶", "👊",
+        "✊", "🤛", "🤜", "🤲", "👐", "🙋", "🙆", "🙅", "🤷", "🤦",
+        "🏃", "🚶", "💃", "🕺", "🧑", "👦", "👧", "👨", "👩", "👶",
+        "🧓", "👴", "👵", "👮", "👷", "💂", "🕵️", "👩‍💻", "👨‍💻", "🧑‍💻"
+    )
+
+    /**
+     * Returns skin-tone modifier variants for supported hand/person emojis,
+     * preserving complex ZWJ sequences intact. Returns empty list if not supported.
+     */
+    fun skinToneVariantsFor(baseEmoji: String): List<String> {
+        val clean = baseEmoji.trim()
+        if (clean !in skinToneSupportedBases) return emptyList()
+        if (clean.contains("\u200D")) {
+            // Apply modifier to leading person codepoint before ZWJ while preserving full sequence
+            val firstCpEnd = clean.offsetByCodePoints(0, 1)
+            val lead = clean.substring(0, firstCpEnd).replace("\uFE0F", "")
+            val tail = clean.substring(firstCpEnd)
+            return skinToneModifiers.map { (mod, _) ->
+                if (mod.isEmpty()) clean else "$lead$mod$tail"
+            }
+        }
+        val stripped = clean.replace("\uFE0F", "")
+        return skinToneModifiers.map { (mod, _) ->
+            if (mod.isEmpty()) clean else "$stripped$mod"
+        }
+    }
+
+    private val synonymMap: Map<String, List<String>> = mapOf(
+        "happy" to listOf("smile", "joy", "glad", "cheerful", "grin", "beam", "yay"),
+        "sad" to listOf("cry", "tears", "upset", "unhappy", "sob", "down", "blue"),
+        "love" to listOf("heart", "affection", "adore", "crush", "kiss", "romance"),
+        "heart" to listOf("love", "like", "romance", "crush", "valentine"),
+        "laugh" to listOf("lol", "lmao", "rofl", "haha", "funny", "hilarious", "giggle"),
+        "angry" to listOf("mad", "rage", "furious", "annoyed", "pout", "frustrated"),
+        "money" to listOf("cash", "dollar", "rich", "pay", "bank", "coin", "wealth"),
+        "fire" to listOf("lit", "hot", "flame", "burn", "amazing", "awesome"),
+        "cool" to listOf("chill", "awesome", "sunglasses", "dope", "nice", "swag"),
+        "food" to listOf("eat", "hungry", "meal", "snack", "lunch", "dinner", "yummy"),
+        "party" to listOf("celebrate", "congrats", "birthday", "confetti", "tada", "festive"),
+        "work" to listOf("office", "laptop", "job", "business", "desk", "meeting"),
+        "sleep" to listOf("tired", "nap", "bed", "zzz", "goodnight", "sleepy"),
+        "ok" to listOf("okay", "yes", "sure", "thumbs", "check", "agree", "done"),
+        "yes" to listOf("ok", "agree", "thumbs", "check", "approve", "true"),
+        "no" to listOf("nope", "stop", "cross", "deny", "thumbs", "down"),
+        "thank" to listOf("thanks", "grateful", "pray", "appreciate", "please"),
+        "sorry" to listOf("apology", "please", "sad", "regret", "pray"),
+        "cat" to listOf("kitty", "kitten", "meow", "feline", "pet"),
+        "dog" to listOf("puppy", "doggo", "woof", "pet", "pup"),
+        "phone" to listOf("call", "mobile", "smartphone", "cell", "ring"),
+        "music" to listOf("song", "note", "headphones", "audio", "guitar", "piano"),
+        "travel" to listOf("trip", "flight", "plane", "vacation", "car", "world"),
+        "win" to listOf("trophy", "medal", "champ", "victory", "crown", "gold"),
+        "star" to listOf("sparkle", "shine", "favorite", "glow", "magic"),
+        "check" to listOf("done", "tick", "complete", "yes", "verified", "ok"),
+        "coffee" to listOf("tea", "cafe", "morning", "brew", "drink", "espresso"),
+        "clap" to listOf("applause", "bravo", "congrats", "praise", "yay"),
+        "hello" to listOf("hi", "hey", "wave", "greet", "welcome", "yo"),
+        "bye" to listOf("goodbye", "wave", "later", "farewell", "cya")
+    )
+
     fun searchEmojis(query: String): List<EmojiEntry> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emojis
-        return emojis.filter { entry ->
-            entry.name.contains(q) || entry.keywords.any { it.contains(q) } || entry.emoji == q
+
+        val expandedTerms = LinkedHashSet<String>()
+        expandedTerms.add(q)
+        synonymMap[q]?.forEach { expandedTerms.add(it) }
+        for ((key, vals) in synonymMap) {
+            if (vals.any { it == q || (q.length >= 3 && it.startsWith(q)) }) {
+                expandedTerms.add(key)
+                vals.forEach { expandedTerms.add(it) }
+            }
         }
+
+        val scored = mutableListOf<Pair<EmojiEntry, Int>>()
+        for (entry in emojis) {
+            val score = when {
+                entry.emoji == q -> 0
+                entry.name == q -> 1
+                entry.name.startsWith(q) -> 2
+                entry.keywords.any { it == q } -> 3
+                entry.keywords.any { it.startsWith(q) } -> 4
+                entry.name.contains(q) -> 5
+                entry.keywords.any { it.contains(q) } -> 6
+                expandedTerms.any { term ->
+                    term != q && (entry.name.contains(term) || entry.keywords.any { it.contains(term) })
+                } -> 7
+                else -> -1
+            }
+            if (score >= 0) {
+                scored.add(entry to score)
+            }
+        }
+        return scored.sortedBy { it.second }.map { it.first }
     }
 
     fun searchStickers(query: String): List<ReactionGifSticker> {

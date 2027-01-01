@@ -1,9 +1,11 @@
 package com.example.keyboard.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,6 +143,7 @@ enum class KeyboardInlinePanel {
     FONTS
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EmojiGifStickerPanel(
     theme: KeyboardThemeSpec,
@@ -172,6 +175,7 @@ fun EmojiGifStickerPanel(
     var query by remember { mutableStateOf("") }
     var showAddClipRow by remember { mutableStateOf(false) }
     var newClipText by remember { mutableStateOf("") }
+    var skinToneChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     val coroutineScope = rememberCoroutineScope()
 
     // 10 swipeable emoji pages: 0=Recent (default), 1..9=EmojiCategory.entries
@@ -371,6 +375,47 @@ fun EmojiGifStickerPanel(
         // Main Body
         when (tab) {
             0 -> {
+                if (skinToneChoices.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(theme.keyBg)
+                            .border(1.dp, theme.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("kb_emoji_skin_tone_bar")
+                    ) {
+                        skinToneChoices.forEach { variant ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onEmojiTap(variant)
+                                        skinToneChoices = emptyList()
+                                    }
+                            ) {
+                                Text(variant, fontSize = 22.sp)
+                            }
+                        }
+                        IconButton(
+                            onClick = { skinToneChoices = emptyList() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close skin tone picker",
+                                tint = theme.keyText.copy(alpha = 0.7f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
                 if (query.isNotBlank()) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(8),
@@ -387,7 +432,13 @@ fun EmojiGifStickerPanel(
                                 modifier = Modifier
                                     .height(40.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onEmojiTap(entry.emoji) }
+                                    .combinedClickable(
+                                        onClick = { onEmojiTap(entry.emoji) },
+                                        onLongClick = {
+                                            val variants = EmojiAndGifCatalog.skinToneVariantsFor(entry.emoji)
+                                            if (variants.isNotEmpty()) skinToneChoices = variants
+                                        }
+                                    )
                             ) {
                                 Text(entry.emoji, fontSize = 24.sp)
                             }
@@ -395,7 +446,7 @@ fun EmojiGifStickerPanel(
                     }
                 } else {
                     val activePage = pagerState.currentPage
-                    val activePageTitle = if (activePage == 0) "Recent" else EmojiCategory.entries[activePage - 1].label
+                    val activePageTitle = if (activePage == 0) "Recent & Frequent" else EmojiCategory.entries[activePage - 1].label
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -411,7 +462,7 @@ fun EmojiGifStickerPanel(
                             modifier = Modifier.testTag("kb_emoji_page_label")
                         )
                         Text(
-                            text = "Swipe left / right • ${EmojiAndGifCatalog.emojis.size}+ emojis",
+                            text = "Swipe • Hold for tones • ${EmojiAndGifCatalog.emojis.size}+",
                             color = theme.keyText.copy(alpha = 0.5f),
                             fontSize = 10.sp
                         )
@@ -456,7 +507,13 @@ fun EmojiGifStickerPanel(
                                     modifier = Modifier
                                         .height(40.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onEmojiTap(entry.emoji) }
+                                        .combinedClickable(
+                                            onClick = { onEmojiTap(entry.emoji) },
+                                            onLongClick = {
+                                                val variants = EmojiAndGifCatalog.skinToneVariantsFor(entry.emoji)
+                                                if (variants.isNotEmpty()) skinToneChoices = variants
+                                            }
+                                        )
                                 ) {
                                     Text(entry.emoji, fontSize = 24.sp)
                                 }

@@ -39,12 +39,15 @@ import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.data.prefs.SpacebarBehavior
 import com.example.data.remote.PinnedClipboardSyncManager
+import com.example.keyboard.engine.GrammarSuggestion
+import com.example.keyboard.engine.InlineGrammarEngine
 import com.example.keyboard.engine.PredictionAndSwipeEngine
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.LanguageCatalog
 import com.example.keyboard.model.ReactionGifSticker
 import com.example.ui.components.UpdateCheckUiState
 import com.example.update.GitHubReleaseUpdater
+import com.example.update.UpdateCheckScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -218,8 +221,23 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val liveFillersRemovedCount: StateFlow<Int> = _liveFillersRemovedCount.asStateFlow()
     private val _voiceError = MutableStateFlow<String?>(null)
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
+    private val _pendingVoicePolish = MutableStateFlow<String?>(null)
+    val pendingVoicePolish: StateFlow<String?> = _pendingVoicePolish.asStateFlow()
     private val voiceRotationGrace = com.example.ime.VoiceRotationGraceController()
     private var voicePolishJob: Job? = null
+
+    // Inline on-device grammar & spelling state
+    private val _grammarSuggestion = MutableStateFlow<GrammarSuggestion?>(null)
+    val grammarSuggestion: StateFlow<GrammarSuggestion?> = _grammarSuggestion.asStateFlow()
+    private val _canUndoGrammar = MutableStateFlow(false)
+    val canUndoGrammar: StateFlow<Boolean> = _canUndoGrammar.asStateFlow()
+    private val _spellingCandidates = MutableStateFlow<List<String>>(emptyList())
+    val spellingCandidates: StateFlow<List<String>> = _spellingCandidates.asStateFlow()
+    private val dismissedGrammarKeys = mutableSetOf<String>()
+    private var lastGrammarUndoSnapshot: String? = null
+    private var lastGrammarUndoCursor: Int = 0
+    private var lastVoiceEditorSnapshot: String? = null
+    private var inlineCheckJob: Job? = null
 
     private val _contactSuggestions = MutableStateFlow<List<String>>(emptyList())
     val contactSuggestions: StateFlow<List<String>> = _contactSuggestions.asStateFlow()
@@ -236,6 +254,15 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     private val _backupTransferState = MutableStateFlow<BackupTransferState>(BackupTransferState.Idle)
     val backupTransferState: StateFlow<BackupTransferState> = _backupTransferState.asStateFlow()
+
+    private val _recentCopiedText = MutableStateFlow<String?>(null)
+    val recentCopiedText: StateFlow<String?> = _recentCopiedText.asStateFlow()
+    private val systemClipboardManager by lazy {
+        appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
+    private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        refreshRecentCopiedClipboard()
+    }
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastAutocorrectOriginal: String? = null
@@ -262,6 +289,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             }
         }
         refreshImeStatus()
+        refreshRecentCopiedClipboard()
+        runCatching { systemClipboardManager?.addPrimaryClipChangedListener(primaryClipListener) }
         refreshPredictions()
         pinnedClipboardSyncManager.startAutoSyncIfSignedIn(viewModelScope)
         viewModelScope.launch {
@@ -277,6 +306,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val p = runCatching { prefsRepo.preferences.first() }.getOrNull() ?: return@launch
             val configuredRepo = p.githubRepoSlug
+            UpdateCheckScheduler.scheduleOrCancel(
+                context = appContext,
+                enabled = p.autoCheckUpdatesEnabled,
+                repoSlug = configuredRepo
+            )
             if (configuredRepo.isBlank() || !p.autoCheckUpdatesEnabled) return@launch
             val eightHoursMs = 8L * 3_600_000L
             val now = System.currentTimeMillis()
@@ -601,12 +635,21 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         refreshPredictions()
     }
 
+    fun refreshRecentCopiedClipboard() {
+        val p = prefs.value
+        if (p.incognitoMode) {
+            _recentCopiedText.value = null
+            return
+        }
+        _recentCopiedText.value = com.example.ime.SystemClipboardMonitor.readCurrentCopiedTextOrLink(appContext)
+    }
+
     fun copySandboxToClipboard() {
         val text = _sandboxText.value
         if (text.isBlank()) return
-        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+        systemClipboardManager?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
         val p = prefs.value
+        _recentCopiedText.value = if (p.incognitoMode) null else com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate(text)
         if (!p.incognitoMode && p.rememberCopiedItems) {
             viewModelScope.launch { localRepo.saveClipboardText(text) }
         }
@@ -614,9 +657,9 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
     fun copyTextToClipboard(text: String) {
         if (text.isBlank()) return
-        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
+        systemClipboardManager?.setPrimaryClip(ClipData.newPlainText("Encodal SwiftKey", text))
         val p = prefs.value
+        _recentCopiedText.value = if (p.incognitoMode) null else com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate(text)
         if (!p.incognitoMode && p.rememberCopiedItems) {
             viewModelScope.launch { localRepo.saveClipboardText(text) }
         }
@@ -724,6 +767,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             currentLanguageCode = p.currentLanguageCode
         )
         _predictions.value = instant
+        refreshInlineChecks(fullText = fullText, token = token, p = p)
 
         val needsDbBigramLookup = token.isEmpty() && !predictionEngine.hasCachedBigram(prev)
         val needsRemoteBilingual = token.length >= 2 && p.activeLanguageCodes.size > 1
@@ -779,6 +823,71 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    private fun refreshInlineChecks(fullText: String, token: String, p: KeyboardPreferences) {
+        inlineCheckJob?.cancel()
+        inlineCheckJob = viewModelScope.launch(Dispatchers.Default) {
+            val grammar = if (p.grammarCheckEnabled) {
+                InlineGrammarEngine.analyze(
+                    text = fullText,
+                    languageCode = p.currentLanguageCode,
+                    enabled = true,
+                    dismissedKeys = dismissedGrammarKeys.toSet(),
+                    maxSuggestions = 1
+                ).firstOrNull()
+            } else {
+                null
+            }
+            val spelling = if (p.inlineSpellingEnabled && token.length >= 2) {
+                predictionEngine.suggestSpellingCandidates(
+                    word = token,
+                    activeLanguageCodes = p.activeLanguageCodes,
+                    limit = 3
+                )
+            } else {
+                emptyList()
+            }
+            _grammarSuggestion.value = grammar
+            _spellingCandidates.value = spelling
+        }
+    }
+
+    fun applyGrammarSuggestion(suggestion: GrammarSuggestion) {
+        val current = _sandboxText.value
+        val updated = InlineGrammarEngine.applySuggestion(current, suggestion) ?: run {
+            _grammarSuggestion.value = null
+            return
+        }
+        lastGrammarUndoSnapshot = current
+        lastGrammarUndoCursor = _sandboxCursor.value
+        _canUndoGrammar.value = true
+        val delta = suggestion.replacement.length - suggestion.original.length
+        val nextCursor = if (_sandboxCursor.value > suggestion.endIndex) {
+            (_sandboxCursor.value + delta).coerceIn(0, updated.length)
+        } else {
+            (suggestion.startIndex + suggestion.replacement.length).coerceIn(0, updated.length)
+        }
+        _grammarSuggestion.value = null
+        _sandboxText.value = updated
+        _sandboxCursor.value = nextCursor
+        refreshPredictions()
+    }
+
+    fun dismissGrammarSuggestion(suggestion: GrammarSuggestion) {
+        dismissedGrammarKeys.add(suggestion.stableKey)
+        if (_grammarSuggestion.value?.stableKey == suggestion.stableKey) {
+            _grammarSuggestion.value = null
+        }
+    }
+
+    fun undoGrammarSuggestion() {
+        val snap = lastGrammarUndoSnapshot ?: return
+        lastGrammarUndoSnapshot = null
+        _canUndoGrammar.value = false
+        _sandboxText.value = snap
+        _sandboxCursor.value = lastGrammarUndoCursor.coerceIn(0, snap.length)
+        refreshPredictions()
     }
 
     // Inline Keyboard Copilot & Translator
@@ -1119,7 +1228,29 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         speechRecognizer = null
     }
 
-    // Voice typing with Gemini Rambler conversational engine (called after RECORD_AUDIO permission granted)
+    fun cancelVoiceRecognition() {
+        voiceRotationGrace.clear()
+        _voiceError.value = null
+        _pendingVoicePolish.value = null
+        releaseVoiceRecognizer(cancelPolishJob = true)
+    }
+
+    fun retryVoiceRecognition() {
+        cancelVoiceRecognition()
+        startVoiceRecognition()
+    }
+
+    fun applyPendingVoicePolish() {
+        val pending = _pendingVoicePolish.value ?: return
+        _pendingVoicePolish.value = null
+        pasteToSandbox("$pending ")
+    }
+
+    fun dismissPendingVoicePolish() {
+        _pendingVoicePolish.value = null
+    }
+
+    // Voice typing powered by Android SpeechRecognizer + optional Firebase AI Logic cleanup
     fun startVoiceRecognition() {
         if (_isVoiceListening.value || _ramblerStage.value == com.example.ime.RamblerDictationStage.REFINING) {
             runCatching { speechRecognizer?.stopListening() }
@@ -1128,6 +1259,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             return
         }
         _voiceError.value = null
+        _pendingVoicePolish.value = null
         _liveVoiceTranscript.value = ""
         _liveFillersRemovedCount.value = 0
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
@@ -1180,6 +1312,42 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                             releaseVoiceRecognizer()
                             return
                         }
+                        val command = com.example.ime.RamblerVoiceProcessor.parseVoiceCommand(rawSpoken)
+                        when (command.type) {
+                            com.example.ime.VoiceCommandType.DELETE_LAST_WORD -> {
+                                releaseVoiceRecognizer()
+                                val next = com.example.ime.RamblerVoiceProcessor.deleteLastWord(_sandboxText.value)
+                                updateSandboxText(next, next.length)
+                                return
+                            }
+                            com.example.ime.VoiceCommandType.DELETE_LAST_SENTENCE -> {
+                                releaseVoiceRecognizer()
+                                val next = com.example.ime.RamblerVoiceProcessor.deleteLastSentence(_sandboxText.value)
+                                updateSandboxText(next, next.length)
+                                return
+                            }
+                            com.example.ime.VoiceCommandType.NEW_LINE -> {
+                                releaseVoiceRecognizer()
+                                onSandboxEnter()
+                                return
+                            }
+                            com.example.ime.VoiceCommandType.NEW_PARAGRAPH -> {
+                                releaseVoiceRecognizer()
+                                onSandboxEnter()
+                                onSandboxEnter()
+                                return
+                            }
+                            com.example.ime.VoiceCommandType.AI_REWRITE -> {
+                                releaseVoiceRecognizer()
+                                val current = _sandboxText.value
+                                if (current.isNotBlank()) {
+                                    runInlineCopilotAsk("${command.payload}: $current")
+                                }
+                                return
+                            }
+                            com.example.ime.VoiceCommandType.NONE -> Unit
+                        }
+
                         val detailed = com.example.ime.RamblerVoiceProcessor.processDetailed(
                             rawTranscript = rawSpoken,
                             enabled = ramblerEnabled
@@ -1196,6 +1364,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                             pasteToSandbox("$baseText ")
                             return
                         }
+                        val snapshotBeforePolish = _sandboxText.value
+                        lastVoiceEditorSnapshot = snapshotBeforePolish
                         releaseVoiceRecognizer(cancelPolishJob = false)
                         _ramblerStage.value = com.example.ime.RamblerDictationStage.REFINING
                         voicePolishJob?.cancel()
@@ -1206,12 +1376,21 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                                     transcript = baseText,
                                     languageName = activeLanguageName
                                 )
-                                pasteToSandbox("${polished.ifBlank { baseText }} ")
+                                val finalText = polished.ifBlank { baseText }
+                                if (com.example.ime.VoiceEditGuard.canAutoApply(snapshotBeforePolish, _sandboxText.value)) {
+                                    pasteToSandbox("$finalText ")
+                                } else {
+                                    _pendingVoicePolish.value = finalText
+                                }
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (e: Exception) {
-                                Log.w("SwiftKeyViewModel", "Rambler Gemini polish failed; using cleaned transcript", e)
-                                pasteToSandbox("$baseText ")
+                                Log.w("SwiftKeyViewModel", "Voice AI polish failed; using cleaned transcript", e)
+                                if (com.example.ime.VoiceEditGuard.canAutoApply(snapshotBeforePolish, _sandboxText.value)) {
+                                    pasteToSandbox("$baseText ")
+                                } else {
+                                    _pendingVoicePolish.value = baseText
+                                }
                             } finally {
                                 _ramblerStage.value = com.example.ime.RamblerDictationStage.IDLE
                                 _liveVoiceTranscript.value = ""
@@ -1349,18 +1528,36 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         quickDeleteEnabled: Boolean? = null,
         showPredictionsAfterFlow: Boolean? = null,
         grammarCheckEnabled: Boolean? = null,
+        inlineSpellingEnabled: Boolean? = null,
         incognitoMode: Boolean? = null,
         showAlternateSymbolRow: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateTypingToggles(
-                showNumberRow, showArrowKeys, showKeyBorders, swipeToTypeEnabled,
-                autoCorrectEnabled, autoCapitalizeEnabled, doubleSpacePeriod,
-                soundOnKeypress, hapticOnKeypress, emojiPredictionsEnabled, showQuickEmojiStrip,
-                dedicatedEmojiKey, emojiOnEnterKey, transliterationEnabled,
-                undoAutocorrectOnBackspace, quickPredictionInsert, autoSpaceAfterPunctuation,
-                spacebarCursorControl, quickDeleteEnabled, showPredictionsAfterFlow,
-                grammarCheckEnabled, incognitoMode, showAlternateSymbolRow
+                showNumberRow = showNumberRow,
+                showArrowKeys = showArrowKeys,
+                showKeyBorders = showKeyBorders,
+                swipeToTypeEnabled = swipeToTypeEnabled,
+                autoCorrectEnabled = autoCorrectEnabled,
+                autoCapitalizeEnabled = autoCapitalizeEnabled,
+                doubleSpacePeriod = doubleSpacePeriod,
+                soundOnKeypress = soundOnKeypress,
+                hapticOnKeypress = hapticOnKeypress,
+                emojiPredictionsEnabled = emojiPredictionsEnabled,
+                showQuickEmojiStrip = showQuickEmojiStrip,
+                dedicatedEmojiKey = dedicatedEmojiKey,
+                emojiOnEnterKey = emojiOnEnterKey,
+                transliterationEnabled = transliterationEnabled,
+                undoAutocorrectOnBackspace = undoAutocorrectOnBackspace,
+                quickPredictionInsert = quickPredictionInsert,
+                autoSpaceAfterPunctuation = autoSpaceAfterPunctuation,
+                spacebarCursorControl = spacebarCursorControl,
+                quickDeleteEnabled = quickDeleteEnabled,
+                showPredictionsAfterFlow = showPredictionsAfterFlow,
+                grammarCheckEnabled = grammarCheckEnabled,
+                inlineSpellingEnabled = inlineSpellingEnabled,
+                incognitoMode = incognitoMode,
+                showAlternateSymbolRow = showAlternateSymbolRow
             )
             refreshPredictions()
         }
@@ -1436,6 +1633,18 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setDynamicColorEnabled(enabled)
+        }
+    }
+
+    fun setRoundedKeycapsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setRoundedKeycapsEnabled(enabled)
+        }
+    }
+
     fun setRamblerVoiceEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setRamblerVoiceEnabled(enabled)
@@ -1445,6 +1654,17 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setAutoCheckUpdatesEnabled(enabled)
+            UpdateCheckScheduler.scheduleOrCancel(
+                context = appContext,
+                enabled = enabled,
+                repoSlug = prefs.value.githubRepoSlug
+            )
+        }
+    }
+
+    fun setUpdateNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setUpdateNotificationsEnabled(enabled)
         }
     }
 
@@ -1679,6 +1899,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         val clean = repoSlugInput.trim()
         viewModelScope.launch {
             prefsRepo.setGithubRepoSlug(clean)
+            UpdateCheckScheduler.scheduleOrCancel(
+                context = appContext,
+                enabled = prefs.value.autoCheckUpdatesEnabled,
+                repoSlug = clean
+            )
             _updateCheckState.value = UpdateCheckUiState.Checking
             val res = GitHubReleaseUpdater.fetchLatestRelease(clean)
             _updateCheckState.value = res.fold(
@@ -1818,6 +2043,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        runCatching { systemClipboardManager?.removePrimaryClipChangedListener(primaryClipListener) }
         voiceRotationGrace.clear()
         releaseVoiceRecognizer()
         val w = pendingWordsDelta

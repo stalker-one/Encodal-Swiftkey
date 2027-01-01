@@ -363,6 +363,7 @@ class KeyboardLayoutUiTest {
                 ),
                 currentEditorText = editorText,
                 clipboardItems = listOf(sampleClip),
+                recentCopiedText = sampleClip.text,
                 topLearnedEmojis = listOf("👍"),
                 copilotOutput = liveOutput,
                 copilotLoading = false,
@@ -540,7 +541,7 @@ class KeyboardLayoutUiTest {
         // Swipeable HorizontalPager renders Recent initially and bottom bar switches category page
         composeTestRule.onNodeWithTag("kb_emoji_pager").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_emoji_page_label").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Recent").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recent & Frequent").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_emoji_cat_4").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Nature").assertIsDisplayed()
@@ -643,19 +644,56 @@ class KeyboardLayoutUiTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("kb_voice_status_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Gemini Rambler • Listening...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Voice Typing • Listening...").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_partial_transcript").assertIsDisplayed()
         composeTestRule.onNodeWithText("Let's meet at five").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_fillers_badge").assertIsDisplayed()
         composeTestRule.onNodeWithText("2 fillers removed").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertIsDisplayed()
 
-        // Transition to Gemini Rambler polishing state
+        // Transition to AI voice polishing state
         listening = false
         refining = true
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Gemini Rambler • Polishing...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Voice Typing • Polishing...").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertDoesNotExist()
+    }
+
+    @Test
+    fun keyboardSurface_doesNotShowSavedClipboardItemsAsQuickPasteSuggestion() {
+        val savedPinnedClip = com.example.data.local.ClipboardItemEntity(
+            id = 99L,
+            text = "Saved old pinned note",
+            isPinned = true,
+            createdAt = 1_000L
+        )
+        var activeCopied by mutableStateOf<String?>(null)
+
+        composeTestRule.setContent {
+            com.example.keyboard.ui.SwiftKeyKeyboardSurface(
+                prefs = com.example.data.prefs.KeyboardPreferences(showLastClipOnPredictionBar = true),
+                predictions = com.example.keyboard.engine.PredictionResult("I", "the", "you", isActivelyTyping = false),
+                currentEditorText = "",
+                clipboardItems = listOf(savedPinnedClip),
+                recentCopiedText = activeCopied,
+                topLearnedEmojis = emptyList(),
+                copilotOutput = "",
+                copilotLoading = false,
+                copilotError = null,
+                isVoiceListening = false,
+                letterRows = listOf(listOf("q", "w", "e"), listOf("a", "s", "d")),
+                callbacks = testKeyboardCallbacks()
+            )
+        }
+        composeTestRule.waitForIdle()
+        // Saved/pinned clip must NOT appear when nothing is actively copied
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
+
+        // Actively copied link MUST appear with link content description
+        activeCopied = "https://github.com/stalker-one/Encodal-Swiftkey"
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Paste copied link").assertIsDisplayed()
     }
 
     private fun testKeyboardCallbacks(

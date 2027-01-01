@@ -1,10 +1,34 @@
 package com.example
 
 import android.app.Application
+import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.update.UpdateCheckScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Custom Application class for Encodal SwiftKey.
  * Note: Firebase App Check is configured in MainActivity.onCreate(savedInstanceState)
  * with the launch Intent so FIREBASE_APPCHECK_DEBUG_TOKEN extras are captured first.
  */
-class EncodalApplication : Application()
+class EncodalApplication : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        UpdateCheckScheduler.ensureNotificationChannel(this)
+        appScope.launch {
+            runCatching {
+                val prefs = KeyboardPreferencesRepository(this@EncodalApplication).preferences.first()
+                UpdateCheckScheduler.scheduleOrCancel(
+                    context = this@EncodalApplication,
+                    enabled = prefs.autoCheckUpdatesEnabled,
+                    repoSlug = prefs.githubRepoSlug
+                )
+            }
+        }
+    }
+}

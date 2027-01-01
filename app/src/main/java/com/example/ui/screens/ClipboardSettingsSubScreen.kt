@@ -87,6 +87,7 @@ internal fun ClipboardSettingsSubScreen(
     var showAddShortcutDialog by remember { mutableStateOf(false) }
     var showShortcutsList by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showClearUnpinnedConfirm by remember { mutableStateOf(false) }
     var newClipText by remember { mutableStateOf("") }
     var pinNewClip by remember { mutableStateOf(false) }
     var shortcutTrigger by remember { mutableStateOf("") }
@@ -164,8 +165,8 @@ internal fun ClipboardSettingsSubScreen(
                         ) { viewModel.updateClipboardSettings(syncClipboardHistory = it) }
                         SettingsGroupDivider()
                         ModernSettingSwitchRow(
-                            title = "Show last copied item as quick paste option on prediction bar",
-                            subtitle = "When off, your last copied item will only be shown in clipboard history",
+                            title = "Show copied text or link on suggestion bar",
+                            subtitle = "Only shows what is currently copied to your device clipboard. Saved or pinned items stay in the Clipboard panel.",
                             checked = prefs.showLastClipOnPredictionBar,
                             icon = Icons.Default.Bolt,
                             tintColor = SwiftKeyIndigo,
@@ -237,12 +238,17 @@ internal fun ClipboardSettingsSubScreen(
                             }
                             Text(
                                 text = if (prefs.clipboardRetentionHours <= 0) {
-                                    "Unpinned clips are kept indefinitely (up to 100+ recent clips). Pin important items to sync them."
+                                    "Unpinned clips are kept indefinitely (capped at 200 newest). Pinned clips stay forever."
                                 } else {
-                                    "Unpinned clips are kept for $currentRetentionLabel (up to 100+ recent clips). Pinned clips stay forever."
+                                    "Unpinned clips expire after $currentRetentionLabel (capped at 200 newest). Pinned clips stay forever."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Android 10+ restricts background clipboard reads; clips are captured when the keyboard is active or pasted here.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -278,6 +284,25 @@ internal fun ClipboardSettingsSubScreen(
                             Icon(Icons.Default.Bolt, contentDescription = "Add text shortcut", modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Shortcut")
+                        }
+                    }
+
+                    val unpinnedCount = remember(clipboardItems) { clipboardItems.count { !it.isPinned } }
+                    if (unpinnedCount > 0) {
+                        OutlinedButton(
+                            onClick = { showClearUnpinnedConfirm = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clipboard_clear_unpinned_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Clear unpinned clips",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Clear unpinned history ($unpinnedCount)")
                         }
                     }
 
@@ -464,12 +489,40 @@ internal fun ClipboardSettingsSubScreen(
         )
     }
 
+    if (showClearUnpinnedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearUnpinnedConfirm = false },
+            title = { Text("Clear unpinned clips?") },
+            text = {
+                Text("This removes all unpinned clipboard items stored on this device. Pinned clips will be kept safe.")
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearUnpinnedConfirm = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearUnpinnedClipboard()
+                        showClearUnpinnedConfirm = false
+                        onShowSnackbar("Cleared unpinned clips")
+                    },
+                    modifier = Modifier.testTag("clipboard_clear_unpinned_confirm_btn")
+                ) { Text("Clear") }
+            }
+        )
+    }
+
     if (showInfoDialog) {
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
             title = { Text("About Clipboard") },
             text = {
-                Text("Pinned clips are kept indefinitely and sync across your signed-in devices when Sync clipboard history is enabled. Turn on Incognito mode in Privacy anytime to pause clipboard recording.")
+                Text(
+                    "Unpinned clips are stored locally up to your retention setting (capped at 200 items) and automatically pruned. " +
+                        "Pinned clips are kept indefinitely and sync across your signed-in devices when Sync clipboard history is enabled. " +
+                        "Because Android 10+ limits background clipboard access, items are captured while the keyboard is active or added here. " +
+                        "Turn on Incognito mode in Privacy anytime to pause clipboard recording."
+                )
             },
             confirmButton = {
                 TextButton(onClick = { showInfoDialog = false }) { Text("Got it") }

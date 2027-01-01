@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -148,6 +150,7 @@ import com.example.data.prefs.KeyboardPreferences
 import com.example.keyboard.audio.KeySoundProfile
 import com.example.keyboard.audio.KeySoundType
 import com.example.keyboard.audio.MechanicalKeyFeedbackEngine
+import com.example.keyboard.engine.GrammarSuggestion
 import com.example.keyboard.engine.PredictionResult
 import com.example.keyboard.model.FancyFontCatalog
 import com.example.keyboard.model.KeyboardLayoutScript
@@ -225,7 +228,15 @@ data class KeyboardCallbacks(
     val onOpenAccount: () -> Unit = onOpenSettings,
     val userAccountLabel: String = "Account",
     val onSendKitchenSticker: (File, String) -> Unit = { _, _ -> },
-    val onSetActiveFontStyle: (String) -> Unit = {}
+    val onSetActiveFontStyle: (String) -> Unit = {},
+    val onCancelVoice: () -> Unit = {},
+    val onRetryVoice: () -> Unit = onVoiceClick,
+    val onOpenOcr: () -> Unit = {},
+    val onApplyGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
+    val onDismissGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
+    val onUndoGrammarSuggestion: () -> Unit = {},
+    val onApplyPendingVoicePolish: () -> Unit = {},
+    val onDismissPendingVoicePolish: () -> Unit = {}
 )
 
 @Composable
@@ -251,6 +262,12 @@ fun SwiftKeyKeyboardSurface(
     isVoiceRefining: Boolean = false,
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
+    voiceErrorHint: String? = null,
+    pendingVoicePolish: String? = null,
+    grammarSuggestion: GrammarSuggestion? = null,
+    canUndoGrammar: Boolean = false,
+    spellingCandidates: List<String> = emptyList(),
+    recentCopiedText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val theme: KeyboardThemeSpec = remember(prefs.activeThemeId, prefs.amoledPureBlackEnabled) {
@@ -619,9 +636,20 @@ fun SwiftKeyKeyboardSurface(
                         isVoiceRefining = isVoiceRefining,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
-                        voiceErrorHint = if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
+                        voiceErrorHint = voiceErrorHint ?: if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
+                        pendingVoicePolish = if (!isSensitiveField) pendingVoicePolish else null,
+                        grammarSuggestion = if (!isSensitiveField && prefs.grammarCheckEnabled) grammarSuggestion else null,
+                        canUndoGrammar = !isSensitiveField && canUndoGrammar,
+                        spellingCandidates = if (!isSensitiveField && prefs.inlineSpellingEnabled) spellingCandidates else emptyList(),
+                        onCancelVoice = callbacks.onCancelVoice,
+                        onRetryVoice = callbacks.onRetryVoice,
+                        onApplyGrammarSuggestion = callbacks.onApplyGrammarSuggestion,
+                        onDismissGrammarSuggestion = callbacks.onDismissGrammarSuggestion,
+                        onUndoGrammarSuggestion = callbacks.onUndoGrammarSuggestion,
+                        onApplyPendingVoicePolish = callbacks.onApplyPendingVoicePolish,
+                        onDismissPendingVoicePolish = callbacks.onDismissPendingVoicePolish,
                         showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
-                        latestClipboardText = clipboardItems.firstOrNull()?.text,
+                        latestClipboardText = recentCopiedText?.takeIf { it.isNotBlank() },
                         liveTranslateEnabled = liveTranslateBarEnabled,
                         isTranslatorActive = liveTranslateBarEnabled ||
                             activePanel == KeyboardInlinePanel.TRANSLATOR ||
@@ -776,6 +804,7 @@ fun SwiftKeyKeyboardSurface(
                                     activePanel = if (activePanel == KeyboardInlinePanel.CLIPBOARD) KeyboardInlinePanel.NONE else KeyboardInlinePanel.CLIPBOARD
                                 }
                                 "voice" -> callbacks.onVoiceClick()
+                                "ocr" -> callbacks.onOpenOcr()
                                 "theme" -> callbacks.onOpenThemesHub()
                                 "resize" -> {
                                     showCopilotPopup = false
@@ -957,9 +986,9 @@ fun SwiftKeyKeyboardSurface(
                             },
                             onPasteFromClipboard = {
                                 triggerFeedback()
-                                val latestClip = clipboardItems.firstOrNull()?.text
-                                if (!latestClip.isNullOrBlank()) {
-                                    callbacks.onPasteClipboard(latestClip)
+                                val activeCopied = recentCopiedText?.takeIf { it.isNotBlank() }
+                                if (activeCopied != null) {
+                                    callbacks.onPasteClipboard(activeCopied)
                                 } else {
                                     activePanel = KeyboardInlinePanel.CLIPBOARD
                                 }
@@ -1104,6 +1133,7 @@ fun SwiftKeyKeyboardSurface(
                                 showQuickEmojiStrip = prefs.showQuickEmojiStrip && !isSensitiveField && !isLandscape,
                                 quickEmojiList = quickEmojiList,
                                 showKeyBorders = prefs.showKeyBorders,
+                                roundedKeycapsEnabled = prefs.roundedKeycapsEnabled,
                                 swipeEnabled = prefs.swipeToTypeEnabled && !isSensitiveField,
                                 dedicatedEmojiKey = prefs.dedicatedEmojiKey,
                                 emojiOnEnterKey = prefs.emojiOnEnterKey,
@@ -1496,6 +1526,17 @@ private fun SwiftKeyTopBar(
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
     voiceErrorHint: String? = null,
+    pendingVoicePolish: String? = null,
+    grammarSuggestion: GrammarSuggestion? = null,
+    canUndoGrammar: Boolean = false,
+    spellingCandidates: List<String> = emptyList(),
+    onCancelVoice: () -> Unit = {},
+    onRetryVoice: () -> Unit = {},
+    onApplyGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
+    onDismissGrammarSuggestion: (GrammarSuggestion) -> Unit = {},
+    onUndoGrammarSuggestion: () -> Unit = {},
+    onApplyPendingVoicePolish: () -> Unit = {},
+    onDismissPendingVoicePolish: () -> Unit = {},
     showLastClipOnPredictionBar: Boolean = false,
     latestClipboardText: String? = null,
     liveTranslateEnabled: Boolean,
@@ -1590,7 +1631,7 @@ private fun SwiftKeyTopBar(
             }
         }
 
-        // Gemini Rambler Conversational Voice-to-Text Banner
+        // Conversational Voice-to-Text Banner (Android SpeechRecognizer + Firebase AI Logic)
         AnimatedVisibility(visible = isVoiceListening || isVoiceRefining || !voiceErrorHint.isNullOrBlank()) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1620,15 +1661,15 @@ private fun SwiftKeyTopBar(
                     } else {
                         Icon(
                             imageVector = if (isVoiceListening) Icons.Default.Mic else Icons.Default.AutoAwesome,
-                            contentDescription = if (isVoiceListening) "Gemini Rambler listening" else "Voice status",
+                            contentDescription = if (isVoiceListening) "Voice typing listening" else "Voice status",
                             tint = if (isVoiceListening) Color(0xFFEF4444) else theme.accent,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                     Text(
                         text = when {
-                            isVoiceRefining -> "Gemini Rambler • Polishing..."
-                            isVoiceListening -> "Gemini Rambler • Listening..."
+                            isVoiceRefining -> "Voice Typing • Polishing..."
+                            isVoiceListening -> "Voice Typing • Listening..."
                             else -> voiceErrorHint.orEmpty()
                         },
                         color = theme.keyText.copy(alpha = 0.92f),
@@ -1654,6 +1695,19 @@ private fun SwiftKeyTopBar(
                             )
                         }
                     }
+                    if (isVoiceListening || isVoiceRefining) {
+                        Text(
+                            text = "Cancel",
+                            color = theme.keyText.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onCancelVoice)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("kb_voice_cancel_btn")
+                        )
+                    }
                     if (isVoiceListening) {
                         Text(
                             text = "Stop",
@@ -1665,6 +1719,18 @@ private fun SwiftKeyTopBar(
                                 .clickable { onToolbarAction("voice") }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("kb_voice_stop_btn")
+                        )
+                    } else if (!isVoiceRefining && !voiceErrorHint.isNullOrBlank()) {
+                        Text(
+                            text = "Retry",
+                            color = theme.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onRetryVoice)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("kb_voice_retry_btn")
                         )
                     }
                 }
@@ -2194,6 +2260,160 @@ private fun SwiftKeyTopBar(
             }
         }
 
+        // Safe Manual-Edit Guard: Offer polished voice text as a non-destructive chip if user edited during AI polish
+        AnimatedVisibility(visible = !pendingVoicePolish.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("kb_voice_pending_bar")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Mic,
+                    contentDescription = "Polished voice transcript ready",
+                    tint = theme.accent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Voice ready: ${pendingVoicePolish.orEmpty()}",
+                    color = theme.keyText,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Insert",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.accent)
+                        .clickable(onClick = onApplyPendingVoicePolish)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("kb_voice_pending_insert_btn")
+                )
+                Text(
+                    text = "Dismiss",
+                    color = theme.keyText.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDismissPendingVoicePolish)
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("kb_voice_pending_dismiss_btn")
+                )
+            }
+        }
+
+        // Inline Grammar Suggestion & Undo Strip (on-device, non-destructive)
+        AnimatedVisibility(visible = grammarSuggestion != null || canUndoGrammar) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.specialKeyBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("kb_grammar_strip")
+            ) {
+                if (grammarSuggestion != null) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = "Grammar suggestion",
+                        tint = theme.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "${grammarSuggestion.reason}: \"${grammarSuggestion.original}\" → \"${grammarSuggestion.replacement}\"",
+                        color = theme.keyText.copy(alpha = 0.9f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Apply",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent)
+                            .clickable { onApplyGrammarSuggestion(grammarSuggestion) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("kb_grammar_apply_chip")
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss grammar suggestion",
+                        tint = theme.keyText.copy(alpha = 0.68f),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .clickable { onDismissGrammarSuggestion(grammarSuggestion) }
+                            .testTag("kb_grammar_dismiss_btn")
+                    )
+                } else if (canUndoGrammar) {
+                    Text(
+                        text = "Grammar fix applied",
+                        color = theme.keyText.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Undo",
+                        color = theme.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent.copy(alpha = 0.14f))
+                            .clickable(onClick = onUndoGrammarSuggestion)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("kb_grammar_undo_chip")
+                    )
+                }
+            }
+        }
+
+        // Inline Spelling Candidates Strip
+        AnimatedVisibility(visible = spellingCandidates.isNotEmpty() && grammarSuggestion == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.barBg)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("kb_spelling_strip")
+            ) {
+                Text(
+                    text = "Did you mean:",
+                    color = theme.keyText.copy(alpha = 0.65f),
+                    fontSize = 10.5.sp
+                )
+                spellingCandidates.forEach { candidate ->
+                    Text(
+                        text = candidate,
+                        color = theme.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent.copy(alpha = 0.12f))
+                            .clickable { onPredictionClick(candidate) }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
         // Row 1: Predictions Strip (Chevron | Left | Center/QuickPaste | Right | EmojiHint | [+])
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2291,6 +2511,9 @@ private fun SwiftKeyTopBar(
                 }
                 if (showCenterPaste) {
                     val clipText = latestClipboardText.orEmpty()
+                    val isCopiedLink = remember(clipText) {
+                        com.example.ime.SystemClipboardMonitor.isLink(clipText)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -2304,14 +2527,14 @@ private fun SwiftKeyTopBar(
                             .testTag("kb_pred_quick_paste")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ContentPaste,
-                            contentDescription = "Paste copied text",
+                            imageVector = if (isCopiedLink) Icons.Default.Link else Icons.Default.ContentPaste,
+                            contentDescription = if (isCopiedLink) "Paste copied link" else "Paste copied text",
                             tint = theme.accent,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = clipText.replace('\n', ' ').take(16),
+                            text = clipText.replace('\n', ' ').take(20),
                             color = theme.keyText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -2444,6 +2667,7 @@ private fun SwiftKeyTopBar(
                                     "stickers" -> Icons.AutoMirrored.Filled.StickyNote2 to "Stickers"
                                     "clipboard" -> Icons.Default.ContentPaste to "Clip"
                                     "voice" -> Icons.Default.Mic to "Voice"
+                                    "ocr" -> Icons.Default.DocumentScanner to "Scan"
                                     "autocorrect" -> Icons.Default.AutoFixHigh to "Autocorrect"
                                     "theme" -> Icons.Default.Palette to "Theme"
                                     "resize" -> Icons.Default.Height to "Size"
