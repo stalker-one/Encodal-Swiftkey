@@ -185,7 +185,7 @@ private fun CopilotChatTab(
                             Text("Ask Copilot anything", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Draft replies, brainstorm ideas, translate into 700+ languages, or polish messages — ready to insert with one tap.",
+                                "Draft replies, brainstorm ideas, translate across supported target languages, or polish messages — ready to insert with one tap.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
