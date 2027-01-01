@@ -1046,7 +1046,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "High-speed prediction & Flow swipe engine supporting 700+ languages with bilingual Urdu transliteration and real-time translation.",
+                        text = "High-speed prediction & Flow swipe engine with multilingual presets, bilingual Urdu transliteration and translation for supported target languages.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
