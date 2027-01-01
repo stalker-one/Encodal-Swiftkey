@@ -126,8 +126,8 @@ object GitHubReleaseUpdater {
             detail = "Rewrite tones, compose drafts, run Smart Fix & quick replies, and generate custom AI stickers and memes."
         ),
         LocalWhatsNewItem(
-            title = "100+ Themes, Photo Art & 700+ Languages",
-            detail = "Personalize with colorful themes or your own photos and type seamlessly across up to 5 active languages."
+            title = "100+ Themes, Photo Art & Multilingual Support",
+            detail = "Personalize with colorful themes or your own photos and switch between up to 5 active language presets."
         ),
         LocalWhatsNewItem(
             title = "Google Sign-In & Cloud Sync",
