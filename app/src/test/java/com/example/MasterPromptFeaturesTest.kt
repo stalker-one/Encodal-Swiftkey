@@ -193,6 +193,23 @@ class MasterPromptFeaturesTest {
     }
 
     @Test
+    fun inlineGrammarEngine_appliesSafeRepeatedWordAndSpacingRulesOutsideEnglish() {
+        val spanish = InlineGrammarEngine.analyze("Esto es muy muy bueno", languageCode = "es_es")
+        assertTrue("Expected a repeated-word cleanup for Spanish: $spanish", spanish.any {
+            it.original == "muy muy" && it.replacement == "muy" && it.reason == "Repeated word"
+        })
+
+        val french = InlineGrammarEngine.analyze("Bonjour  , monde", languageCode = "fr_fr")
+        assertTrue("Expected conservative spacing cleanup for French: $french", french.any {
+            it.reason == "Extra space before punctuation"
+        })
+
+        // English-only grammar rules must not leak into other language profiles.
+        val german = InlineGrammarEngine.analyze("i dont know", languageCode = "de_de")
+        assertTrue(german.none { it.replacement == "I" || it.replacement == "don't" })
+    }
+
+    @Test
     fun predictionEngine_suggestSpellingCandidatesReturnsRankedFixesForTypos() {
         val candidates = predictionEngine.suggestSpellingCandidates("recieved", listOf("en_us"), limit = 3)
         assertTrue("Expected 'received' in $candidates", candidates.any { it.equals("received", ignoreCase = true) })

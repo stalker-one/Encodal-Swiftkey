@@ -18,15 +18,14 @@ data class GrammarSuggestion(
  * Fast, pure-Kotlin, language-scoped inline grammar checker.
  *
  * Strictly runs on-device with zero network or external AI calls so sensitive text is never
- * uploaded automatically. Rules currently cover English (`en*`) capitalization, spacing,
- * punctuation spacing, common missing apostrophes, repeated words, and subject-verb agreement.
+ * uploaded automatically. Safe spacing, punctuation, and repeated-word checks apply across supported writing systems; English-specific capitalization, apostrophe, and agreement rules run only for English.
  */
 object InlineGrammarEngine {
 
     private val DOUBLE_SPACE_REGEX = Regex("[ \\t]{2,}")
     private val SPACE_BEFORE_PUNCT_REGEX = Regex("(\\S)[ \\t]+([,.!?;:،۔؟؛])")
     private val DUPLICATE_PUNCT_REGEX = Regex("(?<!\\.)\\.\\.(?!\\.)|,,+|\\?\\?+|،،+")
-    private val REPEATED_WORD_REGEX = Regex("(?i)\\b([a-z]{2,})\\s+\\1\\b")
+    private val REPEATED_WORD_REGEX = Regex("(?iu)\\b([\\p{L}]{2,})\\s+\\1\\b")
     private val REPEATED_RTL_WORD_REGEX = Regex("([\\u0600-\\u06FF]{2,})\\s+\\1(?=\\s|[،۔؟؛,.!?]|$)")
     private val STANDALONE_I_REGEX = Regex("(?<=^|[\\s(\\[])i(?=$|[\\s.,!?;:)'\"])")
     private val SENTENCE_CAP_REGEX = Regex("(^|[.!?]\\s+|\\n+)([a-z])")
@@ -144,8 +143,9 @@ object InlineGrammarEngine {
 
     /**
      * Checks [text] for inline grammar issues if [enabled] is true.
-     * Supports English (`en*`), Urdu (`ur*`), and Arabic (`ar*`) strictly on-device.
-     * Results are ordered by start index and filtered against [dismissedKeys] and protected spans.
+     * Applies conservative language-independent cleanup and repeated-word checks across languages,
+     * with additional English-only rules and Urdu/Arabic repeated-word handling. All checks are
+     * strictly on-device. Results exclude dismissed keys and protected spans.
      */
     fun analyze(
         text: String,
@@ -159,8 +159,6 @@ object InlineGrammarEngine {
         val isEnglish = lang.startsWith("en")
         val isUrduOrArabic = lang.startsWith("ur") || lang.startsWith("ar") ||
             text.any { it in '\u0600'..'\u06FF' }
-
-        if (!isEnglish && !isUrduOrArabic) return emptyList()
 
         val protectedRanges = PROTECTED_SPAN_REGEX.findAll(text).map { it.range }.toList()
         val found = mutableListOf<GrammarSuggestion>()
@@ -237,26 +235,29 @@ object InlineGrammarEngine {
             }
         }
 
+        // Unicode-aware repeated adjacent words for non-RTL languages (e.g. "muy muy",
+        // "très très", or "das das"). Do not apply Latin token rules to Urdu/Arabic text.
+        if (!isUrduOrArabic) {
+            for (match in REPEATED_WORD_REGEX.findAll(text)) {
+                val first = match.groupValues[1]
+                tryAdd(
+                    GrammarSuggestion(
+                        original = match.value,
+                        replacement = first,
+                        startIndex = match.range.first,
+                        endIndex = match.range.last + 1,
+                        reason = "Repeated word"
+                    )
+                )
+            }
+        }
+
         if (!isEnglish) {
             return found.sortedBy { it.startIndex }.take(maxSuggestions)
         }
 
-        // English rules
-        // 1. Repeated adjacent words ("the the" -> "the")
-        for (match in REPEATED_WORD_REGEX.findAll(text)) {
-            val first = match.groupValues[1]
-            tryAdd(
-                GrammarSuggestion(
-                    original = match.value,
-                    replacement = first,
-                    startIndex = match.range.first,
-                    endIndex = match.range.last + 1,
-                    reason = "Repeated word"
-                )
-            )
-        }
-
-        // 2. Subject-verb agreement
+        // English-only rules
+        // 1. Subject-verb agreement
         for ((regex, verbReplacement, reason) in SUBJECT_VERB_RULES) {
             for (match in regex.findAll(text)) {
                 val subject = match.groupValues[1]
