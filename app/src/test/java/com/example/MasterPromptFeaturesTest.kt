@@ -576,4 +576,22 @@ class MasterPromptFeaturesTest {
         assertTrue("Expected Urdu filler removed", urResult.fillersRemovedCount >= 1)
         assertTrue("Expected 'امم' in ${urResult.removedFillers}", urResult.removedFillers.contains("امم"))
     }
+ 
+    @Test
+    fun ramblerVoiceProcessor_selectsSingleRtlPunctuationRuleSet() {
+        assertEquals(
+            "یہ ؟",
+            RamblerVoiceProcessor.applySpokenPunctuation("یہ سوالیہ نشان", languageCode = "ur_pk")
+        )
+        assertEquals(
+            "هذا ؟",
+            RamblerVoiceProcessor.applySpokenPunctuation("هذا علامة استفهام", languageCode = "ar_sa")
+        )
+        // When no RTL locale is selected, Urdu-specific letters should select Urdu rules
+        // instead of running Urdu and Arabic rule lists over the same transcript.
+        assertEquals(
+            "یہ ؟",
+            RamblerVoiceProcessor.applySpokenPunctuation("یہ سوالیہ نشان", languageCode = "en_us")
+        )
+    }
 }

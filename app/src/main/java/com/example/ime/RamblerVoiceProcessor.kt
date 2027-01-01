@@ -198,8 +198,32 @@ object RamblerVoiceProcessor {
     private fun isArabicLanguage(languageCode: String): Boolean =
         languageCode.lowercase().startsWith("ar")
 
+    private val URDU_SPECIFIC_CHARS = setOf(
+        '\u067E', '\u0686', '\u0688', '\u0691', '\u0698', '\u06AF',
+        '\u06BA', '\u06BE', '\u06C1', '\u06D2', '\u06D3', '\u0679'
+    )
+
     private fun isRtlScriptPresent(text: String): Boolean =
         text.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' || it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFF' }
+
+    private fun isUrduScriptPresent(text: String): Boolean =
+        text.any { it in URDU_SPECIFIC_CHARS }
+
+    /**
+     * Prefer an explicit keyboard language. When no Urdu/Arabic locale is selected,
+     * use Urdu-specific letters to distinguish Urdu from otherwise ambiguous Arabic-script text.
+     */
+    private fun shouldApplyUrdu(languageCode: String, text: String): Boolean {
+        if (isUrduLanguage(languageCode)) return true
+        if (isArabicLanguage(languageCode)) return false
+        return isUrduScriptPresent(text)
+    }
+
+    private fun shouldApplyArabic(languageCode: String, text: String): Boolean {
+        if (isArabicLanguage(languageCode)) return true
+        if (isUrduLanguage(languageCode)) return false
+        return isRtlScriptPresent(text) && !isUrduScriptPresent(text)
+    }
 
     fun parseVoiceCommand(
         rawTranscript: String,
@@ -209,8 +233,8 @@ object RamblerVoiceProcessor {
             .lowercase()
             .trimEnd('.', '!', '?', '۔', '؟', '،', ',')
             .replace(Regex("\\s+"), " ")
-        val isUrdu = isUrduLanguage(languageCode) || isRtlScriptPresent(normalized)
-        val isArabic = isArabicLanguage(languageCode) || isRtlScriptPresent(normalized)
+        val isUrdu = shouldApplyUrdu(languageCode, normalized)
+        val isArabic = shouldApplyArabic(languageCode, normalized)
 
         return when {
             // English editing commands
@@ -313,9 +337,8 @@ object RamblerVoiceProcessor {
         languageCode: String = "en_us"
     ): String {
         var result = input
-        val hasRtl = isRtlScriptPresent(input)
-        val applyUrdu = isUrduLanguage(languageCode) || hasRtl
-        val applyArabic = isArabicLanguage(languageCode) || hasRtl
+        val applyUrdu = shouldApplyUrdu(languageCode, input)
+        val applyArabic = shouldApplyArabic(languageCode, input)
 
         if (applyUrdu) {
             for ((regex, symbol) in URDU_SPOKEN_PUNCTUATION_RULES) {
