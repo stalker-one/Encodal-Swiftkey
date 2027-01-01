@@ -2667,7 +2667,11 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
-                val hasActiveCopied = !latestClipboardText.isNullOrBlank()
+                // Prefer the live system clipboard, but fall back to saved recent clips when
+                // Android clears the system clipboard. This keeps 24-hour history pasteable.
+                val activeClipboardText = latestClipboardText?.takeIf { it.isNotBlank() }
+                    ?: recentClipboardSnippets.firstOrNull()?.takeIf { it.isNotBlank() }
+                val hasActiveCopied = !activeClipboardText.isNullOrBlank()
                 val showClipboardStrip = showLastClipOnPredictionBar &&
                     (hasActiveCopied || recentClipboardSnippets.isNotEmpty()) &&
                     !predictions.isActivelyTyping &&
@@ -2686,7 +2690,7 @@ private fun SwiftKeyTopBar(
                             .testTag("kb_clipboard_candidate_strip")
                     ) {
                         if (hasActiveCopied) {
-                            val clipText = latestClipboardText.orEmpty()
+                            val clipText = activeClipboardText.orEmpty()
                             val clipKind = remember(clipText) {
                                 com.example.ime.SystemClipboardMonitor.classifyClip(clipText)
                             }
@@ -2827,7 +2831,7 @@ private fun SwiftKeyTopBar(
                 if (predictions.isActivelyTyping && showLastClipOnPredictionBar && hasActiveCopied &&
                     !liveTranslateEnabled && !isTranslatorActive && !showWordCandidatesOverride
                 ) {
-                    val clipText = latestClipboardText.orEmpty()
+                    val clipText = activeClipboardText.orEmpty()
                     val clipKind = remember(clipText) {
                         com.example.ime.SystemClipboardMonitor.classifyClip(clipText)
                     }

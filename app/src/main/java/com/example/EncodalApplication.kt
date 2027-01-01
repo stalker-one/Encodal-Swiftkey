@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.data.prefs.KeyboardPreferencesRepository
+import com.example.data.remote.CloudBackupScheduler
 import com.example.update.UpdateCheckScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ class EncodalApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         UpdateCheckScheduler.ensureNotificationChannel(this)
+        CloudBackupScheduler.ensureScheduled(this)
         appScope.launch {
             runCatching {
                 val prefs = KeyboardPreferencesRepository(this@EncodalApplication).preferences.first()

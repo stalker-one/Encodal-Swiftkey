@@ -233,7 +233,7 @@ fun EmojiGifStickerPanel(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { tab = idx }
+                            .clickable { tab = idx; query = "" }
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                             .testTag("kb_rich_tab_$idx")
                     ) {
@@ -296,7 +296,7 @@ fun EmojiGifStickerPanel(
         }
 
         // Row 2: Search pill + circular right arrow button (hidden on Create & Kitchen mixer tabs)
-        if (tab != 5 && tab != 6) {
+        if (tab != 0 && tab != 5 && tab != 6) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -356,6 +356,9 @@ fun EmojiGifStickerPanel(
                         .clickable {
                             if (tab == 0 && filteredEmojis.isNotEmpty()) {
                                 onEmojiTap(filteredEmojis.first().emoji)
+                            } else if ((tab == 1 || tab == 2) && filteredStickers.isNotEmpty()) {
+                                // Search action inserts the first sticker's emoji into the text field.
+                                onEmojiTap(filteredStickers.first().emojiHero)
                             } else if (tab == 4 && filteredClips.isNotEmpty()) {
                                 onPasteClipboard(filteredClips.first().text)
                             }
