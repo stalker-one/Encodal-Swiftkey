@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,18 +49,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.ocr.OcrRecognitionResult
+import com.example.ocr.OcrScriptMode
 import com.example.ocr.OcrTextRecognizerHelper
 import kotlinx.coroutines.launch
 
 /**
- * On-device ML Kit OCR scanner dialog supporting:
+ * Multilingual OCR scanner dialog supporting:
  * - Zero-permission Photo Picker (`PickVisualMedia`) for screenshots/images
  * - Camera capture via `TakePicture` + `FileProvider` + runtime `CAMERA` permission
- * - Editable text preview with Insert and Copy actions
+ * - Offline ML Kit OCR for Latin script
+ * - Explicit user-triggered Firebase AI Logic Vision OCR for Urdu / Arabic / Mixed RTL text
+ * - Editable RTL-aware text preview with Insert and Copy actions
  */
 @Composable
 fun OcrScannerDialog(
@@ -67,25 +74,37 @@ fun OcrScannerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var selectedMode by remember { mutableStateOf(OcrScriptMode.LATIN_ON_DEVICE) }
     var isProcessing by remember { mutableStateOf(false) }
     var recognizedText by remember { mutableStateOf("") }
-    var statusMessage by remember { mutableStateOf("Pick a screenshot or take a photo to extract text on-device.") }
+    var statusMessage by remember { mutableStateOf("Pick a screenshot or take a photo to extract text.") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var lastResultRtl by remember { mutableStateOf(false) }
+
+    val isRtlPreview = lastResultRtl ||
+        selectedMode == OcrScriptMode.URDU_ARABIC_AI ||
+        OcrTextRecognizerHelper.isRtlText(recognizedText)
 
     fun runOcr(uri: Uri) {
         isProcessing = true
         errorMessage = null
-        statusMessage = "Reading text on-device..."
+        statusMessage = if (selectedMode.requiresCloudVision) {
+            "Reading ${selectedMode.label} via Firebase AI Vision..."
+        } else {
+            "Reading Latin text on-device..."
+        }
         scope.launch {
-            when (val res = OcrTextRecognizerHelper.recognizeFromUri(context, uri)) {
+            when (val res = OcrTextRecognizerHelper.recognizeFromUri(context, uri, scriptMode = selectedMode)) {
                 is OcrRecognitionResult.Success -> {
                     recognizedText = res.text
-                    statusMessage = "Found ${res.blockCount} text block${if (res.blockCount == 1) "" else "s"}. Edit before inserting if needed."
+                    lastResultRtl = res.isRtlDetected
+                    statusMessage = "${res.engineLabel}: found ${res.blockCount} block${if (res.blockCount == 1) "" else "s"}."
                 }
                 OcrRecognitionResult.Empty -> {
                     recognizedText = ""
-                    errorMessage = "No readable text found in that image. Try a clearer photo or screenshot."
+                    lastResultRtl = false
+                    errorMessage = "No readable text found in that image. Try a clearer photo or switch script mode."
                     statusMessage = "Ready to try another image."
                 }
                 is OcrRecognitionResult.Error -> {
@@ -175,7 +194,7 @@ fun OcrScannerDialog(
         },
         title = {
             Text(
-                text = "Scan Text (On-Device OCR)",
+                text = "Scan Text (OCR)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -185,6 +204,28 @@ fun OcrScannerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OcrScriptMode.entries.forEach { mode ->
+                        val tag = when (mode) {
+                            OcrScriptMode.LATIN_ON_DEVICE -> "ocr_script_latin"
+                            OcrScriptMode.URDU_ARABIC_AI -> "ocr_script_urdu_arabic"
+                            OcrScriptMode.AUTO_MIXED -> "ocr_script_auto"
+                        }
+                        FilterChip(
+                            selected = selectedMode == mode,
+                            onClick = { selectedMode = mode },
+                            enabled = !isProcessing,
+                            label = { Text(mode.label, maxLines = 1) },
+                            modifier = Modifier.testTag(tag)
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -263,16 +304,31 @@ fun OcrScannerDialog(
                 OutlinedTextField(
                     value = recognizedText,
                     onValueChange = { recognizedText = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        textDirection = if (isRtlPreview) TextDirection.Rtl else TextDirection.Content
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(140.dp)
                         .testTag("ocr_result_input"),
                     label = { Text("Recognized text (editable)") },
-                    placeholder = { Text("Extracted text appears here") }
+                    placeholder = {
+                        Text(
+                            if (selectedMode == OcrScriptMode.URDU_ARABIC_AI) {
+                                "اردو یا عربی متن یہاں نظر آئے گا"
+                            } else {
+                                "Extracted text appears here"
+                            }
+                        )
+                    }
                 )
 
                 Text(
-                    text = "Processed locally via ML Kit Text Recognition (Latin script). Images are not uploaded.",
+                    text = if (selectedMode.requiresCloudVision) {
+                        "ML Kit has no offline Urdu/Arabic model. In this mode, the selected image is sent to Firebase AI Logic when you scan."
+                    } else {
+                        "Processed locally via ML Kit Text Recognition (Latin script). Images are not uploaded."
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

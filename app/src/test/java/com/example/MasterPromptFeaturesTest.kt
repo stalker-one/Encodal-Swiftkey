@@ -320,4 +320,190 @@ class MasterPromptFeaturesTest {
         assertEquals(0.5f, RamblerVoiceProcessor.normalizeRmsDb(4f), 0.001f)
         assertEquals(1f, RamblerVoiceProcessor.normalizeRmsDb(15f), 0.001f)
     }
+
+    // --- I. Multilingual voice commands, fillers & RTL sentence deletion ---
+
+    @Test
+    fun ramblerVoiceProcessor_supportsUrduArabicAndRomanUrduCommandsAndCleanup() {
+        // Urdu commands & spoken punctuation
+        assertEquals(
+            VoiceCommandType.DELETE_LAST_WORD,
+            RamblerVoiceProcessor.parseVoiceCommand("آخری لفظ مٹاؤ", "ur_pk").type
+        )
+        assertEquals(
+            VoiceCommandType.DELETE_LAST_SENTENCE,
+            RamblerVoiceProcessor.parseVoiceCommand("آخری جملہ حذف کرو", "ur_pk").type
+        )
+        assertEquals(
+            VoiceCommandType.NEW_LINE,
+            RamblerVoiceProcessor.parseVoiceCommand("نئی لائن", "ur_pk").type
+        )
+        assertEquals(
+            VoiceCommandType.AI_REWRITE,
+            RamblerVoiceProcessor.parseVoiceCommand("اسے دوبارہ لکھو", "ur_pk").type
+        )
+        val urduClean = RamblerVoiceProcessor.processDetailed("امم آپ کیسے ہیں سوالیہ نشان", enabled = true, languageCode = "ur_pk")
+        assertTrue("Expected Urdu filler removed", urduClean.fillersRemovedCount >= 1)
+        assertEquals("آپ کیسے ہیں؟", urduClean.cleanedText)
+
+        // Arabic commands & spoken punctuation
+        assertEquals(
+            VoiceCommandType.DELETE_LAST_WORD,
+            RamblerVoiceProcessor.parseVoiceCommand("احذف الكلمة الأخيرة", "ar_sa").type
+        )
+        assertEquals(
+            VoiceCommandType.NEW_PARAGRAPH,
+            RamblerVoiceProcessor.parseVoiceCommand("فقرة جديدة", "ar_sa").type
+        )
+        val arabicPunct = RamblerVoiceProcessor.applySpokenPunctuation("مرحبا فاصلة كيف حالك علامة استفهام", "ar_sa")
+        assertTrue(arabicPunct.contains("،") && arabicPunct.contains("؟"))
+
+        // Roman Urdu commands & discourse filler cleanup
+        assertEquals(
+            VoiceCommandType.DELETE_LAST_WORD,
+            RamblerVoiceProcessor.parseVoiceCommand("aakhri lafz hatao", "ur_pk").type
+        )
+        assertEquals(
+            VoiceCommandType.NEW_LINE,
+            RamblerVoiceProcessor.parseVoiceCommand("nayi line", "ur_pk").type
+        )
+        val romanCleaned = RamblerVoiceProcessor.processDetailed("main kal aaunga, yani, shaam ko", enabled = true, languageCode = "ur_pk")
+        assertTrue(romanCleaned.fillersRemovedCount >= 1)
+        assertFalse(romanCleaned.cleanedText.contains("yani"))
+
+        // RTL sentence deletion handles Urdu khatma (۔) & Arabic/Urdu question mark (؟)
+        assertEquals(
+            "پہلا جملہ۔ ",
+            RamblerVoiceProcessor.deleteLastSentence("پہلا جملہ۔ دوسرا جملہ")
+        )
+        assertEquals(
+            "کیا حال ہے؟ ",
+            RamblerVoiceProcessor.deleteLastSentence("کیا حال ہے؟ میں ٹھیک ہوں۔")
+        )
+    }
+
+    // --- J. Expanded grammar rules, protected technical tokens & Urdu/Arabic checks ---
+
+    @Test
+    fun inlineGrammarEngine_handlesExpandedRulesProtectedSpansAndRtlChecks() {
+        // Articles, contextual homophones, contractions, duplicate punctuation, newline cap
+        val article = InlineGrammarEngine.analyze("I ate a apple and an car", "en_us", maxSuggestions = 5)
+        assertTrue(article.any { it.replacement == "an apple" })
+        assertTrue(article.any { it.replacement == "a car" })
+
+        val homophone = InlineGrammarEngine.analyze("I could of gone, your welcome", "en_us", maxSuggestions = 5)
+        assertTrue(homophone.any { it.replacement == "could have" })
+        assertTrue(homophone.any { it.replacement == "you're welcome" })
+
+        val dupPunct = InlineGrammarEngine.analyze("Hello,, world??\nsecond line", "en_us", maxSuggestions = 5)
+        assertTrue(dupPunct.any { it.reason == "Duplicate punctuation" && it.replacement == "," })
+        assertTrue(dupPunct.any { it.reason == "Duplicate punctuation" && it.replacement == "?" })
+        assertTrue(dupPunct.any { it.reason == "Capitalize sentence" && it.replacement == "S" })
+
+        // Exception words must NOT trigger false positives for a/an
+        val exceptions = InlineGrammarEngine.analyze("a university and an hour", "en_us", maxSuggestions = 5)
+        assertTrue("Unexpected article fix in $exceptions", exceptions.none { it.reason.contains("vowel") || it.reason.contains("consonant") })
+
+        // Protected technical tokens, URLs, emails, handles, hashtags, acronyms
+        assertTrue(InlineGrammarEngine.isProtectedToken("https://example.com/a/b"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("dev@example.com"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("@stalker_one"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("#EncodalSwiftKey"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("camelCaseVar"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("snake_case_name"))
+        assertTrue(InlineGrammarEngine.isProtectedToken("OCR"))
+        assertFalse(InlineGrammarEngine.isProtectedToken("recieved"))
+
+        val techSentence = "Visit https://example.com?id=1 and contact dev@example.com about myApi_key"
+        val techIssues = InlineGrammarEngine.analyze(techSentence, "en_us", maxSuggestions = 5)
+        assertTrue("Protected spans should be ignored, got $techIssues", techIssues.isEmpty())
+
+        // Spelling engine skips protected identifiers & acronyms
+        assertTrue(predictionEngine.suggestSpellingCandidates("OCR", listOf("en_us")).isEmpty())
+        assertTrue(predictionEngine.suggestSpellingCandidates("GitHub", listOf("en_us")).isEmpty())
+        assertTrue(predictionEngine.suggestSpellingCandidates("swiftKeyMode", listOf("en_us")).isEmpty())
+
+        // Urdu / Arabic repeated words & space before Urdu comma
+        val urduIssues = InlineGrammarEngine.analyze("یہ یہ کتاب اچھی ہے ، شکریہ", "ur_pk", maxSuggestions = 5)
+        assertTrue("Expected Urdu repeated word fix in $urduIssues", urduIssues.any { it.replacement == "یہ" })
+        assertTrue("Expected Urdu punctuation spacing fix in $urduIssues", urduIssues.any { it.reason == "Extra space before punctuation" })
+    }
+
+    // --- K. Urdu / Arabic OCR script modes & RTL detection ---
+
+    @Test
+    fun ocrTextRecognizerHelper_detectsRtlScriptsAndComputesSampleSize() {
+        assertTrue(OcrTextRecognizerHelper.isRtlText("السلام علیکم"))
+        assertTrue(OcrTextRecognizerHelper.isRtlText("Mixed English and اردو"))
+        assertFalse(OcrTextRecognizerHelper.isRtlText("Hello Encodal SwiftKey 123"))
+
+        val rtlSuccess = OcrTextRecognizerHelper.mapRecognizedText(
+            rawText = "  یہ اردو ٹیکسٹ ہے  ",
+            blockCount = 1,
+            engineLabel = "Firebase AI Vision"
+        ) as OcrRecognitionResult.Success
+        assertTrue(rtlSuccess.isRtlDetected)
+        assertEquals("Firebase AI Vision", rtlSuccess.engineLabel)
+
+        assertEquals(1, OcrTextRecognizerHelper.calculateInSampleSize(1200, 900, 1600))
+        assertEquals(4, OcrTextRecognizerHelper.calculateInSampleSize(4000, 3000, 1600))
+        assertTrue(com.example.ocr.OcrScriptMode.URDU_ARABIC_AI.requiresCloudVision)
+        assertFalse(com.example.ocr.OcrScriptMode.LATIN_ON_DEVICE.requiresCloudVision)
+    }
+
+    // --- L. Emoji catalog completeness, Urdu/Roman Urdu search & multi-token ranking ---
+
+    @Test
+    fun emojiCatalog_supportsUrduRomanUrduAndMultiTokenSearchWithoutDuplicates() {
+        val all = EmojiAndGifCatalog.emojis
+        assertEquals("Emoji catalogue must not contain duplicate entries", all.size, all.map { it.emoji }.toSet().size)
+        assertTrue("Expected rich emoji catalog", all.size >= 300)
+
+        assertTrue("Roman Urdu 'pyar' should match love/heart emojis", EmojiAndGifCatalog.searchEmojis("pyar").isNotEmpty())
+        assertTrue("Urdu 'خوشی' should match happy emojis", EmojiAndGifCatalog.searchEmojis("خوشی").isNotEmpty())
+        assertTrue("Roman Urdu 'shukriya' should match thank/pray emojis", EmojiAndGifCatalog.searchEmojis("shukriya").isNotEmpty())
+        assertTrue("Roman Urdu 'chai' should match tea/coffee emojis", EmojiAndGifCatalog.searchEmojis("chai").isNotEmpty())
+
+        val multiToken = EmojiAndGifCatalog.searchEmojis("flag pakistan")
+        assertTrue("Multi-token search 'flag pakistan' should find Pakistan flag", multiToken.any { it.emoji == "🇵🇰" })
+    }
+
+    // --- M. Hardened GitHubReleaseUpdater integrity, host allowlist, semver & cert checks ---
+
+    @Test
+    fun gitHubReleaseUpdater_enforcesAllowedHostsSemVerPrereleaseSha256AndCertMatch() {
+        // Allowed HTTPS GitHub release hosts
+        assertTrue(GitHubReleaseUpdater.isAllowedDownloadUrl("https://github.com/stalker-one/Encodal-Swiftkey/releases/download/v2.0/app.apk"))
+        assertTrue(GitHubReleaseUpdater.isAllowedDownloadUrl("https://objects.githubusercontent.com/abc/app.apk"))
+        assertTrue(GitHubReleaseUpdater.isAllowedDownloadUrl("https://release-assets.githubusercontent.com/github-production-release-asset/123"))
+        assertFalse(GitHubReleaseUpdater.isAllowedDownloadUrl("http://github.com/stalker-one/Encodal-Swiftkey/releases/download/v2.0/app.apk"))
+        assertFalse(GitHubReleaseUpdater.isAllowedDownloadUrl("https://evil.example.com/app.apk"))
+
+        // SemVer including prerelease tags
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("2.0.0", "2.0.0-beta.1"))
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("2.0.0-rc.1", "2.0.0-beta.2"))
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("2.0.0-beta.2", "2.0.0-beta.1"))
+        assertFalse(GitHubReleaseUpdater.isRemoteVersionNewer("2.0.0-beta.1", "2.0.0"))
+        assertFalse(GitHubReleaseUpdater.isRemoteVersionNewer("v2.0.0+build.5", "2.0.0"))
+
+        // SHA-256 parsing & file integrity verification
+        val fakeApk = java.io.File.createTempFile("encodal_test_", ".apk", context.cacheDir)
+        try {
+            fakeApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02, 0x03, 0x04))
+            val actualHash = GitHubReleaseUpdater.computeSha256(fakeApk)
+            assertEquals(actualHash, GitHubReleaseUpdater.parseExpectedSha256("sha256:$actualHash"))
+            assertNull(GitHubReleaseUpdater.parseExpectedSha256("sha256:not-a-valid-hash"))
+
+            assertTrue(GitHubReleaseUpdater.verifyFileIntegrity(fakeApk, expectedSizeBytes = 8L, expectedSha256 = "sha256:$actualHash").isSuccess)
+            assertTrue(GitHubReleaseUpdater.verifyFileIntegrity(fakeApk, expectedSizeBytes = 99L, expectedSha256 = actualHash).isFailure)
+            assertTrue(GitHubReleaseUpdater.verifyFileIntegrity(fakeApk, expectedSizeBytes = 8L, expectedSha256 = "0".repeat(64)).isFailure)
+        } finally {
+            fakeApk.delete()
+        }
+
+        // Signing certificate matching
+        assertTrue(GitHubReleaseUpdater.doCertFingerprintsMatch(setOf("aaa", "bbb"), setOf("bbb", "ccc")))
+        assertFalse(GitHubReleaseUpdater.doCertFingerprintsMatch(setOf("aaa"), setOf("bbb")))
+        assertFalse(GitHubReleaseUpdater.doCertFingerprintsMatch(emptySet(), setOf("aaa")))
+    }
 }

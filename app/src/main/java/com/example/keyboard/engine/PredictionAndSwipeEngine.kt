@@ -1501,6 +1501,7 @@ class PredictionAndSwipeEngine(
     ): List<String> {
         val clean = word.trim()
         if (clean.length < 2 || limit <= 0) return emptyList()
+        if (InlineGrammarEngine.isProtectedToken(clean)) return emptyList()
         if (clean.any { !it.isLetter() && it != '\'' }) return emptyList()
         val lower = clean.lowercase()
         if (isBlocked(lower)) return emptyList()

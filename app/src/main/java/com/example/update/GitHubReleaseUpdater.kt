@@ -35,7 +35,8 @@ data class GitHubReleaseAssetDto(
     val name: String = "",
     val size: Long = 0L,
     @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
-    @Json(name = "content_type") val contentType: String? = null
+    @Json(name = "content_type") val contentType: String? = null,
+    val digest: String? = null
 )
 
 data class GitHubReleaseDto(
@@ -81,7 +82,8 @@ data class ReleaseUpdateInfo(
     val apkAssetName: String?,
     val apkDownloadUrl: String?,
     val apkSizeBytes: Long,
-    val isNewerThanCurrent: Boolean
+    val isNewerThanCurrent: Boolean,
+    val sha256Digest: String? = null
 )
 
 data class LocalWhatsNewItem(
@@ -92,6 +94,7 @@ data class LocalWhatsNewItem(
 data class ApkVerificationInfo(
     val isValidArchive: Boolean,
     val isMatchingPackage: Boolean,
+    val isMatchingSignature: Boolean = true,
     val archivePackageName: String?,
     val archiveVersionName: String?
 )
@@ -103,6 +106,15 @@ sealed interface InstallLaunchResult {
 }
 
 object GitHubReleaseUpdater {
+
+    private val ALLOWED_DOWNLOAD_HOSTS = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    )
+
+    private val SHA256_HEX_REGEX = Regex("^[a-fA-F0-9]{64}$")
 
     val builtInWhatsNew: List<LocalWhatsNewItem> = listOf(
         LocalWhatsNewItem(
@@ -160,6 +172,94 @@ object GitHubReleaseUpdater {
         return owner to repo
     }
 
+    fun isAllowedDownloadUrl(url: String): Boolean {
+        val clean = url.trim()
+        val parsed = runCatching { java.net.URI(clean) }.getOrNull() ?: return false
+        if (!"https".equals(parsed.scheme, ignoreCase = true)) return false
+        val host = parsed.host?.lowercase() ?: return false
+        return host in ALLOWED_DOWNLOAD_HOSTS || host.endsWith(".githubusercontent.com")
+    }
+
+    fun parseExpectedSha256(digest: String?): String? {
+        val raw = digest?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val candidate = if (raw.startsWith("sha256:", ignoreCase = true)) {
+            raw.substringAfter(":").trim()
+        } else {
+            raw.split(Regex("\\s+")).firstOrNull().orEmpty()
+        }
+        return candidate.lowercase().takeIf { SHA256_HEX_REGEX.matches(it) }
+    }
+
+    fun computeSha256(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                md.update(buffer, 0, read)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun verifyFileIntegrity(
+        file: File,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String? = null
+    ): Result<Unit> {
+        if (!isValidApkFile(file)) {
+            return Result.failure(IllegalStateException("Downloaded file is not a valid Android APK package."))
+        }
+        if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) {
+            return Result.failure(
+                IllegalStateException(
+                    "Download size mismatch (expected $expectedSizeBytes bytes, got ${file.length()} bytes)."
+                )
+            )
+        }
+        val expectedHex = parseExpectedSha256(expectedSha256)
+        if (expectedHex != null) {
+            val actualHex = runCatching { computeSha256(file) }.getOrNull()
+                ?: return Result.failure(IllegalStateException("Could not compute SHA-256 checksum for APK."))
+            if (!actualHex.equals(expectedHex, ignoreCase = true)) {
+                return Result.failure(
+                    IllegalStateException("APK integrity check failed: SHA-256 checksum does not match release metadata.")
+                )
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    fun doCertFingerprintsMatch(installed: Set<String>, archive: Set<String>): Boolean {
+        if (installed.isEmpty() || archive.isEmpty()) return false
+        return installed.any { it in archive }
+    }
+
+    private fun extractCertFingerprints(pkgInfo: android.content.pm.PackageInfo?): Set<String> {
+        if (pkgInfo == null) return emptySet()
+        val rawCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        } ?: return emptySet()
+
+        val md = runCatching { java.security.MessageDigest.getInstance("SHA-256") }.getOrNull()
+            ?: return emptySet()
+        return rawCerts.mapNotNull { sig ->
+            val bytes = sig?.toByteArray() ?: return@mapNotNull null
+            md.reset()
+            md.digest(bytes).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
     suspend fun fetchLatestRelease(repoInput: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         val parsed = parseOwnerRepo(repoInput)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid GitHub repo as owner/repo"))
@@ -180,6 +280,15 @@ object GitHubReleaseUpdater {
             val apkAsset = dto.assets.firstOrNull {
                 it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
             }
+            val parsedDigest = parseExpectedSha256(apkAsset?.digest)
+                ?: apkAsset?.let { asset ->
+                    // Fallback: check optional sidecar "<name>.sha256" asset only over allowed HTTPS host
+                    val sidecar = dto.assets.firstOrNull {
+                        it.name.equals("${asset.name}.sha256", ignoreCase = true) &&
+                            isAllowedDownloadUrl(it.browserDownloadUrl)
+                    }
+                    sidecar?.let { fetchSidecarSha256(it.browserDownloadUrl) }
+                }
 
             val info = ReleaseUpdateInfo(
                 tagName = dto.tagName.ifBlank { "v${BuildConfig.VERSION_NAME}" },
@@ -190,7 +299,8 @@ object GitHubReleaseUpdater {
                 apkAssetName = apkAsset?.name,
                 apkDownloadUrl = apkAsset?.browserDownloadUrl,
                 apkSizeBytes = apkAsset?.size ?: 0L,
-                isNewerThanCurrent = isRemoteVersionNewer(dto.tagName, BuildConfig.VERSION_NAME)
+                isNewerThanCurrent = isRemoteVersionNewer(dto.tagName, BuildConfig.VERSION_NAME),
+                sha256Digest = parsedDigest
             )
             Result.success(info)
         } catch (e: HttpException) {
@@ -205,23 +315,61 @@ object GitHubReleaseUpdater {
         }
     }
 
-    fun isRemoteVersionNewer(remoteTag: String, currentVersion: String): Boolean {
-        val remoteParts = extractVersionParts(remoteTag)
-        val localParts = extractVersionParts(currentVersion)
-        if (remoteParts.isEmpty() || localParts.isEmpty()) return false
-        val maxLen = maxOf(remoteParts.size, localParts.size)
+    private fun fetchSidecarSha256(url: String): String? {
+        if (!isAllowedDownloadUrl(url)) return null
+        return runCatching {
+            val req = Request.Builder().url(url).header("User-Agent", "EncodalSwiftKey-Android").build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseExpectedSha256(resp.body?.string())
+            }
+        }.getOrNull()
+    }
+
+    private data class ParsedSemVer(val core: List<Int>, val prerelease: List<String>)
+
+    private fun parseSemVer(raw: String): ParsedSemVer {
+        val stripped = raw.trim().removePrefix("v").removePrefix("V").substringBefore("+")
+        val coreStr = stripped.substringBefore("-")
+        val preStr = if ('-' in stripped) stripped.substringAfter("-") else ""
+        val core = coreStr.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+        val pre = if (preStr.isBlank()) emptyList() else preStr.split(".").filter { it.isNotBlank() }
+        return ParsedSemVer(core, pre)
+    }
+
+    private fun comparePrerelease(remote: List<String>, local: List<String>): Int {
+        if (remote.isEmpty() && local.isEmpty()) return 0
+        if (remote.isEmpty()) return 1 // Stable > prerelease
+        if (local.isEmpty()) return -1 // Prerelease < stable
+        val maxLen = maxOf(remote.size, local.size)
         for (i in 0 until maxLen) {
-            val r = remoteParts.getOrElse(i) { 0 }
-            val l = localParts.getOrElse(i) { 0 }
+            val r = remote.getOrNull(i) ?: return -1
+            val l = local.getOrNull(i) ?: return 1
+            val rNum = r.toIntOrNull()
+            val lNum = l.toIntOrNull()
+            val cmp = when {
+                rNum != null && lNum != null -> rNum.compareTo(lNum)
+                rNum != null -> -1
+                lNum != null -> 1
+                else -> r.lowercase().compareTo(l.lowercase())
+            }
+            if (cmp != 0) return cmp
+        }
+        return 0
+    }
+
+    fun isRemoteVersionNewer(remoteTag: String, currentVersion: String): Boolean {
+        val remote = parseSemVer(remoteTag)
+        val local = parseSemVer(currentVersion)
+        if (remote.core.isEmpty() || local.core.isEmpty()) return false
+        val maxLen = maxOf(remote.core.size, local.core.size)
+        for (i in 0 until maxLen) {
+            val r = remote.core.getOrElse(i) { 0 }
+            val l = local.core.getOrElse(i) { 0 }
             if (r > l) return true
             if (r < l) return false
         }
-        return false
-    }
-
-    private fun extractVersionParts(raw: String): List<Int> {
-        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
-        return clean.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+        return comparePrerelease(remote.prerelease, local.prerelease) > 0
     }
 
     fun sanitizeApkFileName(rawName: String?): String {
@@ -256,12 +404,13 @@ object GitHubReleaseUpdater {
     fun getExistingDownloadedApk(
         context: Context,
         apkFileName: String?,
-        expectedSizeBytes: Long = 0L
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String? = null
     ): File? {
         val safeName = sanitizeApkFileName(apkFileName)
         val file = File(getUpdatesDirectory(context), safeName)
-        if (!file.exists() || !isValidApkFile(file)) return null
-        if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) return null
+        if (!file.exists()) return null
+        if (verifyFileIntegrity(file, expectedSizeBytes, expectedSha256).isFailure) return null
         return file
     }
 
@@ -270,12 +419,15 @@ object GitHubReleaseUpdater {
         apkUrl: String,
         apkFileName: String?,
         expectedSizeBytes: Long = 0L,
+        expectedSha256: String? = null,
         onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
         onSpeedProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val cleanUrl = apkUrl.trim()
-        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
-            return@withContext Result.failure(IllegalArgumentException("Update download URL must use HTTPS."))
+        if (!isAllowedDownloadUrl(cleanUrl)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Blocked download: URL must use HTTPS on a verified GitHub Releases host.")
+            )
         }
         val updatesDir = getUpdatesDirectory(context)
         val safeName = sanitizeApkFileName(apkFileName)
@@ -283,7 +435,6 @@ object GitHubReleaseUpdater {
         val partFile = File(updatesDir, "$safeName.part")
 
         return@withContext try {
-            // Remove stale partial/old APKs before starting a fresh download
             updatesDir.listFiles()?.forEach { existing ->
                 if (existing.name != partFile.name && existing.name != targetFile.name && existing.isFile) {
                     runCatching { existing.delete() }
@@ -302,6 +453,12 @@ object GitHubReleaseUpdater {
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
                         IllegalStateException("Download failed (HTTP ${response.code}). Please try again.")
+                    )
+                }
+                val finalUrl = response.request.url.toString()
+                if (!isAllowedDownloadUrl(finalUrl)) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Blocked redirect to untrusted download host.")
                     )
                 }
                 val body = response.body
@@ -349,11 +506,14 @@ object GitHubReleaseUpdater {
                 onSpeedProgress?.invoke(downloaded, finalTotal, avgBps)
             }
 
-            if (!isValidApkFile(partFile)) {
+            val integrity = verifyFileIntegrity(
+                file = partFile,
+                expectedSizeBytes = expectedSizeBytes,
+                expectedSha256 = expectedSha256
+            )
+            if (integrity.isFailure) {
                 runCatching { partFile.delete() }
-                return@withContext Result.failure(
-                    IllegalStateException("Downloaded file is not a valid Android APK package.")
-                )
+                return@withContext Result.failure(integrity.exceptionOrNull()!!)
             }
 
             if (targetFile.exists()) runCatching { targetFile.delete() }
@@ -376,28 +536,58 @@ object GitHubReleaseUpdater {
             return ApkVerificationInfo(
                 isValidArchive = false,
                 isMatchingPackage = false,
+                isMatchingSignature = false,
                 archivePackageName = null,
                 archiveVersionName = null
             )
+        }
+        val signingFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
         }
         val pkgInfo = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageArchiveInfo(
                     apkFile.absolutePath,
-                    PackageManager.PackageInfoFlags.of(0)
+                    PackageManager.PackageInfoFlags.of(signingFlag.toLong())
                 )
             } else {
                 @Suppress("DEPRECATION")
-                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingFlag)
+            }
+        }.getOrNull()
+
+        val installedInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(signingFlag.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, signingFlag)
             }
         }.getOrNull()
 
         val archivePkg = pkgInfo?.packageName
         val archiveVer = pkgInfo?.versionName
-        val matches = archivePkg == null || archivePkg == context.packageName
+        // Fail closed when package name cannot be parsed from archive
+        val matchesPkg = archivePkg != null && archivePkg == context.packageName
+
+        val installedCerts = extractCertFingerprints(installedInfo)
+        val archiveCerts = extractCertFingerprints(pkgInfo)
+        val matchesSig = if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
+            doCertFingerprintsMatch(installedCerts, archiveCerts)
+        } else {
+            archiveCerts.isNotEmpty()
+        }
+
         return ApkVerificationInfo(
-            isValidArchive = true,
-            isMatchingPackage = matches,
+            isValidArchive = pkgInfo != null,
+            isMatchingPackage = matchesPkg,
+            isMatchingSignature = matchesSig,
             archivePackageName = archivePkg,
             archiveVersionName = archiveVer
         )
@@ -428,9 +618,17 @@ object GitHubReleaseUpdater {
             return InstallLaunchResult.Failed("Downloaded APK is missing or incomplete. Please download again.")
         }
         val check = inspectDownloadedApk(context, apkFile)
+        if (!check.isValidArchive) {
+            return InstallLaunchResult.Failed("Blocked install: downloaded APK could not be parsed.")
+        }
         if (!check.isMatchingPackage) {
             return InstallLaunchResult.Failed(
                 "Blocked install: this APK belongs to '${check.archivePackageName}', not Encodal SwiftKey."
+            )
+        }
+        if (!check.isMatchingSignature) {
+            return InstallLaunchResult.Failed(
+                "Blocked install: APK signing certificate does not match the installed Encodal SwiftKey app."
             )
         }
         if (!canInstallUnknownApps(context)) {
@@ -460,10 +658,16 @@ object GitHubReleaseUpdater {
         apkFileName: String
     ): Result<Long> {
         return try {
+            val cleanUrl = apkUrl.trim()
+            if (!isAllowedDownloadUrl(cleanUrl)) {
+                return Result.failure(
+                    IllegalArgumentException("Blocked download: URL must use HTTPS on a verified GitHub Releases host.")
+                )
+            }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                 ?: return Result.failure(IllegalStateException("DownloadManager unavailable on this device"))
             val safeName = sanitizeApkFileName(apkFileName)
-            val request = DownloadManager.Request(Uri.parse(apkUrl))
+            val request = DownloadManager.Request(Uri.parse(cleanUrl))
                 .setTitle("Encodal SwiftKey ($safeName)")
                 .setDescription("Downloading release APK from GitHub")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -480,8 +684,8 @@ object GitHubReleaseUpdater {
     }
 
     fun openExternalReleaseUrl(context: Context, url: String) {
-        if (url.isBlank()) return
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        if (url.isBlank() || !url.trim().startsWith("https://", ignoreCase = true)) return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

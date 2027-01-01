@@ -1308,7 +1308,8 @@ class EncodalImeService :
                         if (!partialRaw.isNullOrBlank()) {
                             val liveResult = RamblerVoiceProcessor.processDetailed(
                                 rawTranscript = partialRaw,
-                                enabled = latestPrefs.ramblerVoiceEnabled
+                                enabled = latestPrefs.ramblerVoiceEnabled,
+                                languageCode = lockedLanguageTag
                             )
                             liveVoiceTranscript = liveResult.cleanedText
                             liveFillersRemovedCount = liveResult.fillersRemovedCount
@@ -1320,7 +1321,10 @@ class EncodalImeService :
                             releaseVoiceRecognizer()
                             return
                         }
-                        val command = RamblerVoiceProcessor.parseVoiceCommand(rawSpoken)
+                        val command = RamblerVoiceProcessor.parseVoiceCommand(
+                            rawTranscript = rawSpoken,
+                            languageCode = lockedLanguageTag
+                        )
                         when (command.type) {
                             VoiceCommandType.DELETE_LAST_WORD -> {
                                 releaseVoiceRecognizer()
@@ -1374,7 +1378,8 @@ class EncodalImeService :
 
                         val detailed = RamblerVoiceProcessor.processDetailed(
                             rawTranscript = rawSpoken,
-                            enabled = latestPrefs.ramblerVoiceEnabled
+                            enabled = latestPrefs.ramblerVoiceEnabled,
+                            languageCode = lockedLanguageTag
                         )
                         liveVoiceTranscript = detailed.cleanedText
                         liveFillersRemovedCount = detailed.fillersRemovedCount

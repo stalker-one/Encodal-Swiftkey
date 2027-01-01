@@ -96,7 +96,19 @@ class VoiceRotationGraceController(
 object RamblerVoiceProcessor {
 
     private val FILLER_REGEX = Regex(
-        pattern = "(?i)(?:^|(?<=\\s|,|\\.|!|\\?))(?:uh+|um+|er+|erm+|ah+|hmm+|mm+)(?=$|\\s|,|\\.|!|\\?)"
+        pattern = "(?i)(?:^|(?<=\\s|,|\\.|!|\\?|،|۔|؟))(?:uh+|um+|er+|erm+|ah+|hmm+|mm+|umm+|uhh+)(?=$|\\s|,|\\.|!|\\?|،|۔|؟)"
+    )
+
+    private val URDU_ARABIC_FILLER_REGEX = Regex(
+        pattern = "(?:^|(?<=\\s|،|۔|؟|,|\\.|!|\\?))(?:امم+|اہم+|اہ+|آہ+|آه+|ہمم+|همم+)(?=$|\\s|،|۔|؟|,|\\.|!|\\?)"
+    )
+
+    private val URDU_ARABIC_DISCOURSE_FILLER_REGEX = Regex(
+        pattern = "(?:،|,)\\s*(?:یعنی کہ|یعنی|مطلب یہ کہ|مطلب|يعني)\\s*(?:،|,)"
+    )
+
+    private val ROMAN_URDU_DISCOURSE_FILLER_REGEX = Regex(
+        pattern = "(?i)(?:,\\s*(?:yani|yaani|matlab)\\s*,|\\b(?:yani ke|matlab ye ke)\\b)"
     )
 
     private val YOU_KNOW_FILLER_REGEX = Regex(
@@ -115,11 +127,23 @@ object RamblerVoiceProcessor {
         pattern = "(?i)^(.+?)\\b(\\S+)\\s*,?\\s+(?:no wait|wait no|i mean)\\s*,?\\s+([^,.!?]+)(.*)$"
     )
 
+    private val URDU_CORRECTION_REGEX = Regex(
+        pattern = "(.+?)\\s*[،,]?\\s+(?:نہیں رکو|بلکہ|میرا مطلب|دراصل)\\s*[،,]?\\s+([^،۔؟,.!?]+)"
+    )
+
+    private val ARABIC_CORRECTION_REGEX = Regex(
+        pattern = "(.+?)\\s*[،,]?\\s+(?:لا انتظر|أقصد|اقصد|بل)\\s*[،,]?\\s+([^،۔؟,.!?]+)"
+    )
+
+    private val ROMAN_URDU_CORRECTION_REGEX = Regex(
+        pattern = "(?i)(.+?)\\s*,?\\s+(?:nahi ruko|mera matlab|balkay|balki)\\s*,?\\s+([^,.!?]+)"
+    )
+
     private val REPLACE_COMMAND_REGEX = Regex(
         pattern = "(?i)^(.+?)\\s*,?\\s*\\breplace\\s+([\\p{L}\\p{N}'\\-]+(?:\\s+[\\p{L}\\p{N}'\\-]+){0,2})\\s+with\\s+([\\p{L}\\p{N}'\\-]+(?:\\s+[\\p{L}\\p{N}'\\-]+){0,2})\\s*$"
     )
 
-    private val SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
+    private val ENGLISH_SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
         Regex("(?i)\\b(?:new paragraph|next paragraph)\\b") to "\n\n",
         Regex("(?i)\\b(?:new line|next line)\\b") to "\n",
         Regex("(?i)\\bquestion mark\\b") to "?",
@@ -130,36 +154,150 @@ object RamblerVoiceProcessor {
         Regex("(?i)\\bfull stop\\b|\\bperiod\\b") to "."
     )
 
-    private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
-    private val SPACE_BEFORE_PUNCT_REGEX = Regex("[ \\t]+([,.!?;:])")
-    private val SPACE_AROUND_NEWLINE_REGEX = Regex("[ \\t]*\\n[ \\t]*")
-    private val DOUBLE_PUNCT_REGEX = Regex(",\\s*,+")
-    private val LEADING_PUNCT_REGEX = Regex("^[,;:\\s]+")
+    private val URDU_SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
+        Regex("نیا پیراگراف|اگلا پیراگراف") to "\n\n",
+        Regex("نئی لائن|نئ لائن|اگلی لائن") to "\n",
+        Regex("سوالیہ نشان") to "؟",
+        Regex("ندائیہ نشان|فجائیہ نشان") to "!",
+        Regex("ختمہ|فل اسٹاپ") to "۔",
+        Regex("کاما") to "،",
+        Regex("سیمی کولن") to "؛",
+        Regex("کولن") to ":"
+    )
 
-    fun parseVoiceCommand(rawTranscript: String): VoiceCommandResult {
-        val normalized = rawTranscript.trim().lowercase().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+    private val ARABIC_SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
+        Regex("فقرة جديدة|فقرة تالية") to "\n\n",
+        Regex("سطر جديد|السطر التالي") to "\n",
+        Regex("علامة استفهام") to "؟",
+        Regex("علامة تعجب") to "!",
+        Regex("فاصلة منقوطة") to "؛",
+        Regex("نقطتان رأسيتان|نقطتين") to ":",
+        Regex("فاصلة") to "،",
+        Regex("نقطة") to "."
+    )
+
+    private val ROMAN_URDU_SPOKEN_PUNCTUATION_RULES: List<Pair<Regex, String>> = listOf(
+        Regex("(?i)\\b(?:naya paragraph|agla paragraph)\\b") to "\n\n",
+        Regex("(?i)\\b(?:nayi line|nai line|agli line)\\b") to "\n",
+        Regex("(?i)\\b(?:sawal ka nishan|sawalia nishan)\\b") to "?",
+        Regex("(?i)\\b(?:khatma)\\b") to "."
+    )
+
+    private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
+    private val SPACE_BEFORE_PUNCT_REGEX = Regex("[ \\t]+([,.!?;:،۔؟؛])")
+    private val SPACE_AROUND_NEWLINE_REGEX = Regex("[ \\t]*\\n[ \\t]*")
+    private val DOUBLE_PUNCT_REGEX = Regex("[,،]\\s*[,،]+")
+    private val LEADING_PUNCT_REGEX = Regex("^[,;:\\s،؛]+")
+
+    private val SENTENCE_TERMINATORS = charArrayOf('.', '!', '?', '\n', '۔', '؟')
+
+    private fun isUrduLanguage(languageCode: String): Boolean =
+        languageCode.lowercase().startsWith("ur")
+
+    private fun isArabicLanguage(languageCode: String): Boolean =
+        languageCode.lowercase().startsWith("ar")
+
+    private fun isRtlScriptPresent(text: String): Boolean =
+        text.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' || it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFF' }
+
+    fun parseVoiceCommand(
+        rawTranscript: String,
+        languageCode: String = "en_us"
+    ): VoiceCommandResult {
+        val normalized = rawTranscript.trim()
+            .lowercase()
+            .trimEnd('.', '!', '?', '۔', '؟', '،', ',')
+            .replace(Regex("\\s+"), " ")
+        val isUrdu = isUrduLanguage(languageCode) || isRtlScriptPresent(normalized)
+        val isArabic = isArabicLanguage(languageCode) || isRtlScriptPresent(normalized)
+
         return when {
+            // English editing commands
             normalized == "delete last word" ||
                 normalized == "delete previous word" ||
                 normalized == "remove last word" ||
-                normalized == "scratch that word" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_WORD)
+                normalized == "scratch that word" ||
+                normalized == "aakhri lafz hatao" ||
+                normalized == "aakhri lafz mitao" ||
+                normalized == "pichla lafz hatao" ||
+                normalized == "last word delete" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_WORD)
 
+            // Urdu / Arabic delete last word
+            (isUrdu && (
+                normalized == "آخری لفظ مٹاؤ" ||
+                    normalized == "آخری لفظ ہٹاؤ" ||
+                    normalized == "آخری لفظ حذف کرو" ||
+                    normalized == "پچھلا لفظ مٹاؤ" ||
+                    normalized == "پچھلا لفظ ہٹاؤ"
+                )) ||
+                (isArabic && (
+                    normalized == "احذف الكلمة الأخيرة" ||
+                        normalized == "امسح الكلمة الأخيرة" ||
+                        normalized == "حذف الكلمة الأخيرة" ||
+                        normalized == "احذف اخر كلمة" ||
+                        normalized == "احذف آخر كلمة"
+                    )) -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_WORD)
+
+            // English / Roman Urdu delete last sentence
             normalized == "delete last sentence" ||
                 normalized == "delete previous sentence" ||
                 normalized == "remove last sentence" ||
-                normalized == "clear last sentence" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_SENTENCE)
+                normalized == "clear last sentence" ||
+                normalized == "aakhri jumla hatao" ||
+                normalized == "aakhri jumla mitao" ||
+                normalized == "pichla jumla hatao" -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_SENTENCE)
 
-            normalized == "new line" || normalized == "next line" ->
-                VoiceCommandResult(VoiceCommandType.NEW_LINE)
+            // Urdu / Arabic delete last sentence
+            (isUrdu && (
+                normalized == "آخری جملہ مٹاؤ" ||
+                    normalized == "آخری جملہ ہٹاؤ" ||
+                    normalized == "آخری جملہ حذف کرو" ||
+                    normalized == "پچھلا جملہ مٹاؤ"
+                )) ||
+                (isArabic && (
+                    normalized == "احذف الجملة الأخيرة" ||
+                        normalized == "امسح الجملة الأخيرة" ||
+                        normalized == "احذف آخر جملة" ||
+                        normalized == "احذف اخر جملة"
+                    )) -> VoiceCommandResult(VoiceCommandType.DELETE_LAST_SENTENCE)
 
-            normalized == "new paragraph" || normalized == "next paragraph" ->
-                VoiceCommandResult(VoiceCommandType.NEW_PARAGRAPH)
+            // New line (EN / Roman Urdu / Urdu / Arabic)
+            normalized == "new line" ||
+                normalized == "next line" ||
+                normalized == "nayi line" ||
+                normalized == "nai line" ||
+                normalized == "agli line" ||
+                normalized == "نئی لائن" ||
+                normalized == "نئ لائن" ||
+                normalized == "اگلی لائن" ||
+                normalized == "سطر جديد" ||
+                normalized == "السطر التالي" -> VoiceCommandResult(VoiceCommandType.NEW_LINE)
 
+            // New paragraph (EN / Roman Urdu / Urdu / Arabic)
+            normalized == "new paragraph" ||
+                normalized == "next paragraph" ||
+                normalized == "naya paragraph" ||
+                normalized == "agla paragraph" ||
+                normalized == "نیا پیراگراف" ||
+                normalized == "اگلا پیراگراف" ||
+                normalized == "فقرة جديدة" ||
+                normalized == "فقرة تالية" -> VoiceCommandResult(VoiceCommandType.NEW_PARAGRAPH)
+
+            // AI rewrite (EN / Roman Urdu / Urdu / Arabic)
             normalized.startsWith("rewrite this ") ||
                 normalized.startsWith("rewrite as ") ||
                 normalized.startsWith("make it sound ") ||
                 normalized == "rewrite this" ||
-                normalized == "polish this" ->
+                normalized == "polish this" ||
+                normalized == "ise dobara likho" ||
+                normalized.startsWith("ise dobara likho ") ||
+                normalized == "اسے دوبارہ لکھو" ||
+                normalized.startsWith("اسے دوبارہ لکھو ") ||
+                normalized == "دوبارہ لکھو" ||
+                normalized == "أعد صياغة" ||
+                normalized.startsWith("أعد صياغة ") ||
+                normalized == "اعد صياغة" ||
+                normalized.startsWith("اعد صياغة ") ->
                 VoiceCommandResult(
                     type = VoiceCommandType.AI_REWRITE,
                     payload = rawTranscript.trim()
@@ -169,9 +307,29 @@ object RamblerVoiceProcessor {
         }
     }
 
-    fun applySpokenPunctuation(input: String): String {
+    fun applySpokenPunctuation(
+        input: String,
+        languageCode: String = "en_us"
+    ): String {
         var result = input
-        for ((regex, symbol) in SPOKEN_PUNCTUATION_RULES) {
+        val hasRtl = isRtlScriptPresent(input)
+        val applyUrdu = isUrduLanguage(languageCode) || hasRtl
+        val applyArabic = isArabicLanguage(languageCode) || hasRtl
+
+        if (applyUrdu) {
+            for ((regex, symbol) in URDU_SPOKEN_PUNCTUATION_RULES) {
+                result = regex.replace(result, symbol)
+            }
+        }
+        if (applyArabic) {
+            for ((regex, symbol) in ARABIC_SPOKEN_PUNCTUATION_RULES) {
+                result = regex.replace(result, symbol)
+            }
+        }
+        for ((regex, symbol) in ROMAN_URDU_SPOKEN_PUNCTUATION_RULES) {
+            result = regex.replace(result, symbol)
+        }
+        for ((regex, symbol) in ENGLISH_SPOKEN_PUNCTUATION_RULES) {
             result = regex.replace(result, symbol)
         }
         return result
@@ -189,9 +347,9 @@ object RamblerVoiceProcessor {
         if (text.isEmpty()) return ""
         val trimmedEnd = text.trimEnd()
         if (trimmedEnd.isEmpty()) return ""
-        val searchEnd = if (trimmedEnd.last() in ".!?\n") trimmedEnd.length - 2 else trimmedEnd.length - 1
+        val searchEnd = if (trimmedEnd.last() in SENTENCE_TERMINATORS) trimmedEnd.length - 2 else trimmedEnd.length - 1
         if (searchEnd < 0) return ""
-        val prevBoundary = (searchEnd downTo 0).firstOrNull { trimmedEnd[it] in ".!?\n" } ?: -1
+        val prevBoundary = (searchEnd downTo 0).firstOrNull { trimmedEnd[it] in SENTENCE_TERMINATORS } ?: -1
         return if (prevBoundary < 0) {
             ""
         } else {
@@ -205,11 +363,19 @@ object RamblerVoiceProcessor {
         return ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
     }
 
-    fun process(rawTranscript: String, enabled: Boolean = true): String {
-        return processDetailed(rawTranscript, enabled).cleanedText
+    fun process(
+        rawTranscript: String,
+        enabled: Boolean = true,
+        languageCode: String = "en_us"
+    ): String {
+        return processDetailed(rawTranscript, enabled, languageCode).cleanedText
     }
 
-    fun processDetailed(rawTranscript: String, enabled: Boolean = true): RamblerProcessResult {
+    fun processDetailed(
+        rawTranscript: String,
+        enabled: Boolean = true,
+        languageCode: String = "en_us"
+    ): RamblerProcessResult {
         val initial = rawTranscript.trim()
         if (initial.isEmpty() || !enabled) {
             return RamblerProcessResult(
@@ -222,11 +388,27 @@ object RamblerVoiceProcessor {
         var text = initial
         var fillersRemoved = 0
         var selfCorrected = false
+        val hasRtl = isRtlScriptPresent(initial)
+        val isUrduOrArabic = isUrduLanguage(languageCode) || isArabicLanguage(languageCode) || hasRtl
 
         // 1. Strip hesitation fillers safely at word boundaries and track exact count
         text = FILLER_REGEX.replace(text) {
             fillersRemoved++
             " "
+        }
+        if (isUrduOrArabic) {
+            text = URDU_ARABIC_FILLER_REGEX.replace(text) {
+                fillersRemoved++
+                " "
+            }
+            text = URDU_ARABIC_DISCOURSE_FILLER_REGEX.replace(text) {
+                fillersRemoved++
+                "، "
+            }
+        }
+        text = ROMAN_URDU_DISCOURSE_FILLER_REGEX.replace(text) {
+            fillersRemoved++
+            ", "
         }
         text = HESITATION_LIKE_REGEX.replace(text) {
             fillersRemoved++
@@ -236,7 +418,7 @@ object RamblerVoiceProcessor {
             fillersRemoved++
             " "
         }
-        text = applySpokenPunctuation(text)
+        text = applySpokenPunctuation(text, languageCode)
         text = cleanupSpacing(text)
 
         // 2. Apply explicit voice "replace X with Y" command
@@ -259,7 +441,7 @@ object RamblerVoiceProcessor {
             text = cleanupSpacing(text)
         }
 
-        // 3. Apply mid-sentence self-correction: "let's meet at 4, actually make it 5"
+        // 3. Apply mid-sentence self-correction: English "let's meet at 4, actually make it 5"
         val makeItMatch = ACTUALLY_MAKE_IT_REGEX.find(text)
         if (makeItMatch != null) {
             val prefix = makeItMatch.groupValues[1].trim().trimEnd(',', ';')
@@ -278,6 +460,41 @@ object RamblerVoiceProcessor {
             val tail = noWaitMatch.groupValues[4]
             text = cleanupSpacing("${before.trimEnd()} $replacement$tail")
             selfCorrected = true
+        }
+
+        // 5. Apply Urdu / Arabic / Roman Urdu mid-sentence self-corrections
+        if (!selfCorrected && (isUrduLanguage(languageCode) || hasRtl)) {
+            val urduMatch = URDU_CORRECTION_REGEX.find(text)
+            if (urduMatch != null) {
+                val prefix = urduMatch.groupValues[1].trim().trimEnd('،', ',')
+                val replacement = urduMatch.groupValues[2].trim()
+                val remainder = text.substring(urduMatch.range.last + 1)
+                val updatedPrefix = replaceTrailingToken(prefix, replacement)
+                text = cleanupSpacing("$updatedPrefix$remainder")
+                selfCorrected = true
+            }
+        }
+        if (!selfCorrected && (isArabicLanguage(languageCode) || hasRtl)) {
+            val arabicMatch = ARABIC_CORRECTION_REGEX.find(text)
+            if (arabicMatch != null) {
+                val prefix = arabicMatch.groupValues[1].trim().trimEnd('،', ',')
+                val replacement = arabicMatch.groupValues[2].trim()
+                val remainder = text.substring(arabicMatch.range.last + 1)
+                val updatedPrefix = replaceTrailingToken(prefix, replacement)
+                text = cleanupSpacing("$updatedPrefix$remainder")
+                selfCorrected = true
+            }
+        }
+        if (!selfCorrected) {
+            val romanUrduMatch = ROMAN_URDU_CORRECTION_REGEX.find(text)
+            if (romanUrduMatch != null) {
+                val prefix = romanUrduMatch.groupValues[1].trim().trimEnd(',', ';')
+                val replacement = romanUrduMatch.groupValues[2].trim()
+                val remainder = text.substring(romanUrduMatch.range.last + 1)
+                val updatedPrefix = replaceTrailingToken(prefix, replacement)
+                text = cleanupSpacing("$updatedPrefix$remainder")
+                selfCorrected = true
+            }
         }
 
         return RamblerProcessResult(
@@ -312,7 +529,9 @@ object RamblerVoiceProcessor {
 
     private fun cleanupSpacing(input: String): String {
         return input
-            .replace(DOUBLE_PUNCT_REGEX, ",")
+            .replace(DOUBLE_PUNCT_REGEX) { match ->
+                if (match.value.contains('،')) "،" else ","
+            }
             .replace(SPACE_BEFORE_PUNCT_REGEX, "$1")
             .replace(SPACE_AROUND_NEWLINE_REGEX, "\n")
             .replace(MULTI_SPACE_REGEX, " ")

@@ -1306,7 +1306,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                         if (!partialRaw.isNullOrBlank()) {
                             val live = com.example.ime.RamblerVoiceProcessor.processDetailed(
                                 rawTranscript = partialRaw,
-                                enabled = ramblerEnabled
+                                enabled = ramblerEnabled,
+                                languageCode = lockedLanguageTag
                             )
                             _liveVoiceTranscript.value = live.cleanedText
                             _liveFillersRemovedCount.value = live.fillersRemovedCount
@@ -1318,7 +1319,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                             releaseVoiceRecognizer()
                             return
                         }
-                        val command = com.example.ime.RamblerVoiceProcessor.parseVoiceCommand(rawSpoken)
+                        val command = com.example.ime.RamblerVoiceProcessor.parseVoiceCommand(
+                            rawTranscript = rawSpoken,
+                            languageCode = lockedLanguageTag
+                        )
                         when (command.type) {
                             com.example.ime.VoiceCommandType.DELETE_LAST_WORD -> {
                                 releaseVoiceRecognizer()
@@ -1356,7 +1360,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
 
                         val detailed = com.example.ime.RamblerVoiceProcessor.processDetailed(
                             rawTranscript = rawSpoken,
-                            enabled = ramblerEnabled
+                            enabled = ramblerEnabled,
+                            languageCode = lockedLanguageTag
                         )
                         _liveVoiceTranscript.value = detailed.cleanedText
                         _liveFillersRemovedCount.value = detailed.fillersRemovedCount
@@ -1974,6 +1979,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 apkUrl = url,
                 apkFileName = fileName,
                 expectedSizeBytes = release.apkSizeBytes,
+                expectedSha256 = release.sha256Digest,
                 onSpeedProgress = { down, total, speedBps ->
                     _apkDownloadState.value = com.example.ui.components.ApkDownloadUiState.Downloading(
                         fileName = fileName,
@@ -1990,7 +1996,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                         fileName = file.name,
                         filePath = file.absolutePath,
                         sizeBytes = file.length(),
-                        isMatchingPackage = check.isMatchingPackage,
+                        isMatchingPackage = check.isMatchingPackage && check.isMatchingSignature,
                         archivePackageName = check.archivePackageName,
                         archiveVersionName = check.archiveVersionName
                     )

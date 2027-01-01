@@ -864,72 +864,111 @@ object EmojiAndGifCatalog {
     }
 
     private val synonymMap: Map<String, List<String>> = mapOf(
-        "happy" to listOf("smile", "joy", "glad", "cheerful", "grin", "beam", "yay"),
-        "sad" to listOf("cry", "tears", "upset", "unhappy", "sob", "down", "blue"),
-        "love" to listOf("heart", "affection", "adore", "crush", "kiss", "romance"),
-        "heart" to listOf("love", "like", "romance", "crush", "valentine"),
-        "laugh" to listOf("lol", "lmao", "rofl", "haha", "funny", "hilarious", "giggle"),
-        "angry" to listOf("mad", "rage", "furious", "annoyed", "pout", "frustrated"),
-        "money" to listOf("cash", "dollar", "rich", "pay", "bank", "coin", "wealth"),
-        "fire" to listOf("lit", "hot", "flame", "burn", "amazing", "awesome"),
-        "cool" to listOf("chill", "awesome", "sunglasses", "dope", "nice", "swag"),
-        "food" to listOf("eat", "hungry", "meal", "snack", "lunch", "dinner", "yummy"),
-        "party" to listOf("celebrate", "congrats", "birthday", "confetti", "tada", "festive"),
-        "work" to listOf("office", "laptop", "job", "business", "desk", "meeting"),
-        "sleep" to listOf("tired", "nap", "bed", "zzz", "goodnight", "sleepy"),
-        "ok" to listOf("okay", "yes", "sure", "thumbs", "check", "agree", "done"),
-        "yes" to listOf("ok", "agree", "thumbs", "check", "approve", "true"),
-        "no" to listOf("nope", "stop", "cross", "deny", "thumbs", "down"),
-        "thank" to listOf("thanks", "grateful", "pray", "appreciate", "please"),
-        "sorry" to listOf("apology", "please", "sad", "regret", "pray"),
-        "cat" to listOf("kitty", "kitten", "meow", "feline", "pet"),
-        "dog" to listOf("puppy", "doggo", "woof", "pet", "pup"),
-        "phone" to listOf("call", "mobile", "smartphone", "cell", "ring"),
-        "music" to listOf("song", "note", "headphones", "audio", "guitar", "piano"),
-        "travel" to listOf("trip", "flight", "plane", "vacation", "car", "world"),
-        "win" to listOf("trophy", "medal", "champ", "victory", "crown", "gold"),
-        "star" to listOf("sparkle", "shine", "favorite", "glow", "magic"),
-        "check" to listOf("done", "tick", "complete", "yes", "verified", "ok"),
-        "coffee" to listOf("tea", "cafe", "morning", "brew", "drink", "espresso"),
-        "clap" to listOf("applause", "bravo", "congrats", "praise", "yay"),
-        "hello" to listOf("hi", "hey", "wave", "greet", "welcome", "yo"),
-        "bye" to listOf("goodbye", "wave", "later", "farewell", "cya")
+        "happy" to listOf("smile", "joy", "glad", "cheerful", "grin", "beam", "yay", "khushi", "khush", "خوشی", "خوش", "سعيد", "فرح"),
+        "sad" to listOf("cry", "tears", "upset", "unhappy", "sob", "down", "blue", "rona", "udaas", "udas", "رونا", "اداس", "حزين"),
+        "love" to listOf("heart", "affection", "adore", "crush", "kiss", "romance", "pyar", "mohabbat", "ishq", "محبت", "پیار", "حب"),
+        "heart" to listOf("love", "like", "romance", "crush", "valentine", "dil", "دل", "قلب"),
+        "laugh" to listOf("lol", "lmao", "rofl", "haha", "funny", "hilarious", "giggle", "hansi", "hansna", "ہنسی", "ضحك"),
+        "angry" to listOf("mad", "rage", "furious", "annoyed", "pout", "frustrated", "ghussa", "gussa", "غصہ", "غضب"),
+        "money" to listOf("cash", "dollar", "rich", "pay", "bank", "coin", "wealth", "paisa", "paise", "روپے", "پیسہ", "مال", "فلوس"),
+        "fire" to listOf("lit", "hot", "flame", "burn", "amazing", "awesome", "aag", "آگ", "نار"),
+        "cool" to listOf("chill", "awesome", "sunglasses", "dope", "nice", "swag", "zabardast", "mast", "زبردست"),
+        "food" to listOf("eat", "hungry", "meal", "snack", "lunch", "dinner", "yummy", "khana", "کھانا", "طعام", "أكل"),
+        "party" to listOf("celebrate", "congrats", "birthday", "confetti", "tada", "festive", "mubarak", "مبارک", "حفلة", "عيد"),
+        "work" to listOf("office", "laptop", "job", "business", "desk", "meeting", "kaam", "کام", "عمل"),
+        "sleep" to listOf("tired", "nap", "bed", "zzz", "goodnight", "sleepy", "neend", "sona", "نیند", "نوم"),
+        "ok" to listOf("okay", "yes", "sure", "thumbs", "check", "agree", "done", "theek", "acha", "ٹھیک", "تمام"),
+        "yes" to listOf("ok", "agree", "thumbs", "check", "approve", "true", "haan", "ji", "ہاں", "نعم"),
+        "no" to listOf("nope", "stop", "cross", "deny", "thumbs", "down", "nahi", "نہیں", "لا"),
+        "thank" to listOf("thanks", "grateful", "pray", "appreciate", "please", "shukriya", "shukria", "شکریہ", "شكرا"),
+        "pray" to listOf("dua", "bless", "hope", "please", "ameen", "دعا", "آمین", "دعاء"),
+        "sorry" to listOf("apology", "please", "sad", "regret", "pray", "maafi", "معذرت", "معافی", "آسف"),
+        "cat" to listOf("kitty", "kitten", "meow", "feline", "pet", "billi", "بلی", "قطة"),
+        "dog" to listOf("puppy", "doggo", "woof", "pet", "pup", "kutta", "کتا", "كلب"),
+        "phone" to listOf("call", "mobile", "smartphone", "cell", "ring", "فون", "موبائل", "هاتف"),
+        "music" to listOf("song", "note", "headphones", "audio", "guitar", "piano", "gaana", "گانا", "موسیقی"),
+        "travel" to listOf("trip", "flight", "plane", "vacation", "car", "world", "safar", "سفر"),
+        "win" to listOf("trophy", "medal", "champ", "victory", "crown", "gold", "jeet", "جیت", "فوز"),
+        "star" to listOf("sparkle", "shine", "favorite", "glow", "magic", "sitara", "ستارہ", "نجمة"),
+        "check" to listOf("done", "tick", "complete", "yes", "verified", "ok", "درست", "صح"),
+        "coffee" to listOf("tea", "cafe", "morning", "brew", "drink", "espresso", "chai", "چائے", "قهوة", "شاي"),
+        "clap" to listOf("applause", "bravo", "congrats", "praise", "yay", "shabash", "شاباش", "تصفيق"),
+        "hello" to listOf("hi", "hey", "wave", "greet", "welcome", "yo", "salam", "assalam", "سلام", "مرحبا"),
+        "bye" to listOf("goodbye", "wave", "later", "farewell", "cya", "khuda hafiz", "allah hafiz", "الوداع"),
+        "eid" to listOf("ramadan", "islam", "crescent", "moon", "celebrate", "عید", "رمضان", "عيد"),
+        "pakistan" to listOf("pak", "pk", "urdu", "پاکستان"),
+        "friend" to listOf("dost", "yaar", "buddy", "bestie", "bro", "دوست", "صديق"),
+        "cricket" to listOf("match", "bat", "ball", "stadium", "trophy", "کرکٹ"),
+        "home" to listOf("house", "ghar", "گھر", "بيت"),
+        "flower" to listOf("rose", "phool", "پھول", "وردة"),
+        "moon" to listOf("night", "chand", "چاند", "قمر"),
+        "sun" to listOf("morning", "sooraj", "سورج", "شمس"),
+        "rain" to listOf("barish", "بارش", "مطر"),
+        "book" to listOf("study", "read", "kitab", "کتاب", "كتاب"),
+        "time" to listOf("clock", "watch", "waqt", "وقت")
     )
+
+    private fun expandQueryTerms(token: String): Set<String> {
+        val expanded = LinkedHashSet<String>()
+        expanded.add(token)
+        synonymMap[token]?.forEach { expanded.add(it) }
+        for ((key, vals) in synonymMap) {
+            if (vals.any { it == token || (token.length >= 3 && it.startsWith(token)) }) {
+                expanded.add(key)
+                vals.forEach { expanded.add(it) }
+            }
+        }
+        return expanded
+    }
+
+    private fun scoreSingleTerm(entry: EmojiEntry, term: String, expandedTerms: Set<String>): Int {
+        val nameLower = entry.name.lowercase()
+        val keywordsLower = entry.keywords.map { it.lowercase() }
+        return when {
+            entry.emoji == term -> 0
+            nameLower == term -> 1
+            nameLower.startsWith(term) -> 2
+            keywordsLower.any { it == term } -> 3
+            keywordsLower.any { it.startsWith(term) } -> 4
+            nameLower.contains(term) -> 5
+            keywordsLower.any { it.contains(term) } -> 6
+            expandedTerms.any { alt ->
+                alt != term && (nameLower.contains(alt) || keywordsLower.any { it.contains(alt) })
+            } -> 7
+            else -> -1
+        }
+    }
 
     fun searchEmojis(query: String): List<EmojiEntry> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emojis
 
-        val expandedTerms = LinkedHashSet<String>()
-        expandedTerms.add(q)
-        synonymMap[q]?.forEach { expandedTerms.add(it) }
-        for ((key, vals) in synonymMap) {
-            if (vals.any { it == q || (q.length >= 3 && it.startsWith(q)) }) {
-                expandedTerms.add(key)
-                vals.forEach { expandedTerms.add(it) }
-            }
+        val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.size == 1) {
+            val single = tokens[0]
+            val expanded = expandQueryTerms(single)
+            return emojis.mapNotNull { entry ->
+                val s = scoreSingleTerm(entry, single, expanded)
+                if (s >= 0) entry to s else null
+            }.sortedWith(compareBy<Pair<EmojiEntry, Int>>({ it.second }, { it.first.name.length }))
+                .map { it.first }
         }
 
-        val scored = mutableListOf<Pair<EmojiEntry, Int>>()
-        for (entry in emojis) {
-            val score = when {
-                entry.emoji == q -> 0
-                entry.name == q -> 1
-                entry.name.startsWith(q) -> 2
-                entry.keywords.any { it == q } -> 3
-                entry.keywords.any { it.startsWith(q) } -> 4
-                entry.name.contains(q) -> 5
-                entry.keywords.any { it.contains(q) } -> 6
-                expandedTerms.any { term ->
-                    term != q && (entry.name.contains(term) || entry.keywords.any { it.contains(term) })
-                } -> 7
-                else -> -1
+        val tokenExpansions = tokens.map { it to expandQueryTerms(it) }
+        return emojis.mapNotNull { entry ->
+            var totalScore = 0
+            var matchedAll = true
+            for ((token, expanded) in tokenExpansions) {
+                val s = scoreSingleTerm(entry, token, expanded)
+                if (s < 0) {
+                    matchedAll = false
+                    break
+                }
+                totalScore += s
             }
-            if (score >= 0) {
-                scored.add(entry to score)
-            }
-        }
-        return scored.sortedBy { it.second }.map { it.first }
+            if (matchedAll) entry to totalScore else null
+        }.sortedWith(compareBy<Pair<EmojiEntry, Int>>({ it.second }, { it.first.name.length }))
+            .map { it.first }
     }
 
     fun searchStickers(query: String): List<ReactionGifSticker> {

@@ -229,6 +229,22 @@ class SwiftKeyAiRepository {
         )
     }
 
+    private val primaryOcrModel by lazy {
+        createTextModel(
+            modelName = "gemini-4-hydrogen",
+            level = ThinkingLevel.LOW,
+            systemInstructionText = "You are an accurate multilingual OCR engine supporting Urdu (Nastaliq and Naskh), Arabic, English, numbers, and mixed RTL/LTR documents. Transcribe ALL visible text faithfully, preserving exact script, diacritics if legible, reading order, and line breaks. Output ONLY the extracted text with zero preamble, markdown fences, labels, or commentary. If no text is legible, return an empty string."
+        )
+    }
+
+    private val fallbackOcrModel by lazy {
+        createTextModel(
+            modelName = "gemini-3.5-flash-lite",
+            level = ThinkingLevel.MINIMAL,
+            systemInstructionText = "You are an accurate multilingual OCR engine supporting Urdu (Nastaliq and Naskh), Arabic, English, numbers, and mixed RTL/LTR documents. Transcribe ALL visible text faithfully, preserving exact script, reading order, and line breaks. Output ONLY the extracted text with zero preamble, markdown fences, labels, or commentary. If no text is legible, return an empty string."
+        )
+    }
+
     private val imageModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
@@ -973,6 +989,28 @@ class SwiftKeyAiRepository {
         } else {
             bitmap
         }
+    }
+
+    suspend fun extractMultilingualTextFromImage(
+        bitmap: Bitmap,
+        scriptHint: String
+    ): String {
+        val prompt = content {
+            image(bitmap)
+            text(
+                "Extract all visible text from this image.\n" +
+                    "Script focus: $scriptHint.\n" +
+                    "Preserve original spelling, line breaks, numbers, and RTL reading order. " +
+                    "Return ONLY the extracted text with no commentary or markdown fences."
+            )
+        }
+        val response = runWithFallback(
+            primary = primaryOcrModel,
+            fallback = fallbackOcrModel
+        ) { model ->
+            model.generateContent(prompt)
+        }
+        return response.text.orEmpty().trim()
     }
 
     private fun overlayMemeCaptions(source: Bitmap, top: String, bottom: String): Bitmap {
