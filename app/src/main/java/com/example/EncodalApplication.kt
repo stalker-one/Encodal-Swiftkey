@@ -21,8 +21,14 @@ class EncodalApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         UpdateCheckScheduler.ensureNotificationChannel(this)
-        CloudBackupScheduler.ensureScheduled(this)
+
+        // Schedule background backup outside Application.onCreate. Robolectric tests may
+        // not install WorkManager's manifest initializer, and scheduling synchronously here
+        // crashes application startup before any test can run.
         appScope.launch {
+            runCatching {
+                CloudBackupScheduler.ensureScheduled(this@EncodalApplication)
+            }
             runCatching {
                 val prefs = KeyboardPreferencesRepository(this@EncodalApplication).preferences.first()
                 UpdateCheckScheduler.scheduleOrCancel(
