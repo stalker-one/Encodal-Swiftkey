@@ -124,7 +124,7 @@ fun AuthScreen(
                     FeatureHighlightRow(Icons.Default.CloudSync, "Cloud Dictionary & Stats", "Sync learned slang, nicknames & typing insights")
                     FeatureHighlightRow(Icons.Default.AutoAwesome, "Copilot AI Companion", "Rewrite tones, compose drafts & create AI memes")
                     FeatureHighlightRow(Icons.Default.Palette, "100+ Themes & Photo Art", "Carry your theme & layout customization anywhere")
-                    FeatureHighlightRow(Icons.Default.Language, "700+ Languages", "Keep up to 5 active multilingual keyboards synced")
+                    FeatureHighlightRow(Icons.Default.Language, "Multilingual Typing", "Keep up to 5 active language presets synced")
                 }
             }
 
