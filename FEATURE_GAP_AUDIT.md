@@ -48,3 +48,11 @@ Workflow run #35 on the previous `main` commit succeeded, including JVM unit tes
 - Added regression tests for undo/redo history and 120,000-character clipboard preservation plus expiry.
 - Voice rotation/retry/error handling, HTTPS GitHub-host allowlisting, release SHA-256/signature verification, RTL OCR detection, protected-span grammar behavior, and Urdu/Arabic grammar/voice tests already existed in the source and were retained. These are not newly implemented by this batch.
 - Manual device validation remains necessary for app-specific editor integrations, speech recognizer behavior, OCR service availability, and clipboard cloud sync.
+
+
+## Translation and writing reliability batch (January 2027)
+
+- Added Google ML Kit on-device translation as a final fallback after the existing AI and free online translation providers fail.
+- Offline translation requires a specific source language; Auto-Detect remains an online capability. ML Kit downloads the selected language pair's model on first use, so first-time setup requires internet. Cached models can be used offline afterwards.
+- Long offline input is split into ordered chunks below the per-request size threshold. Online provider quotas and rate limits remain outside the app's control; unlimited free online AI is not guaranteed.
+- CI build and unit-test status must be checked for the commit that contains these changes. No physical-device tests are implied by CI success.

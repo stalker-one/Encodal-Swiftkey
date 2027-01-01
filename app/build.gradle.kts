@@ -125,6 +125,7 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.translate)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

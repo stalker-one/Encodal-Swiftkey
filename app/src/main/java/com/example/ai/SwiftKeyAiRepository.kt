@@ -22,6 +22,11 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -661,17 +666,97 @@ class SwiftKeyAiRepository {
             } catch (fallbackErr: CancellationException) {
                 throw fallbackErr
             } catch (fallbackErr: Exception) {
-                Log.e(TAG, "Free Google Translator fallback failed", fallbackErr)
-                if (aiFailure != null) {
+                Log.e(TAG, "Free Google Translator fallback failed; trying on-device translation", fallbackErr)
+                try {
+                    val offlineResult = translateOffline(cleanText, sourceLanguageName, targetLanguageName)
+                    if (offlineResult.isNotBlank()) {
+                        emit(offlineResult)
+                        return@flow
+                    }
+                } catch (offlineErr: CancellationException) {
+                    throw offlineErr
+                } catch (offlineErr: Exception) {
+                    Log.w(TAG, "On-device translation is unavailable for this language pair", offlineErr)
                     throw IllegalStateException(
-                        "Translation failed (${aiFailure.localizedMessage ?: fallbackErr.localizedMessage ?: "network error"}).",
-                        fallbackErr
+                        "Online translation failed and offline translation is not ready for this language pair. " +
+                            "For offline use, select a specific source language and download its model while online. " +
+                            (aiFailure?.localizedMessage ?: fallbackErr.localizedMessage ?: offlineErr.localizedMessage ?: "Translation unavailable."),
+                        offlineErr
                     )
                 }
-                throw fallbackErr
             }
             if (aiFailure != null) throw aiFailure
         }
+    }
+
+    /**
+     * On-device translation fallback. Models are downloaded on first use and cached by ML Kit;
+     * subsequent translations can run without a network connection. Auto-detect is intentionally
+     * not guessed here because ML Kit Translate requires an explicit source language.
+     */
+    suspend fun translateOffline(
+        text: String,
+        sourceLanguageName: String,
+        targetLanguageName: String
+    ): String = withContext(Dispatchers.IO) {
+        val sourceCode = toMlKitLanguageCode(LanguageCatalog.resolveTranslateCode(sourceLanguageName))
+        val targetCode = toMlKitLanguageCode(LanguageCatalog.resolveTranslateCode(targetLanguageName))
+        require(sourceCode != null && sourceCode != "auto") {
+            "Choose a source language for offline translation; Auto-Detect requires an online service."
+        }
+        require(targetCode != null && targetCode != "auto") {
+            "This target language is not supported by the on-device translator."
+        }
+        require(sourceCode != targetCode) { "Source and target languages must be different." }
+        val translator = Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(sourceCode)
+                .setTargetLanguage(targetCode)
+                .build()
+        )
+        try {
+            Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()))
+            val chunks = splitTranslationText(text, 3500)
+            val result = StringBuilder()
+            chunks.forEachIndexed { index, chunk ->
+                if (index > 0) result.append("")
+                result.append(Tasks.await(translator.translate(chunk)))
+            }
+            result.toString()
+        } finally {
+            translator.close()
+        }
+    }
+
+    private fun toMlKitLanguageCode(code: String): String? {
+        val normalized = when (code.lowercase()) {
+            "auto" -> "auto"
+            "iw" -> "he"
+            "jw" -> "jv"
+            "zh-tw", "zh-cn" -> "zh"
+            "tl" -> "tl"
+            else -> code.lowercase().substringBefore('-')
+        }
+        return if (normalized == "auto") normalized else TranslateLanguage.fromLanguageTag(normalized)
+    }
+
+    private fun splitTranslationText(text: String, maxChars: Int): List<String> {
+        if (text.length <= maxChars) return listOf(text)
+        val chunks = mutableListOf<String>()
+        var start = 0
+        while (start < text.length) {
+            var end = minOf(start + maxChars, text.length)
+            if (end < text.length) {
+                val newline = text.lastIndexOf('\\n', end)
+                val space = text.lastIndexOf(' ', end)
+                val boundary = maxOf(newline, space)
+                if (boundary > start + maxChars / 2) end = boundary + 1
+            }
+            if (end <= start) end = minOf(start + maxChars, text.length)
+            chunks += text.substring(start, end)
+            start = end
+        }
+        return chunks
     }
 
     suspend fun translateViaFreeGoogle(
