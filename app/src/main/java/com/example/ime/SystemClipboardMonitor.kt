@@ -6,20 +6,44 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 
+enum class ClipboardSnippetKind {
+    LINK,
+    EMAIL,
+    PHONE,
+    TEXT
+}
+
 /**
- * Extracts only the currently copied text or web link from the Android system clipboard.
+ * Extracts and formats only actual copied text, links, emails, or phone numbers
+ * from the Android system clipboard.
  *
- * Saved, pinned, or imported Room clipboard history items are intentionally NOT returned here so
- * the keyboard suggestion strip only offers what the user actually copied.
+ * Raw generic metadata (e.g., `content://` URIs, empty/whitespace clips, sensitive flags,
+ * or saved/pinned Room notes) are intentionally excluded so the candidate strip only shows
+ * clean, recognizable snippets ready for one-tap insertion.
  */
 object SystemClipboardMonitor {
 
     const val MAX_CLIP_LENGTH = 4000
+    const val RECENT_SNIPPET_WINDOW_MS = 24L * 3_600_000L
 
     private val LINK_REGEX = Regex(
         pattern = "^(?:https?://|www\\.)\\S+$|^[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,}(?:/\\S*)?$",
         option = RegexOption.IGNORE_CASE
     )
+
+    private val EMAIL_REGEX = Regex(
+        pattern = "^(?:mailto:)?[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val PHONE_REGEX = Regex(
+        pattern = "^(?:tel:)?[+]?[\\d\\s()\\-]{7,20}$",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val INVISIBLE_CHARS_REGEX = Regex("[\\u200B-\\u200D\\uFEFF\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]")
+    private val COLLAPSE_WHITESPACE_REGEX = Regex("\\s+")
+    private val PROTOCOL_PREFIX_REGEX = Regex("^(?:https?://)?(?:www\\.)?", RegexOption.IGNORE_CASE)
 
     fun readCurrentCopiedTextOrLink(context: Context): String? {
         return runCatching {
@@ -41,14 +65,37 @@ object SystemClipboardMonitor {
         }
         val raw = item.text?.toString()
             ?: uriCandidate
-            ?: context?.let { ctx -> runCatching { item.coerceToText(ctx)?.toString() }.getOrNull() }
+            ?: context?.let { ctx ->
+                runCatching { item.coerceToText(ctx)?.toString() }.getOrNull()
+            }
         return sanitizeCopiedCandidate(raw)
     }
 
     fun sanitizeCopiedCandidate(raw: String?): String? {
-        val clean = raw?.trim().orEmpty()
+        val clean = raw
+            ?.replace(INVISIBLE_CHARS_REGEX, "")
+            ?.trim()
+            .orEmpty()
         if (clean.isEmpty() || clean.length > MAX_CLIP_LENGTH) return null
+        // Never surface raw Android provider/file metadata URIs as pasteable text snippets
+        if (clean.startsWith("content://", ignoreCase = true) ||
+            clean.startsWith("file://", ignoreCase = true) ||
+            clean.startsWith("android.resource://", ignoreCase = true)
+        ) {
+            return null
+        }
         return clean
+    }
+
+    fun classifyClip(text: String?): ClipboardSnippetKind {
+        val clean = text?.trim().orEmpty()
+        if (clean.isEmpty()) return ClipboardSnippetKind.TEXT
+        return when {
+            EMAIL_REGEX.matches(clean) -> ClipboardSnippetKind.EMAIL
+            isLink(clean) -> ClipboardSnippetKind.LINK
+            PHONE_REGEX.matches(clean) && clean.count(Char::isDigit) >= 7 -> ClipboardSnippetKind.PHONE
+            else -> ClipboardSnippetKind.TEXT
+        }
     }
 
     fun isLink(text: String?): Boolean {
@@ -57,7 +104,38 @@ object SystemClipboardMonitor {
         return LINK_REGEX.matches(clean)
     }
 
-    const val RECENT_SNIPPET_WINDOW_MS = 24L * 3_600_000L
+    /**
+     * Formats copied content for compact, recognizable display inside the keyboard candidate strip
+     * while callers continue inserting the exact original full string on tap.
+     *
+     * Examples:
+     * - `"https://github.com/stalker-one/Encodal-Swiftkey"` -> `"github.com/stalker-one/…"`
+     * - `"mailto:hello@example.com"` -> `"hello@example.com"`
+     * - `"Line one\n\n   line two"` -> `"Line one line two"`
+     */
+    fun formatClipPreview(raw: String, maxChars: Int = 28): String {
+        val stripped = raw
+            .replace(INVISIBLE_CHARS_REGEX, "")
+            .trim()
+        if (stripped.isEmpty()) return ""
+        val kind = classifyClip(stripped)
+        val displayBase = when (kind) {
+            ClipboardSnippetKind.LINK -> stripped.replace(PROTOCOL_PREFIX_REGEX, "").trimEnd('/')
+            ClipboardSnippetKind.EMAIL -> stripped.removePrefix("mailto:").removePrefix("MAILTO:").trim()
+            ClipboardSnippetKind.PHONE -> stripped.removePrefix("tel:").removePrefix("TEL:").trim()
+            ClipboardSnippetKind.TEXT -> stripped.replace(COLLAPSE_WHITESPACE_REGEX, " ").trim()
+        }
+        if (displayBase.length <= maxChars) return displayBase
+        val cutLimit = (maxChars - 1).coerceAtLeast(4)
+        val candidate = displayBase.substring(0, cutLimit)
+        val smartEnd = if (kind == ClipboardSnippetKind.TEXT) {
+            val lastSpace = candidate.lastIndexOf(' ')
+            if (lastSpace >= cutLimit / 2) lastSpace else cutLimit
+        } else {
+            cutLimit
+        }
+        return displayBase.substring(0, smartEnd).trimEnd('/', '.', ',', '-', ' ') + "…"
+    }
 
     /**
      * Selects up to [maxCount] distinct recent unpinned clipboard snippets for instant pasting

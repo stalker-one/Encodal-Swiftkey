@@ -506,4 +506,74 @@ class MasterPromptFeaturesTest {
         assertFalse(GitHubReleaseUpdater.doCertFingerprintsMatch(setOf("aaa"), setOf("bbb")))
         assertFalse(GitHubReleaseUpdater.doCertFingerprintsMatch(emptySet(), setOf("aaa")))
     }
+
+    @Test
+    fun systemClipboardMonitor_classifiesAndFormatsLinksEmailsPhonesTextAndRejectsRawMetadata() {
+        // Reject raw internal provider/file metadata URIs
+        assertNull(com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate("content://media/external/images/42"))
+        assertNull(com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate("file:///storage/emulated/0/Download/a.png"))
+        assertNull(com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate("android.resource://com.example/drawable/ic"))
+        assertEquals(
+            "Clean text",
+            com.example.ime.SystemClipboardMonitor.sanitizeCopiedCandidate("\u200B  Clean\uFEFF text  \u0007")
+        )
+
+        // Classification
+        assertEquals(
+            com.example.ime.ClipboardSnippetKind.LINK,
+            com.example.ime.SystemClipboardMonitor.classifyClip("https://www.github.com/stalker-one/Encodal-Swiftkey")
+        )
+        assertEquals(
+            com.example.ime.ClipboardSnippetKind.EMAIL,
+            com.example.ime.SystemClipboardMonitor.classifyClip("mailto:hello@example.com")
+        )
+        assertEquals(
+            com.example.ime.ClipboardSnippetKind.PHONE,
+            com.example.ime.SystemClipboardMonitor.classifyClip("tel:+1 (555) 123-4567")
+        )
+        assertEquals(
+            com.example.ime.ClipboardSnippetKind.TEXT,
+            com.example.ime.SystemClipboardMonitor.classifyClip("Meet me at 5pm\nnear the station")
+        )
+
+        // Display preview formatting (keeps caller's raw paste value untouched)
+        assertEquals(
+            "github.com/stalker-one/Enco…",
+            com.example.ime.SystemClipboardMonitor.formatClipPreview(
+                "https://www.github.com/stalker-one/Encodal-Swiftkey",
+                maxChars = 28
+            )
+        )
+        assertEquals(
+            "hello@example.com",
+            com.example.ime.SystemClipboardMonitor.formatClipPreview("mailto:hello@example.com", maxChars = 28)
+        )
+        assertEquals(
+            "+1 (555) 123-4567",
+            com.example.ime.SystemClipboardMonitor.formatClipPreview("tel:+1 (555) 123-4567", maxChars = 28)
+        )
+        assertEquals(
+            "Line one line two",
+            com.example.ime.SystemClipboardMonitor.formatClipPreview("\u200BLine one\n\n   line two", maxChars = 28)
+        )
+        val longPreview = com.example.ime.SystemClipboardMonitor.formatClipPreview(
+            "This is a very long copied sentence that should truncate cleanly",
+            maxChars = 28
+        )
+        assertTrue(longPreview.endsWith("…"))
+        assertTrue(longPreview.length <= 28)
+    }
+
+    @Test
+    fun ramblerVoiceProcessor_recordsRemovedFillerTokens() {
+        val enResult = RamblerVoiceProcessor.processDetailed("uh hello um world, like, ok", enabled = true, languageCode = "en_us")
+        assertTrue("Expected at least 3 fillers removed, got ${enResult.fillersRemovedCount}", enResult.fillersRemovedCount >= 3)
+        assertTrue("Expected 'uh' in ${enResult.removedFillers}", enResult.removedFillers.contains("uh"))
+        assertTrue("Expected 'um' in ${enResult.removedFillers}", enResult.removedFillers.contains("um"))
+        assertTrue("Expected 'like' in ${enResult.removedFillers}", enResult.removedFillers.contains("like"))
+
+        val urResult = RamblerVoiceProcessor.processDetailed("امم سلام کیسے ہیں", enabled = true, languageCode = "ur_pk")
+        assertTrue("Expected Urdu filler removed", urResult.fillersRemovedCount >= 1)
+        assertTrue("Expected 'امم' in ${urResult.removedFillers}", urResult.removedFillers.contains("امم"))
+    }
 }

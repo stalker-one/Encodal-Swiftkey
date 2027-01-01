@@ -638,6 +638,7 @@ class KeyboardLayoutUiTest {
                 isVoiceRefining = refining,
                 liveVoiceTranscript = "Let's meet at five",
                 liveFillersRemovedCount = 2,
+                liveRemovedFillers = listOf("uh", "um"),
                 letterRows = listOf(listOf("q", "w", "e"), listOf("a", "s", "d")),
                 callbacks = testKeyboardCallbacks()
             )
@@ -647,6 +648,7 @@ class KeyboardLayoutUiTest {
         composeTestRule.onNodeWithTag("kb_voice_waveform").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_filler_status_row").assertIsDisplayed()
         composeTestRule.onNodeWithText("Voice Typing • Listening...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Removed 'uh', 'um' live — transcript cleaned automatically").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_partial_transcript").assertIsDisplayed()
         composeTestRule.onNodeWithText("Let's meet at five").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_fillers_badge").assertIsDisplayed()
@@ -659,6 +661,7 @@ class KeyboardLayoutUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("kb_voice_waveform").assertIsDisplayed()
         composeTestRule.onNodeWithText("Voice Typing • Polishing...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Polishing grammar & punctuation • 2 fillers cleaned").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_voice_stop_btn").assertDoesNotExist()
     }
 
@@ -700,13 +703,17 @@ class KeyboardLayoutUiTest {
         // Saved/pinned clip must NOT appear when nothing is actively copied
         composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertDoesNotExist()
 
-        // Actively copied link MUST appear alongside recent unpinned clipboard snippets
+        // Actively copied link MUST appear with clean preview alongside recent unpinned clipboard snippets
         clips = listOf(savedPinnedClip, recentUnpinned)
         activeCopied = "https://github.com/stalker-one/Encodal-Swiftkey"
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("kb_clipboard_candidate_strip").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kb_pred_quick_paste").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Paste copied link").assertIsDisplayed()
+        composeTestRule.onNodeWithText("github.com/stalker-one/Enco…").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kb_pred_quick_paste").performClick()
+        assertEquals("https://github.com/stalker-one/Encodal-Swiftkey", pastedText)
+
         composeTestRule.onNodeWithTag("kb_recent_clip_chip_0").assertIsDisplayed().performClick()
         assertEquals("Recent snippet note", pastedText)
 

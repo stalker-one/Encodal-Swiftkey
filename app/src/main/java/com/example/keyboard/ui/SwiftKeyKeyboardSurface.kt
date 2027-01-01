@@ -6,12 +6,21 @@ import android.media.AudioManager
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -70,6 +79,7 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.GifBox
@@ -81,6 +91,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -119,7 +130,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -269,6 +282,7 @@ fun SwiftKeyKeyboardSurface(
     isVoiceRefining: Boolean = false,
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
+    liveRemovedFillers: List<String> = emptyList(),
     voiceRmsLevel: Float = 0f,
     voiceErrorHint: String? = null,
     pendingVoicePolish: String? = null,
@@ -644,6 +658,8 @@ fun SwiftKeyKeyboardSurface(
                         isVoiceRefining = isVoiceRefining,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
+                        liveRemovedFillers = liveRemovedFillers,
+                        activeLanguageCode = prefs.currentLanguageCode,
                         voiceRmsLevel = voiceRmsLevel,
                         fillerRemovalEnabled = prefs.ramblerVoiceEnabled,
                         voiceErrorHint = voiceErrorHint ?: if (!showCopilotPopup && copilotError != null && (copilotError.contains("Voice", true) || copilotError.contains("Speech", true) || copilotError.contains("Microphone", true))) copilotError else null,
@@ -1542,6 +1558,8 @@ private fun SwiftKeyTopBar(
     isVoiceRefining: Boolean = false,
     liveVoiceTranscript: String = "",
     liveFillersRemovedCount: Int = 0,
+    liveRemovedFillers: List<String> = emptyList(),
+    activeLanguageCode: String = "en_us",
     voiceRmsLevel: Float = 0f,
     fillerRemovalEnabled: Boolean = true,
     voiceErrorHint: String? = null,
@@ -1654,20 +1672,43 @@ private fun SwiftKeyTopBar(
 
         // Conversational Voice-to-Text Banner (Android SpeechRecognizer + Firebase AI Logic)
         AnimatedVisibility(visible = isVoiceListening || isVoiceRefining || !voiceErrorHint.isNullOrBlank()) {
+            val statusColor = when {
+                isVoiceRefining -> theme.accent
+                isVoiceListening -> Color(0xFFEF4444)
+                else -> theme.specialKeyText
+            }
+            val livePulseTransition = rememberInfiniteTransition(label = "voice_dot_pulse")
+            val liveDotAlpha by livePulseTransition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 720, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "voice_dot_alpha"
+            )
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.horizontalGradient(
                             when {
-                                isVoiceRefining -> listOf(theme.accent.copy(alpha = 0.20f), theme.accent.copy(alpha = 0.08f))
-                                isVoiceListening -> listOf(Color(0xFFEF4444).copy(alpha = 0.20f), Color(0xFFEF4444).copy(alpha = 0.07f))
+                                isVoiceRefining -> listOf(
+                                    theme.accent.copy(alpha = 0.22f),
+                                    theme.accent.copy(alpha = 0.10f),
+                                    theme.barBg
+                                )
+                                isVoiceListening -> listOf(
+                                    Color(0xFFEF4444).copy(alpha = 0.22f),
+                                    theme.accent.copy(alpha = 0.10f),
+                                    theme.barBg
+                                )
                                 else -> listOf(theme.specialKeyBg, theme.specialKeyBg)
                             }
                         )
                     )
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
                     .testTag("kb_voice_status_banner")
             ) {
                 Row(
@@ -1679,7 +1720,8 @@ private fun SwiftKeyTopBar(
                         VoiceListeningWaveform(
                             isRefining = isVoiceRefining,
                             rmsLevel = voiceRmsLevel,
-                            accentColor = if (isVoiceRefining) theme.accent else Color(0xFFEF4444),
+                            primaryColor = statusColor,
+                            secondaryColor = theme.accent,
                             modifier = Modifier.testTag("kb_voice_waveform")
                         )
                     } else {
@@ -1696,28 +1738,39 @@ private fun SwiftKeyTopBar(
                             isVoiceListening -> "Voice Typing • Listening..."
                             else -> voiceErrorHint.orEmpty()
                         },
-                        color = theme.keyText.copy(alpha = 0.94f),
+                        color = theme.keyText.copy(alpha = 0.96f),
                         fontSize = 11.5.sp,
                         fontWeight = if (isVoiceListening || isVoiceRefining) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (liveFillersRemovedCount > 0 && (isVoiceListening || isVoiceRefining)) {
+                    AnimatedVisibility(
+                        visible = liveFillersRemovedCount > 0 && (isVoiceListening || isVoiceRefining),
+                        enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                        exit = scaleOut() + fadeOut()
+                    ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(theme.accent.copy(alpha = 0.20f))
-                                .border(0.6.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF10B981).copy(alpha = 0.18f))
+                                .border(0.7.dp, Color(0xFF10B981).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                 .testTag("kb_voice_fillers_badge")
                         ) {
-                            Text(
-                                text = "$liveFillersRemovedCount filler${if (liveFillersRemovedCount == 1) "" else "s"} removed",
-                                color = theme.accent,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            AnimatedContent(
+                                targetState = liveFillersRemovedCount,
+                                transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.85f)) togetherWith fadeOut() },
+                                label = "filler_count_anim"
+                            ) { count ->
+                                Text(
+                                    text = "$count filler${if (count == 1) "" else "s"} removed",
+                                    color = Color(0xFF10B981),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                     if (isVoiceListening || isVoiceRefining) {
@@ -1729,7 +1782,7 @@ private fun SwiftKeyTopBar(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(onClick = onCancelVoice)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
                                 .testTag("kb_voice_cancel_btn")
                         )
                     }
@@ -1741,8 +1794,9 @@ private fun SwiftKeyTopBar(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.12f))
                                 .clickable { onToolbarAction("voice") }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                                 .testTag("kb_voice_stop_btn")
                         )
                     } else if (!isVoiceRefining && !voiceErrorHint.isNullOrBlank()) {
@@ -1754,36 +1808,65 @@ private fun SwiftKeyTopBar(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(onClick = onRetryVoice)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
                                 .testTag("kb_voice_retry_btn")
                         )
                     }
                 }
                 if ((isVoiceListening || isVoiceRefining) && fillerRemovalEnabled) {
+                    val sampleHints = remember(activeLanguageCode) {
+                        val lang = activeLanguageCode.lowercase()
+                        when {
+                            lang.startsWith("ur") -> "'uh', 'um', 'امم', 'یعنی'"
+                            lang.startsWith("ar") -> "'امم', 'آه', 'يعني'"
+                            else -> "'uh', 'um', 'er', 'like'"
+                        }
+                    }
+                    val cleanedTokensPreview = remember(liveRemovedFillers) {
+                        liveRemovedFillers.takeLast(3).joinToString(", ") { "'$it'" }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (liveFillersRemovedCount > 0) Color(0xFF10B981).copy(alpha = 0.10f)
+                                else theme.barBg.copy(alpha = 0.42f)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                             .testTag("kb_voice_filler_status_row")
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(6.5.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (liveFillersRemovedCount > 0) Color(0xFF10B981)
-                                    else theme.accent.copy(alpha = 0.75f)
+                                    if (liveFillersRemovedCount > 0) Color(0xFF10B981).copy(alpha = liveDotAlpha)
+                                    else theme.accent.copy(alpha = liveDotAlpha)
                                 )
                         )
                         Text(
                             text = when {
-                                isVoiceRefining -> "Polishing grammar & punctuation after live cleanup"
-                                liveFillersRemovedCount > 0 -> "Live speech filler removal active — transcript cleaned automatically"
-                                else -> "Filler filter live ('uh', 'um', 'er', 'like')"
+                                isVoiceRefining && liveFillersRemovedCount > 0 ->
+                                    "Polishing grammar & punctuation • $liveFillersRemovedCount filler${if (liveFillersRemovedCount == 1) "" else "s"} cleaned"
+                                isVoiceRefining ->
+                                    "Polishing grammar & punctuation after live cleanup"
+                                liveFillersRemovedCount > 0 && cleanedTokensPreview.isNotBlank() ->
+                                    "Removed $cleanedTokensPreview live — transcript cleaned automatically"
+                                liveFillersRemovedCount > 0 ->
+                                    "Live speech filler removal active — transcript cleaned automatically"
+                                else ->
+                                    "Filler filter live ($sampleHints)"
                             },
-                            color = theme.keyText.copy(alpha = 0.68f),
-                            fontSize = 9.5.sp,
+                            color = if (liveFillersRemovedCount > 0) {
+                                theme.keyText.copy(alpha = 0.88f)
+                            } else {
+                                theme.keyText.copy(alpha = 0.70f)
+                            },
+                            fontSize = 9.8.sp,
+                            fontWeight = if (liveFillersRemovedCount > 0) FontWeight.Medium else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2565,28 +2648,37 @@ private fun SwiftKeyTopBar(
                     ) {
                         if (hasActiveCopied) {
                             val clipText = latestClipboardText.orEmpty()
-                            val isCopiedLink = remember(clipText) {
-                                com.example.ime.SystemClipboardMonitor.isLink(clipText)
+                            val clipKind = remember(clipText) {
+                                com.example.ime.SystemClipboardMonitor.classifyClip(clipText)
+                            }
+                            val displayPreview = remember(clipText) {
+                                com.example.ime.SystemClipboardMonitor.formatClipPreview(clipText, maxChars = 28)
+                            }
+                            val (clipIcon, clipContentDesc) = when (clipKind) {
+                                com.example.ime.ClipboardSnippetKind.LINK -> Icons.Default.Link to "Paste copied link"
+                                com.example.ime.ClipboardSnippetKind.EMAIL -> Icons.Default.Email to "Paste copied text"
+                                com.example.ime.ClipboardSnippetKind.PHONE -> Icons.Default.Phone to "Paste copied text"
+                                com.example.ime.ClipboardSnippetKind.TEXT -> Icons.Default.ContentPaste to "Paste copied text"
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(theme.accent.copy(alpha = 0.18f))
-                                    .border(0.8.dp, theme.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(theme.accent.copy(alpha = 0.16f))
+                                    .border(0.9.dp, theme.accent.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
                                     .clickable { onQuickPasteClipboard(clipText) }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                     .testTag("kb_pred_quick_paste")
                             ) {
                                 Icon(
-                                    imageVector = if (isCopiedLink) Icons.Default.Link else Icons.Default.ContentPaste,
-                                    contentDescription = if (isCopiedLink) "Paste copied link" else "Paste copied text",
+                                    imageVector = clipIcon,
+                                    contentDescription = clipContentDesc,
                                     tint = theme.accent,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(13.5.dp)
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = clipText.replace('\n', ' ').take(24),
+                                    text = displayPreview,
                                     color = theme.keyText,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -2596,30 +2688,38 @@ private fun SwiftKeyTopBar(
                             }
                         }
                         recentClipboardSnippets.forEachIndexed { idx, snippet ->
-                            val isSnippetLink = remember(snippet) {
-                                com.example.ime.SystemClipboardMonitor.isLink(snippet)
+                            val snippetKind = remember(snippet) {
+                                com.example.ime.SystemClipboardMonitor.classifyClip(snippet)
+                            }
+                            val snippetPreview = remember(snippet) {
+                                com.example.ime.SystemClipboardMonitor.formatClipPreview(snippet, maxChars = 24)
+                            }
+                            val (snippetIcon, snippetDesc) = when (snippetKind) {
+                                com.example.ime.ClipboardSnippetKind.LINK -> Icons.Default.Link to "Paste recent link"
+                                com.example.ime.ClipboardSnippetKind.EMAIL -> Icons.Default.Email to "Paste recent snippet"
+                                com.example.ime.ClipboardSnippetKind.PHONE -> Icons.Default.Phone to "Paste recent snippet"
+                                com.example.ime.ClipboardSnippetKind.TEXT -> Icons.Default.ContentPaste to "Paste recent snippet"
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(theme.specialKeyBg)
+                                    .border(0.6.dp, theme.keyText.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                                     .clickable { onQuickPasteClipboard(snippet) }
                                     .padding(horizontal = 9.dp, vertical = 6.dp)
                                     .testTag("kb_recent_clip_chip_$idx")
                             ) {
-                                if (isSnippetLink) {
-                                    Icon(
-                                        imageVector = Icons.Default.Link,
-                                        contentDescription = "Paste recent link",
-                                        tint = theme.keyText.copy(alpha = 0.72f),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                }
+                                Icon(
+                                    imageVector = snippetIcon,
+                                    contentDescription = snippetDesc,
+                                    tint = theme.keyText.copy(alpha = 0.68f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = snippet.replace('\n', ' ').take(18),
-                                    color = theme.keyText.copy(alpha = 0.88f),
+                                    text = snippetPreview,
+                                    color = theme.keyText.copy(alpha = 0.90f),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -2630,14 +2730,14 @@ private fun SwiftKeyTopBar(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable { showWordCandidatesOverride = true }
-                                .padding(horizontal = 7.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .testTag("kb_clip_strip_show_words")
                         ) {
                             Text(
                                 text = "Words",
-                                color = theme.keyText.copy(alpha = 0.58f),
+                                color = theme.keyText.copy(alpha = 0.60f),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -2867,46 +2967,78 @@ private fun PredictionSlot(
 private fun VoiceListeningWaveform(
     isRefining: Boolean,
     rmsLevel: Float,
-    accentColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val smoothedRms by animateFloatAsState(
+        targetValue = rmsLevel.coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 260f
+        ),
+        label = "voice_rms_spring"
+    )
     val infiniteTransition = rememberInfiniteTransition(label = "voice_wave")
     val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (Math.PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isRefining) 1100 else 760, easing = LinearEasing),
+            animation = tween(durationMillis = if (isRefining) 1300 else 860, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "voice_wave_phase"
     )
-    val barCount = 7
-    val weights = remember { listOf(0.55f, 0.8f, 1.0f, 0.9f, 1.0f, 0.78f, 0.52f) }
-    val safeRms = rmsLevel.coerceIn(0f, 1f)
+    val barCount = 9
+    val envelope = remember { listOf(0.42f, 0.65f, 0.86f, 1.0f, 0.94f, 1.0f, 0.84f, 0.62f, 0.40f) }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        modifier = modifier.height(18.dp)
+    Canvas(
+        modifier = modifier
+            .width(44.dp)
+            .height(22.dp)
     ) {
+        val barWidthPx = 2.8.dp.toPx()
+        val totalBarsWidth = barWidthPx * barCount
+        val gapPx = ((size.width - totalBarsWidth) / (barCount - 1)).coerceAtLeast(1.dp.toPx())
+        val centerY = size.height / 2f
+        val maxHalfHeight = (size.height / 2f) - 1.dp.toPx()
+
         for (i in 0 until barCount) {
-            val wave = ((sin(phase + i * 0.78f) + 1f) * 0.5f)
+            val primaryWave = (sin(phase + i * 0.68f) + 1f) * 0.5f
+            val secondaryWave = (sin(phase * 1.9f - i * 0.95f) + 1f) * 0.5f
+            val blended = (primaryWave * 0.68f) + (secondaryWave * 0.32f)
+
             val amplitude = if (isRefining) {
-                0.30f + wave * 0.45f
+                0.22f + blended * 0.52f
             } else {
-                0.24f + wave * (0.34f + safeRms * 0.42f)
+                0.18f + blended * (0.28f + smoothedRms * 0.54f)
             }
-            val barHeightDp = (5f + amplitude * 13f * weights[i]).dp
-            val barAlpha = (0.55f + amplitude * 0.45f).coerceIn(0.45f, 1f)
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(barHeightDp)
-                    .clip(RoundedCornerShape(50))
-                    .background(accentColor.copy(alpha = barAlpha))
+            val halfH = (2.dp.toPx() + amplitude * maxHalfHeight * envelope[i]).coerceIn(2.dp.toPx(), maxHalfHeight)
+            val x = i * (barWidthPx + gapPx)
+            val alpha = (0.58f + amplitude * 0.42f).coerceIn(0.48f, 1f)
+            val topColor = if (isRefining) secondaryColor else primaryColor
+            val bottomColor = if (isRefining) primaryColor.copy(alpha = 0.65f) else secondaryColor.copy(alpha = 0.85f)
+
+            // Soft glow halo on energetic bars for a fluid modern voice visualizer feel
+            if (amplitude > 0.52f || isRefining) {
+                drawRoundRect(
+                    color = topColor.copy(alpha = (alpha * 0.24f).coerceIn(0.06f, 0.24f)),
+                    topLeft = Offset(x - 1.1.dp.toPx(), centerY - halfH - 1.dp.toPx()),
+                    size = Size(barWidthPx + 2.2.dp.toPx(), (halfH + 1.dp.toPx()) * 2f),
+                    cornerRadius = CornerRadius(barWidthPx, barWidthPx)
+                )
+            }
+
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(topColor.copy(alpha = alpha), bottomColor.copy(alpha = alpha)),
+                    startY = centerY - halfH,
+                    endY = centerY + halfH
+                ),
+                topLeft = Offset(x, centerY - halfH),
+                size = Size(barWidthPx, halfH * 2f),
+                cornerRadius = CornerRadius(barWidthPx / 2f, barWidthPx / 2f)
             )
         }
     }
 }
-
-

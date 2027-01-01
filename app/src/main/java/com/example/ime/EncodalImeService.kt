@@ -114,6 +114,7 @@ class EncodalImeService :
     private var ramblerStage by mutableStateOf(RamblerDictationStage.IDLE)
     private var liveVoiceTranscript by mutableStateOf("")
     private var liveFillersRemovedCount by mutableStateOf(0)
+    private var liveRemovedFillers by mutableStateOf<List<String>>(emptyList())
     private var voiceRmsLevel by mutableStateOf(0f)
     private var voiceErrorHint by mutableStateOf<String?>(null)
     private var pendingVoicePolish by mutableStateOf<String?>(null)
@@ -210,6 +211,7 @@ class EncodalImeService :
                         isVoiceRefining = ramblerStage == RamblerDictationStage.REFINING,
                         liveVoiceTranscript = liveVoiceTranscript,
                         liveFillersRemovedCount = liveFillersRemovedCount,
+                        liveRemovedFillers = liveRemovedFillers,
                         voiceRmsLevel = voiceRmsLevel,
                         voiceErrorHint = voiceErrorHint,
                         pendingVoicePolish = pendingVoicePolish,
@@ -307,6 +309,7 @@ class EncodalImeService :
             ramblerStage = RamblerDictationStage.IDLE
             liveVoiceTranscript = ""
             liveFillersRemovedCount = 0
+            liveRemovedFillers = emptyList()
         }
         voiceRmsLevel = 0f
         runCatching { speechRecognizer?.cancel() }
@@ -1271,6 +1274,7 @@ class EncodalImeService :
         pendingVoicePolish = null
         liveVoiceTranscript = ""
         liveFillersRemovedCount = 0
+        liveRemovedFillers = emptyList()
         val lockedLanguageTag = latestPrefs.currentLanguageCode.replace('_', '-')
         val activeLanguageName = LanguageCatalog.getByCode(latestPrefs.currentLanguageCode).displayName
         try {
@@ -1284,7 +1288,14 @@ class EncodalImeService :
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {
                         val normalized = RamblerVoiceProcessor.normalizeRmsDb(rmsdB)
-                        voiceRmsLevel = (voiceRmsLevel * 0.45f) + (normalized * 0.55f)
+                        val prev = voiceRmsLevel
+                        voiceRmsLevel = if (normalized > prev) {
+                            // Responsive rise on speech onset
+                            (prev * 0.25f) + (normalized * 0.75f)
+                        } else {
+                            // Silky decay between syllables
+                            (prev * 0.68f) + (normalized * 0.32f)
+                        }
                     }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
@@ -1313,6 +1324,7 @@ class EncodalImeService :
                             )
                             liveVoiceTranscript = liveResult.cleanedText
                             liveFillersRemovedCount = liveResult.fillersRemovedCount
+                            liveRemovedFillers = liveResult.removedFillers
                         }
                     }
                     override fun onResults(results: Bundle?) {
@@ -1383,6 +1395,7 @@ class EncodalImeService :
                         )
                         liveVoiceTranscript = detailed.cleanedText
                         liveFillersRemovedCount = detailed.fillersRemovedCount
+                        liveRemovedFillers = detailed.removedFillers
                         val baseText = detailed.cleanedText
                         if (baseText.isBlank()) {
                             releaseVoiceRecognizer()
@@ -1431,6 +1444,7 @@ class EncodalImeService :
                                 ramblerStage = RamblerDictationStage.IDLE
                                 liveVoiceTranscript = ""
                                 liveFillersRemovedCount = 0
+                                liveRemovedFillers = emptyList()
                             }
                         }
                     }

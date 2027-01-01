@@ -219,6 +219,8 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
     val liveVoiceTranscript: StateFlow<String> = _liveVoiceTranscript.asStateFlow()
     private val _liveFillersRemovedCount = MutableStateFlow(0)
     val liveFillersRemovedCount: StateFlow<Int> = _liveFillersRemovedCount.asStateFlow()
+    private val _liveRemovedFillers = MutableStateFlow<List<String>>(emptyList())
+    val liveRemovedFillers: StateFlow<List<String>> = _liveRemovedFillers.asStateFlow()
     private val _voiceRmsLevel = MutableStateFlow(0f)
     val voiceRmsLevel: StateFlow<Float> = _voiceRmsLevel.asStateFlow()
     private val _voiceError = MutableStateFlow<String?>(null)
@@ -1224,6 +1226,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
             _ramblerStage.value = com.example.ime.RamblerDictationStage.IDLE
             _liveVoiceTranscript.value = ""
             _liveFillersRemovedCount.value = 0
+            _liveRemovedFillers.value = emptyList()
         }
         _voiceRmsLevel.value = 0f
         runCatching { speechRecognizer?.cancel() }
@@ -1265,6 +1268,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         _pendingVoicePolish.value = null
         _liveVoiceTranscript.value = ""
         _liveFillersRemovedCount.value = 0
+        _liveRemovedFillers.value = emptyList()
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             _ramblerStage.value = com.example.ime.RamblerDictationStage.ERROR
             _voiceError.value = "Speech recognition service is not installed on this device."
@@ -1284,7 +1288,12 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {
                         val normalized = com.example.ime.RamblerVoiceProcessor.normalizeRmsDb(rmsdB)
-                        _voiceRmsLevel.value = (_voiceRmsLevel.value * 0.45f) + (normalized * 0.55f)
+                        val prev = _voiceRmsLevel.value
+                        _voiceRmsLevel.value = if (normalized > prev) {
+                            (prev * 0.25f) + (normalized * 0.75f)
+                        } else {
+                            (prev * 0.68f) + (normalized * 0.32f)
+                        }
                     }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
@@ -1311,6 +1320,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                             )
                             _liveVoiceTranscript.value = live.cleanedText
                             _liveFillersRemovedCount.value = live.fillersRemovedCount
+                            _liveRemovedFillers.value = live.removedFillers
                         }
                     }
                     override fun onResults(results: Bundle?) {
@@ -1365,6 +1375,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                         )
                         _liveVoiceTranscript.value = detailed.cleanedText
                         _liveFillersRemovedCount.value = detailed.fillersRemovedCount
+                        _liveRemovedFillers.value = detailed.removedFillers
                         val baseText = detailed.cleanedText
                         if (baseText.isBlank()) {
                             releaseVoiceRecognizer()
@@ -1406,6 +1417,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                                 _ramblerStage.value = com.example.ime.RamblerDictationStage.IDLE
                                 _liveVoiceTranscript.value = ""
                                 _liveFillersRemovedCount.value = 0
+                                _liveRemovedFillers.value = emptyList()
                             }
                         }
                     }

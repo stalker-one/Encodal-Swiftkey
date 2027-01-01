@@ -34,7 +34,8 @@ data class VoiceCommandResult(
 data class RamblerProcessResult(
     val cleanedText: String,
     val fillersRemovedCount: Int,
-    val appliedSelfCorrection: Boolean
+    val appliedSelfCorrection: Boolean,
+    val removedFillers: List<String> = emptyList()
 )
 
 /**
@@ -387,35 +388,46 @@ object RamblerVoiceProcessor {
 
         var text = initial
         var fillersRemoved = 0
+        val removedTokens = mutableListOf<String>()
         var selfCorrected = false
         val hasRtl = isRtlScriptPresent(initial)
         val isUrduOrArabic = isUrduLanguage(languageCode) || isArabicLanguage(languageCode) || hasRtl
 
-        // 1. Strip hesitation fillers safely at word boundaries and track exact count
-        text = FILLER_REGEX.replace(text) {
+        // 1. Strip hesitation fillers safely at word boundaries and track exact count + tokens
+        text = FILLER_REGEX.replace(text) { match ->
             fillersRemoved++
+            val token = match.value.trim().lowercase()
+            if (token.isNotEmpty()) removedTokens.add(token)
             " "
         }
         if (isUrduOrArabic) {
-            text = URDU_ARABIC_FILLER_REGEX.replace(text) {
+            text = URDU_ARABIC_FILLER_REGEX.replace(text) { match ->
                 fillersRemoved++
+                val token = match.value.trim()
+                if (token.isNotEmpty()) removedTokens.add(token)
                 " "
             }
-            text = URDU_ARABIC_DISCOURSE_FILLER_REGEX.replace(text) {
+            text = URDU_ARABIC_DISCOURSE_FILLER_REGEX.replace(text) { match ->
                 fillersRemoved++
+                val token = match.value.trim('،', ',', ' ')
+                if (token.isNotEmpty()) removedTokens.add(token)
                 "، "
             }
         }
-        text = ROMAN_URDU_DISCOURSE_FILLER_REGEX.replace(text) {
+        text = ROMAN_URDU_DISCOURSE_FILLER_REGEX.replace(text) { match ->
             fillersRemoved++
+            val token = match.value.trim(',', ' ').lowercase()
+            if (token.isNotEmpty()) removedTokens.add(token)
             ", "
         }
         text = HESITATION_LIKE_REGEX.replace(text) {
             fillersRemoved++
+            removedTokens.add("like")
             ", "
         }
         text = YOU_KNOW_FILLER_REGEX.replace(text) {
             fillersRemoved++
+            removedTokens.add("you know")
             " "
         }
         text = applySpokenPunctuation(text, languageCode)
@@ -500,7 +512,8 @@ object RamblerVoiceProcessor {
         return RamblerProcessResult(
             cleanedText = cleanupSpacing(text),
             fillersRemovedCount = fillersRemoved,
-            appliedSelfCorrection = selfCorrected
+            appliedSelfCorrection = selfCorrected,
+            removedFillers = removedTokens.distinct().takeLast(4)
         )
     }
 
