@@ -1919,7 +1919,11 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         _showUpdateModal.value = false
     }
 
-    fun checkForGitHubUpdate(repoSlugInput: String, forceRefresh: Boolean = true) {
+    fun checkForGitHubUpdate(repoSlugInput: String) {
+        checkForGitHubUpdate(repoSlugInput, forceRefresh = true)
+    }
+
+    private fun checkForGitHubUpdate(repoSlugInput: String, forceRefresh: Boolean) {
         val clean = repoSlugInput.trim()
         viewModelScope.launch {
             prefsRepo.setGithubRepoSlug(clean)
