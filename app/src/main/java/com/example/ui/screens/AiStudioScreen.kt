@@ -451,7 +451,7 @@ private fun TranslateStudioTab(
         AlertDialog(
             onDismissRequest = { pickingFor = null },
             title = {
-                Text(if (pickingFor == "source") "Select Source Language" else "Select Target Language (700+)")
+                Text(if (pickingFor == "source") "Select Source Language" else "Select Target Language")
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth().height(360.dp)) {
