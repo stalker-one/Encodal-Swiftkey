@@ -2063,7 +2063,7 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
-                // Expandable Inline 700+ Language Picker
+                // Expandable Inline Language Picker
                 AnimatedVisibility(visible = pickingLangSlot != null) {
                     val pickerLangs = remember(pickerSearchQuery) {
                         val base = LanguageCatalog.allLanguages
