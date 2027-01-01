@@ -787,6 +787,7 @@ fun EmojiGifStickerPanel(
                 EmojiKitchenMixerView(
                     theme = theme,
                     onSendSticker = onSendKitchenSticker,
+                    onInsertEmoji = onEmojiTap,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
             }
@@ -1629,6 +1630,7 @@ fun MoreToolsInlinePanel(
 fun EmojiKitchenMixerView(
     theme: KeyboardThemeSpec,
     onSendSticker: (File, String) -> Unit,
+    onInsertEmoji: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1736,7 +1738,18 @@ fun EmojiKitchenMixerView(
                     }
                 }
 
-                Button(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { onInsertEmoji("$leftEmoji$rightEmoji") },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                        modifier = Modifier.weight(0.9f).height(34.dp).testTag("kb_kitchen_insert_emoji_btn")
+                    ) {
+                        Text("Insert Emoji", fontSize = 11.sp, maxLines = 1)
+                    }
+                    Button(
                     onClick = {
                         if (!isSaving) {
                             isSaving = true
@@ -1770,9 +1783,8 @@ fun EmojiKitchenMixerView(
                         Spacer(Modifier.width(6.dp))
                         Text("Send Sticker", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
+                    }
                 }
-            }
-        }
 
         // Mashup style selector chips
         Row(

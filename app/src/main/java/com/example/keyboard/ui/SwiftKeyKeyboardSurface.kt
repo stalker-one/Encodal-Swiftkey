@@ -2672,9 +2672,9 @@ private fun SwiftKeyTopBar(
                 val activeClipboardText = latestClipboardText?.takeIf { it.isNotBlank() }
                     ?: recentClipboardSnippets.firstOrNull()?.takeIf { it.isNotBlank() }
                 val hasActiveCopied = !activeClipboardText.isNullOrBlank()
-                val showClipboardStrip = showLastClipOnPredictionBar &&
-                    (hasActiveCopied || recentClipboardSnippets.isNotEmpty()) &&
-                    !predictions.isActivelyTyping &&
+                // Keep the newest copied clip visible whenever the keyboard is open,
+                // including after typing begins; saved recent clips remain available too.
+                val showClipboardStrip = (hasActiveCopied || recentClipboardSnippets.isNotEmpty()) &&
                     !liveTranslateEnabled &&
                     !isTranslatorActive &&
                     !showWordCandidatesOverride
