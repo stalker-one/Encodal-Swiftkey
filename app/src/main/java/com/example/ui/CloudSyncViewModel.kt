@@ -115,12 +115,17 @@ class CloudSyncViewModel(
                     _syncMessage.value = err.localizedMessage ?: "Cloud sync failed"
                     return@launch
                 }
-                prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
-                _syncMessage.value = if (summary.wordsWritten == 0 && summary.clipsWritten == 0) {
-                    "Up to date • ${summary.wordsTotal} words & ${summary.clipsTotal} clips saved in cloud."
-                } else {
-                    "Synced ${summary.wordsWritten} new/updated words & ${summary.clipsWritten} clips • Total: ${summary.wordsTotal} words, ${summary.clipsTotal} clips."
+                val extraResult = cloudRepo.syncAdditionalPersonalData(
+                    bigrams = if (prefs.syncPredictionsBackup) localRepo.getAllBigramsOnce() else emptyList(),
+                    emojiAffinities = if (prefs.syncPredictionsBackup) localRepo.getAllEmojiAffinities() else emptyList(),
+                    shortcuts = if (prefs.syncPinnedAndShortcutsBackup) localRepo.getAllTextShortcuts() else emptyList()
+                )
+                extraResult.exceptionOrNull()?.let { error ->
+                    _syncMessage.value = "Words and clips backed up, but additional personal data failed: " + (error.localizedMessage ?: "sync error")
+                    return@launch
                 }
+                prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
+                _syncMessage.value = "Backup complete: " + summary.wordsTotal + " words, " + summary.clipsTotal + " clips, " + (if (prefs.syncPredictionsBackup) localRepo.getAllBigramsOnce().size else 0) + " learned word pairs, " + (if (prefs.syncPredictionsBackup) localRepo.getAllEmojiAffinities().size else 0) + " emoji associations, and " + (if (prefs.syncPinnedAndShortcutsBackup) localRepo.getAllTextShortcuts().size else 0) + " shortcuts."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -170,7 +175,14 @@ class CloudSyncViewModel(
                         Triple(it.text, it.pinned, it.createdAt?.toDate()?.time ?: System.currentTimeMillis())
                     }
                 )
-                _syncMessage.value = "Restored ${current.cloudWords.size} words & ${current.cloudClips.size} clips from cloud."
+                val extra = cloudRepo.restoreAdditionalPersonalData().getOrElse { error ->
+                    _syncMessage.value = "Core data restored, but learned pairs, emoji associations, or shortcuts could not be restored: " + (error.localizedMessage ?: "restore error")
+                    return@launch
+                }
+                extra.bigrams.forEach { item -> localRepo.mergeCloudBigram(item.prevWordLower, item.nextWord, item.languageCode, item.count.toInt()) }
+                extra.emojiAffinities.forEach { item -> localRepo.mergeCloudEmojiAffinity(item.triggerWordLower, item.emoji, item.count.toInt()) }
+                extra.shortcuts.forEach { item -> localRepo.upsertTextShortcut(item.trigger, item.expandedText) }
+                _syncMessage.value = "Restored " + current.cloudWords.size + " words, " + current.cloudClips.size + " clips, " + extra.bigrams.size + " word pairs, " + extra.emojiAffinities.size + " emoji associations, and " + extra.shortcuts.size + " shortcuts."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

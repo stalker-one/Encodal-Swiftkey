@@ -43,6 +43,9 @@ interface SwiftKeyDao {
     @Query("SELECT * FROM bigrams WHERE prevWordLower = :prevWordLower ORDER BY count DESC, lastUsedAt DESC LIMIT :limit")
     suspend fun getNextWordPredictions(prevWordLower: String, limit: Int = 5): List<BigramEntity>
 
+    @Query("SELECT * FROM bigrams ORDER BY count DESC, lastUsedAt DESC")
+    suspend fun getAllBigramsOnce(): List<BigramEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBigram(entity: BigramEntity)
 

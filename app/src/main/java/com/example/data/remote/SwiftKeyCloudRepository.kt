@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.R
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
+import com.example.data.local.BigramEntity
+import com.example.data.local.EmojiAffinityEntity
+import com.example.data.local.TextShortcutEntity
 import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.google.firebase.Firebase
@@ -382,6 +385,87 @@ class SwiftKeyCloudRepository(
             Result.failure(e)
         }
     }
+
+
+    suspend fun syncAdditionalPersonalData(
+        bigrams: List<BigramEntity>,
+        emojiAffinities: List<EmojiAffinityEntity>,
+        shortcuts: List<TextShortcutEntity>
+    ): Result<Int> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val user = db.collection("users").document(uid)
+        return try {
+            fun stableId(value: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { byte -> "%02x".format(byte) }
+            val ops = ArrayList<((com.google.firebase.firestore.WriteBatch) -> Unit)>()
+            bigrams.distinctBy { it.languageCode.lowercase() + "|" + it.prevWordLower.lowercase() + "|" + it.nextWord.lowercase() }.forEach { item ->
+                val prev = item.prevWordLower.trim().lowercase().take(80)
+                val next = item.nextWord.trim().take(80)
+                val lang = item.languageCode.trim().take(40).ifBlank { "en_us" }
+                if (prev.isNotBlank() && next.isNotBlank()) {
+                    val ref = user.collection("learned_bigrams").document(stableId("$lang|$prev|$next"))
+                    ops.add { batch -> batch.set(ref, mapOf("prevWordLower" to prev, "nextWord" to next, "languageCode" to lang, "count" to item.count.coerceIn(1, 1000000).toLong(), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()) }
+                }
+            }
+            emojiAffinities.distinctBy { it.triggerWordLower.lowercase() + "|" + it.emoji }.forEach { item ->
+                val trigger = item.triggerWordLower.trim().lowercase().take(80).ifBlank { "_general_" }
+                val emoji = item.emoji.trim().take(32)
+                if (emoji.isNotBlank()) {
+                    val ref = user.collection("emoji_affinities").document(stableId("$trigger|$emoji"))
+                    ops.add { batch -> batch.set(ref, mapOf("triggerWordLower" to trigger, "emoji" to emoji, "count" to item.count.coerceIn(1, 1000000).toLong(), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()) }
+                }
+            }
+            shortcuts.distinctBy { it.triggerLower.trim().lowercase() }.forEach { item ->
+                val trigger = item.trigger.trim().take(80)
+                val lower = item.triggerLower.trim().lowercase().take(80).ifBlank { trigger.lowercase() }
+                val expanded = item.expandedText.take(10000)
+                if (trigger.isNotBlank() && expanded.isNotBlank()) {
+                    val ref = user.collection("text_shortcuts").document(stableId(lower))
+                    ops.add { batch -> batch.set(ref, mapOf("trigger" to trigger, "triggerLower" to lower, "expandedText" to expanded, "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()) }
+                }
+            }
+            ops.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { op -> op(batch) }
+                batch.commit().await()
+            }
+            Result.success(ops.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, user.path)
+            Result.failure(e)
+        }
+    }
+
+    data class AdditionalPersonalData(val bigrams: List<CloudBigram>, val emojiAffinities: List<CloudEmojiAffinity>, val shortcuts: List<CloudTextShortcut>)
+
+    suspend fun restoreAdditionalPersonalData(): Result<AdditionalPersonalData> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val user = db.collection("users").document(uid)
+        return try {
+            val bigrams = user.collection("learned_bigrams").get().await().documents.mapNotNull { doc ->
+                val prev = doc.getString("prevWordLower") ?: return@mapNotNull null
+                val next = doc.getString("nextWord") ?: return@mapNotNull null
+                CloudBigram(prev, next, doc.getString("languageCode") ?: "en_us", doc.getLong("count") ?: 1L)
+            }
+            val emojis = user.collection("emoji_affinities").get().await().documents.mapNotNull { doc ->
+                val emoji = doc.getString("emoji") ?: return@mapNotNull null
+                CloudEmojiAffinity(doc.getString("triggerWordLower") ?: "_general_", emoji, doc.getLong("count") ?: 1L)
+            }
+            val shortcuts = user.collection("text_shortcuts").get().await().documents.mapNotNull { doc ->
+                val trigger = doc.getString("trigger") ?: return@mapNotNull null
+                val expanded = doc.getString("expandedText") ?: return@mapNotNull null
+                CloudTextShortcut(trigger, doc.getString("triggerLower") ?: trigger.lowercase(), expanded)
+            }
+            Result.success(AdditionalPersonalData(bigrams, emojis, shortcuts))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, user.path)
+            Result.failure(e)
+        }
+    }
+
 
     suspend fun syncLearnedWord(entity: LearnedWordEntity): Result<Unit> {
         val safeLang = entity.languageCode.trim().take(40).let { if (it.length < 2) "en_us" else it }

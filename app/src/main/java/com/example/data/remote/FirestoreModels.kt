@@ -48,3 +48,16 @@ data class CloudClipboardClip(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+
+@Keep
+@IgnoreExtraProperties
+data class CloudBigram(val prevWordLower: String = "", val nextWord: String = "", val languageCode: String = "en_us", val count: Long = 1L)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudEmojiAffinity(val triggerWordLower: String = "_general_", val emoji: String = "", val count: Long = 1L)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudTextShortcut(val trigger: String = "", val triggerLower: String = "", val expandedText: String = "")

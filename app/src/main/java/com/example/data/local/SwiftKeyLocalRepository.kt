@@ -121,6 +121,28 @@ class SwiftKeyLocalRepository(
         dao.getNextWordPredictions(prevWord.lowercase(), limit)
     }
 
+
+    suspend fun getAllBigramsOnce(): List<BigramEntity> = withContext(Dispatchers.IO) {
+        dao.getAllBigramsOnce()
+    }
+
+    suspend fun mergeCloudBigram(prevWordLower: String, nextWord: String, languageCode: String, count: Int) = withContext(Dispatchers.IO) {
+        val prev = prevWordLower.trim().lowercase().take(80)
+        val next = nextWord.trim().take(80)
+        val lang = languageCode.trim().take(40).ifBlank { "en_us" }
+        if (prev.isBlank() || next.isBlank()) return@withContext
+        val existing = dao.getBigram(prev, next, lang)
+        dao.upsertBigram(BigramEntity(id = existing?.id ?: 0L, prevWordLower = prev, nextWord = next, languageCode = lang, count = maxOf(existing?.count ?: 0, count.coerceIn(1, 1000000)), lastUsedAt = maxOf(existing?.lastUsedAt ?: 0L, System.currentTimeMillis())))
+    }
+
+    suspend fun mergeCloudEmojiAffinity(triggerWordLower: String, emoji: String, count: Int) = withContext(Dispatchers.IO) {
+        val trigger = triggerWordLower.trim().lowercase().take(80).ifBlank { "_general_" }
+        val cleanEmoji = emoji.trim().take(32)
+        if (cleanEmoji.isBlank()) return@withContext
+        val existing = dao.getEmojiAffinity(trigger, cleanEmoji)
+        dao.upsertEmojiAffinity(EmojiAffinityEntity(id = existing?.id ?: 0L, triggerWordLower = trigger, emoji = cleanEmoji, count = maxOf(existing?.count ?: 0, count.coerceIn(1, 1000000))))
+    }
+
     suspend fun queryLearnedEmojisForWord(word: String): List<String> = withContext(Dispatchers.IO) {
         dao.getEmojisForWord(word.lowercase()).map { it.emoji }
     }
