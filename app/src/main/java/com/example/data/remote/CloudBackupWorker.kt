@@ -53,12 +53,26 @@ class CloudBackupWorker(
                 else -> emptyList()
             }
 
-            val result = SwiftKeyCloudRepository(applicationContext)
-                .syncAllBatch(prefs = prefs, words = words, clips = clips)
+            val cloudRepo = SwiftKeyCloudRepository(applicationContext)
+            val result = cloudRepo.syncAllBatch(
+                prefs = prefs,
+                words = words,
+                clips = clips,
+                preferencesSnapshot = prefsRepo.exportPreferencesSnapshot()
+            )
             result.fold(
                 onSuccess = {
-                    prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
-                    Result.success()
+                    val additional = cloudRepo.syncAdditionalPersonalData(
+                        bigrams = if (prefs.syncPredictionsBackup) localRepo.getAllBigramsOnce() else emptyList(),
+                        emojiAffinities = if (prefs.syncPredictionsBackup) localRepo.getAllEmojiAffinities() else emptyList(),
+                        shortcuts = if (prefs.syncPinnedAndShortcutsBackup) localRepo.getAllTextShortcuts() else emptyList()
+                    )
+                    if (additional.isFailure) {
+                        Result.retry()
+                    } else {
+                        prefsRepo.setLastBackupTimestamp(System.currentTimeMillis())
+                        Result.success()
+                    }
                 },
                 onFailure = { Result.retry() }
             )
