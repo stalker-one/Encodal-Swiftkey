@@ -195,6 +195,13 @@ class EncodalImeService :
                     predictionEngine.setBlockedWords(prefs.blockedPredictionWords)
                 }
                 val clipboardItems by localRepo.clipboardItems.collectAsStateWithLifecycle(initialValue = emptyList())
+                val displayClipboardItems = remember(clipboardItems, prefs.clipboardSortOrder) {
+                    when (prefs.clipboardSortOrder) {
+                        "oldest" -> clipboardItems.sortedWith(compareBy<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenBy { it.id })
+                        "pinned" -> clipboardItems.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.isPinned }.thenByDescending { it.createdAt }.thenByDescending { it.id })
+                        else -> clipboardItems.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenByDescending { it.id })
+                    }
+                }
                 val topEmojis by localRepo.topLearnedEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
                 val aiCreations by localRepo.aiCreations.collectAsStateWithLifecycle(initialValue = emptyList())
                 val rows = remember(prefs.currentLanguageCode, prefs.keyRowPreset) {
@@ -208,7 +215,7 @@ class EncodalImeService :
                         prefs = prefs,
                         predictions = predictionsState,
                         currentEditorText = currentEditorPreview,
-                        clipboardItems = clipboardItems,
+                        clipboardItems = displayClipboardItems,
                         topLearnedEmojis = topEmojis,
                         copilotOutput = copilotOutput,
                         copilotLoading = copilotLoading,

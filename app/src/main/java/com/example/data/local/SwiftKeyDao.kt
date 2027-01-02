@@ -84,7 +84,7 @@ interface SwiftKeyDao {
     @Query("SELECT * FROM clipboard_items WHERE id = :id LIMIT 1")
     suspend fun getClipboardItemById(id: Long): ClipboardItemEntity?
 
-    @Query("SELECT * FROM clipboard_items WHERE text = :text LIMIT 1")
+    @Query("SELECT * FROM clipboard_items WHERE lower(trim(text)) = lower(trim(:text)) ORDER BY createdAt DESC, id DESC LIMIT 1")
     suspend fun getClipboardItemByText(text: String): ClipboardItemEntity?
 
     @Query("SELECT * FROM clipboard_items WHERE isPinned = 1 ORDER BY createdAt DESC, id DESC")

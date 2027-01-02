@@ -146,14 +146,20 @@ object SystemClipboardMonitor {
         activeCopiedText: String?,
         nowMs: Long = System.currentTimeMillis(),
         maxCount: Int = 3,
-        maxAgeMs: Long = RECENT_SNIPPET_WINDOW_MS
+        maxAgeMs: Long = RECENT_SNIPPET_WINDOW_MS,
+        sortOrder: String = "newest"
     ): List<String> {
         if (maxCount <= 0 || items.isEmpty()) return emptyList()
         val activeNormalized = activeCopiedText?.trim()?.lowercase()
         val cutoff = nowMs - maxAgeMs
         val seen = LinkedHashSet<String>()
         val result = mutableListOf<String>()
-        for (item in items.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenByDescending { it.id })) {
+        val orderedItems = when (sortOrder) {
+            "oldest" -> items.sortedWith(compareBy<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenBy { it.id })
+            "pinned" -> items.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.isPinned }.thenByDescending { it.createdAt }.thenByDescending { it.id })
+            else -> items.sortedWith(compareByDescending<com.example.data.local.ClipboardItemEntity> { it.createdAt }.thenByDescending { it.id })
+        }
+        for (item in orderedItems) {
             if (item.isPinned) continue
             if (item.createdAt < cutoff) continue
             val clean = sanitizeCopiedCandidate(item.text) ?: continue

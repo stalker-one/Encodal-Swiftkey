@@ -688,7 +688,8 @@ fun SwiftKeyKeyboardSurface(
                             if (prefs.incognitoMode || isSensitiveField) emptyList()
                             else com.example.ime.SystemClipboardMonitor.selectRecentClipboardSnippets(
                                 items = clipboardItems,
-                                activeCopiedText = recentCopiedText
+                                activeCopiedText = recentCopiedText,
+                                sortOrder = prefs.clipboardSortOrder
                             )
                         },
                         liveTranslateEnabled = liveTranslateBarEnabled,
