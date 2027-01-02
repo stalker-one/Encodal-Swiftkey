@@ -466,6 +466,8 @@ class KeyboardFeaturesRobolectricTest {
         com.example.ai.configureAppCheck(context, intent)
 
         val diag = com.example.ai.getAppCheckDiagnostics(context)
+        // Pull request builds have no google-services.json, so there is no Firebase app to check.
+        org.junit.Assume.assumeTrue(com.google.firebase.FirebaseApp.getApps(context).isNotEmpty())
         assertTrue(diag.isDebugBuild)
         assertEquals("Auto Debug Active", diag.modeLabel)
         assertTrue(diag.isConfigured)
