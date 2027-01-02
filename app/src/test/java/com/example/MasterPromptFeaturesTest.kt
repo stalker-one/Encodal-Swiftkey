@@ -420,6 +420,17 @@ class MasterPromptFeaturesTest {
             maxCount = 3
         )
         assertEquals(listOf("Newest snippet", "Second snippet"), snippets)
+
+        val extendedRetention = com.example.ime.SystemClipboardMonitor.selectRecentClipboardSnippets(
+            items = listOf(
+                ClipboardItemEntity(id = 7, text = "Yesterday saved clip", createdAt = now - (30L * 3_600_000L))
+            ),
+            activeCopiedText = null,
+            nowMs = now,
+            maxCount = 3,
+            maxAgeMs = 168L * 3_600_000L
+        )
+        assertEquals(listOf("Yesterday saved clip"), extendedRetention)
     }
 
     @Test

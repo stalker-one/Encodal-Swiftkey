@@ -689,6 +689,8 @@ fun SwiftKeyKeyboardSurface(
                             else com.example.ime.SystemClipboardMonitor.selectRecentClipboardSnippets(
                                 items = clipboardItems,
                                 activeCopiedText = recentCopiedText,
+                                maxAgeMs = if (prefs.clipboardRetentionHours < 0) Long.MAX_VALUE
+                                    else prefs.clipboardRetentionHours.toLong() * 3_600_000L,
                                 sortOrder = prefs.clipboardSortOrder
                             )
                         },
