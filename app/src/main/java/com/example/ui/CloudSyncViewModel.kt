@@ -135,13 +135,21 @@ class CloudSyncViewModel(
 
     fun restoreCloudToLocal() {
         viewModelScope.launch {
-            val current = (syncState.value as? CloudUiState.Success)?.data
-            if (current == null) {
-                _syncMessage.value = "No cloud snapshot loaded yet."
-                return@launch
-            }
             _isSyncing.value = true
+            _syncMessage.value = null
+            _syncProgressLabel.value = "Loading cloud backup..."
             try {
+                // Wait for account-scoped Firestore streams after sign-in; don't fail
+                // simply because the first snapshot has not arrived yet.
+                val loadedState = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                    syncState.first { it is CloudUiState.Success }
+                }
+                val current = (loadedState as? CloudUiState.Success)?.data
+                if (current == null) {
+                    _syncMessage.value = "Cloud restore could not load a snapshot. Check your connection and try again."
+                    return@launch
+                }
+                _syncProgressLabel.value = "Restoring settings and personal data..."
                 current.profile?.let { profile ->
                     prefsRepo.setTheme(profile.activeThemeId)
                     prefsRepo.setHeightScale(profile.heightScale.toFloat())
@@ -168,6 +176,7 @@ class CloudSyncViewModel(
             } catch (e: Exception) {
                 _syncMessage.value = e.localizedMessage ?: "Restore failed."
             } finally {
+                _syncProgressLabel.value = null
                 _isSyncing.value = false
             }
         }

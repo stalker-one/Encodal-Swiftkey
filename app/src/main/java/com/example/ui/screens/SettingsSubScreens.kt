@@ -332,8 +332,7 @@ internal fun TypingSettingsSubScreen(
                 },
                 onDeleteWord = viewModel::deleteLearnedWord,
                 onResetAll = {
-                    viewModel.clearPersonalDictionary()
-                    onShowSnackbar("Cleared learned dictionary")
+                    showClearTypingDialog = true
                 }
             )
 
@@ -604,6 +603,18 @@ internal fun RichInputSubScreen(
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
+    val context = LocalContext.current
+    var showResetDictionaryDialog by remember { mutableStateOf(false) }
+    val resetDictionaryAuthLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.clearPersonalDictionary()
+            onShowSnackbar("Cleared local typing data")
+        } else {
+            onShowSnackbar("Authentication cancelled. Typing data was not deleted.")
+        }
+    }
 
     SettingsBackdropContainer {
         Column(
@@ -628,8 +639,7 @@ internal fun RichInputSubScreen(
                 },
                 onDeleteWord = viewModel::deleteLearnedWord,
                 onResetAll = {
-                    viewModel.clearPersonalDictionary()
-                    onShowSnackbar("Cleared learned dictionary")
+                    showResetDictionaryDialog = true
                 }
             )
 
@@ -701,6 +711,28 @@ internal fun RichInputSubScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showResetDictionaryDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDictionaryDialog = false },
+            title = { Text("Clear learned dictionary?") },
+            text = { Text("This permanently removes locally learned vocabulary and typing patterns. Your data will remain untouched unless you confirm and authenticate.") },
+            dismissButton = {
+                TextButton(onClick = { showResetDictionaryDialog = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showResetDictionaryDialog = false
+                        resetDictionaryAuthLauncher.launch(
+                            Intent(context, com.example.security.ClipboardSecurityActivity::class.java)
+                        )
+                    }
+                ) { Text("Continue") }
+            }
+        )
     }
 }
 

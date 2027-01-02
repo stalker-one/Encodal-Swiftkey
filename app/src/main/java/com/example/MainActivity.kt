@@ -338,6 +338,14 @@ private fun EncodalSwiftKeyApp(
         }
     }
 
+    // Restore the account snapshot once when this signed-in app instance is created.
+    // The ViewModel waits for Firestore's first account-scoped snapshot before applying it.
+    LaunchedEffect(currentUser?.uid, cloudSyncViewModel) {
+        if (currentUser != null && cloudSyncViewModel != null) {
+            cloudSyncViewModel.restoreCloudToLocal()
+        }
+    }
+
     val accountLabel = currentUser?.email?.takeIf { it.isNotBlank() }
         ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
         ?: "Guest"

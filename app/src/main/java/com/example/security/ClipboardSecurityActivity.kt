@@ -40,8 +40,8 @@ class ClipboardSecurityActivity : FragmentActivity() {
                     }
                 })
             val builder = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Confirm clipboard deletion")
-                .setSubtitle("Authenticate to delete clipboard data")
+                .setTitle("Confirm data deletion")
+                .setSubtitle("Authenticate before deleting personal typing data")
                 .setAllowedAuthenticators(authenticators)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) builder.setNegativeButtonText("Cancel")
             prompt.authenticate(builder.build())
@@ -53,7 +53,7 @@ class ClipboardSecurityActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
             val credentialIntent: Intent? = keyguard?.createConfirmDeviceCredentialIntent(
-                "Confirm clipboard deletion", "Authenticate to delete clipboard data"
+                "Confirm data deletion", "Authenticate before deleting personal typing data"
             )
             if (keyguard?.isDeviceSecure == true && credentialIntent != null) {
                 @Suppress("DEPRECATION")
