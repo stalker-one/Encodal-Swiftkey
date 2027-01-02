@@ -1,5 +1,6 @@
 package com.example.security
 
+import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -9,72 +10,93 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.example.data.local.SwiftKeyLocalRepository
+import kotlinx.coroutines.launch
 
-/** Authentication gate for destructive clipboard-history actions. */
+/**
+ * Authentication gate for destructive data actions. Callers show their own confirmation
+ * first, except [clearUnpinnedIntent], which the keyboard uses and which confirms here.
+ */
 class ClipboardSecurityActivity : FragmentActivity() {
+    private val clearsUnpinned: Boolean
+        get() = intent?.action == ACTION_CLEAR_UNPINNED
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        authenticate()
+        if (!clearsUnpinned) {
+            authenticate()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clear unpinned clips?")
+            .setMessage("This removes all unpinned clipboard items on this device. Pinned clips are kept.")
+            .setPositiveButton("Clear") { _, _ -> authenticate() }
+            .setNegativeButton("Cancel") { _, _ -> cancel() }
+            .setOnCancelListener { cancel() }
+            .show()
     }
 
     private fun authenticate() {
-        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        } else {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        // No screen lock: there is nothing to verify against, so confirmation is the guard.
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard?.isDeviceSecure != true) {
+            approve()
+            return
         }
-        if (BiometricManager.from(this).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS) {
-            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        setResult(RESULT_OK)
-                        finish()
-                    }
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        setResult(RESULT_CANCELED)
-                        finish()
-                    }
-                    override fun onAuthenticationFailed() {
-                        // Leave the system prompt open; failed attempts never authorize deletion.
-                    }
-                })
-            val builder = BiometricPrompt.PromptInfo.Builder()
+        // STRONG | DEVICE_CREDENTIAL is unsupported below Android 11; WEAK is supported.
+        val strength = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        }
+        val authenticators = strength or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            cancel()
+            return
+        }
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    approve()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    cancel()
+                }
+            })
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Confirm data deletion")
                 .setSubtitle("Authenticate before deleting personal typing data")
                 .setAllowedAuthenticators(authenticators)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) builder.setNegativeButtonText("Cancel")
-            prompt.authenticate(builder.build())
-            return
-        }
-
-        // Android 7–10: when no biometric is enrolled, fall back to the OS lock-screen
-        // credential. The app never reads or stores the device PIN/password.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            val credentialIntent: Intent? = keyguard?.createConfirmDeviceCredentialIntent(
-                "Confirm data deletion", "Authenticate before deleting personal typing data"
-            )
-            if (keyguard?.isDeviceSecure == true && credentialIntent != null) {
-                @Suppress("DEPRECATION")
-                startActivityForResult(credentialIntent, REQUEST_DEVICE_CREDENTIAL)
-                return
-            }
-        }
-        setResult(RESULT_CANCELED)
-        finish()
+                .build()
+        )
     }
 
-    @Deprecated("Used for Android versions before 11 to confirm the system device credential")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_DEVICE_CREDENTIAL) {
-            setResult(if (resultCode == RESULT_OK) RESULT_OK else RESULT_CANCELED)
+    private fun approve() {
+        setResult(RESULT_OK)
+        if (!clearsUnpinned) {
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            SwiftKeyLocalRepository(applicationContext).clearUnpinnedClipboard()
             finish()
         }
     }
 
+    private fun cancel() {
+        setResult(RESULT_CANCELED)
+        finish()
+    }
+
     companion object {
-        private const val REQUEST_DEVICE_CREDENTIAL = 4817
+        private const val ACTION_CLEAR_UNPINNED = "com.example.security.CLEAR_UNPINNED"
+
+        fun clearUnpinnedIntent(context: Context): Intent =
+            Intent(context, ClipboardSecurityActivity::class.java)
+                .setAction(ACTION_CLEAR_UNPINNED)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

@@ -153,12 +153,14 @@ internal fun AccountAndSyncSubScreen(
         val action = cloudDeleteAction
         cloudDeleteAction = null
         if (result.resultCode == Activity.RESULT_OK) action?.invoke()
-        else onShowSnackbar("Authentication cancelled. Cloud data was not deleted.")
+        else onShowSnackbar("Authentication cancelled. Nothing was deleted.")
     }
     fun authenticateCloudDelete(action: () -> Unit) {
         cloudDeleteAction = action
         cloudDeleteAuthLauncher.launch(Intent(context, com.example.security.ClipboardSecurityActivity::class.java))
     }
+    // Title, explanation and action of a local deletion awaiting confirmation.
+    var pendingLocalDelete by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
     val diagnostics = remember(context, diagnosticsTick) {
         getAppCheckDiagnostics(context)
     }
@@ -227,6 +229,24 @@ internal fun AccountAndSyncSubScreen(
         )
     }
 
+    pendingLocalDelete?.let { (title, explanation, action) ->
+        AlertDialog(
+            onDismissRequest = { pendingLocalDelete = null },
+            title = { Text(title) },
+            text = { Text(explanation) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingLocalDelete = null
+                        authenticateCloudDelete(action)
+                    },
+                    modifier = Modifier.testTag("manage_data_confirm_btn")
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingLocalDelete = null }) { Text("Cancel") } }
+        )
+    }
+
     if (showManageDataDialog) {
         AlertDialog(
             onDismissRequest = { showManageDataDialog = false },
@@ -247,8 +267,12 @@ internal fun AccountAndSyncSubScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     OutlinedButton(
                         onClick = {
-                            onClearUnpinnedClips()
                             showManageDataDialog = false
+                            pendingLocalDelete = Triple(
+                                "Clear unpinned clipboard?",
+                                "All unpinned clips on this device are removed. Pinned clips are kept.",
+                                onClearUnpinnedClips
+                            )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -260,8 +284,12 @@ internal fun AccountAndSyncSubScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            onClearLocalDictionary()
                             showManageDataDialog = false
+                            pendingLocalDelete = Triple(
+                                "Clear personal dictionary?",
+                                "Learned words and word pairs on this device are removed. Words already saved in your cloud backup can sync back while you are signed in.",
+                                onClearLocalDictionary
+                            )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
