@@ -29,10 +29,8 @@ class CloudBackupWorker(
             // Expire old unpinned clips even if the user has not opened the keyboard recently.
             localRepo.pruneExpiredUnpinnedClipboard(prefs.clipboardRetentionHours)
 
-            if (FirebaseAuth.getInstance().currentUser == null) {
-                // A later periodic run will back up automatically after the user signs in.
-                return Result.success()
-            }
+            // A later periodic run will back up automatically after the user signs in.
+            val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return Result.success()
 
             val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE)
                 as? ConnectivityManager
@@ -44,6 +42,12 @@ class CloudBackupWorker(
                 return Result.retry()
             }
 
+            val cloudRepo = SwiftKeyCloudRepository(applicationContext)
+            if (CloudRestorer(cloudRepo, localRepo, prefsRepo).ensureLinked(uid).isFailure) {
+                return Result.retry()
+            }
+            val restoredPrefs = prefsRepo.preferences.first()
+
             val words = if (prefs.syncPredictionsBackup) localRepo.getAllLearnedWordsOnce() else emptyList()
             val allClips = localRepo.getAllClipboardItemsOnce()
             val clips = when {
@@ -53,9 +57,8 @@ class CloudBackupWorker(
                 else -> emptyList()
             }
 
-            val cloudRepo = SwiftKeyCloudRepository(applicationContext)
             val result = cloudRepo.syncAllBatch(
-                prefs = prefs,
+                prefs = restoredPrefs,
                 words = words,
                 clips = clips,
                 preferencesSnapshot = prefsRepo.exportPreferencesSnapshot()

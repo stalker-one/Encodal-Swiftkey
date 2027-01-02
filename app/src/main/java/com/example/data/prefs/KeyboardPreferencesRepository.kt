@@ -13,9 +13,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.swiftKeyDataStore: DataStore<Preferences> by preferencesDataStore(name = "encodal_swiftkey_prefs")
+
+private const val CLOUD_LINKED_UID = "cloud_linked_uid"
+private val DEVICE_ONLY_KEYS = setOf("custom_photo_uri", CLOUD_LINKED_UID)
 
 enum class KeyboardLayoutMode(val label: String, val description: String) {
     STANDARD("Full QWERTY", "Classic edge-to-edge layout"),
@@ -242,10 +246,20 @@ class KeyboardPreferencesRepository(private val context: Context) {
      * Device-local custom-photo URIs are deliberately excluded because they may not
      * be readable on another device.
      */
+    /** Account whose backup this install has already restored. */
+    suspend fun cloudLinkedUid(): String =
+        context.swiftKeyDataStore.data.first()[stringPreferencesKey(CLOUD_LINKED_UID)].orEmpty()
+
+    suspend fun setCloudLinkedUid(uid: String) {
+        context.swiftKeyDataStore.edit { it[stringPreferencesKey(CLOUD_LINKED_UID)] = uid }
+    }
+
     suspend fun exportPreferencesSnapshot(): String {
         val json = JSONObject()
         context.swiftKeyDataStore.data.first().asMap().forEach { (key, value) ->
-            if (key.name != "custom_photo_uri") json.put(key.name, value)
+            if (key.name in DEVICE_ONLY_KEYS) return@forEach
+            // JSONObject stores a raw Set as its toString(), which cannot be restored.
+            json.put(key.name, if (value is Set<*>) JSONArray(value.toList()) else value)
         }
         return json.toString()
     }
@@ -266,9 +280,15 @@ class KeyboardPreferencesRepository(private val context: Context) {
         }
         context.swiftKeyDataStore.edit { current ->
             knownKeys.forEach { (name, key, genericType) ->
-                if (!json.has(name) || json.isNull(name)) return@forEach
+                if (name in DEVICE_ONLY_KEYS || !json.has(name) || json.isNull(name)) return@forEach
                 runCatching {
                     when {
+                        // Check Set first: Set<String> also contains "java.lang.String".
+                        genericType.contains("java.util.Set") -> {
+                            val array = json.getJSONArray(name)
+                            current[key as Preferences.Key<Set<String>>] =
+                                (0 until array.length()).map { array.getString(it) }.toSet()
+                        }
                         genericType.contains("java.lang.String") ->
                             current[key as Preferences.Key<String>] = json.getString(name)
                         genericType.contains("java.lang.Boolean") ->

@@ -8,6 +8,8 @@ import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -220,6 +222,7 @@ data class KeyboardCallbacks(
     val onToggleClipboardPin: (ClipboardItemEntity) -> Unit,
     val onDeleteClipboard: (ClipboardItemEntity) -> Unit,
     val onClearUnpinnedClipboard: () -> Unit,
+    val onRestoreClipboard: (ClipboardItemEntity) -> Unit = {},
     val onAddClipboardClip: (String) -> Unit = {},
     val onOpenClipboardSettings: () -> Unit = {},
     val onOpenAiStudio: () -> Unit = {},
@@ -728,7 +731,12 @@ fun SwiftKeyKeyboardSurface(
                         },
                         onQuickPasteClipboard = { clipText ->
                             triggerFeedback()
-                            callbacks.onPasteClipboard(clipText)
+                            // Like SwiftKey, leave a space so the next word does not join the pasted text.
+                            val isPlainText = com.example.ime.SystemClipboardMonitor.classifyClip(clipText) ==
+                                com.example.ime.ClipboardSnippetKind.TEXT
+                            callbacks.onPasteClipboard(
+                                if (isPlainText && clipText.lastOrNull()?.isWhitespace() == false) "$clipText " else clipText
+                            )
                         },
                         onDisableIncognito = { callbacks.onToggleIncognito() },
                         onAddCustomWord = { word ->
@@ -928,6 +936,7 @@ fun SwiftKeyKeyboardSurface(
                             onDeleteItem = callbacks.onDeleteClipboard,
                             onAddClip = callbacks.onAddClipboardClip,
                             onClearUnpinned = callbacks.onClearUnpinnedClipboard,
+                            onRestoreItem = callbacks.onRestoreClipboard,
                             onOpenClipboardSettings = callbacks.onOpenClipboardSettings,
                             onClose = { activePanel = KeyboardInlinePanel.NONE }
                         )
@@ -2494,110 +2503,6 @@ private fun SwiftKeyTopBar(
             }
         }
 
-        // Inline Grammar Suggestion & Undo Strip (on-device, non-destructive)
-        AnimatedVisibility(visible = grammarSuggestion != null || canUndoGrammar) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(theme.specialKeyBg)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                    .testTag("kb_grammar_strip")
-            ) {
-                if (grammarSuggestion != null) {
-                    Icon(
-                        imageVector = Icons.Default.AutoFixHigh,
-                        contentDescription = "Grammar suggestion",
-                        tint = theme.accent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${grammarSuggestion.reason}: \"${grammarSuggestion.original}\" → \"${grammarSuggestion.replacement}\"",
-                        color = theme.keyText.copy(alpha = 0.9f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "Apply",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(theme.accent)
-                            .clickable { onApplyGrammarSuggestion(grammarSuggestion) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                            .testTag("kb_grammar_apply_chip")
-                    )
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Dismiss grammar suggestion",
-                        tint = theme.keyText.copy(alpha = 0.68f),
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .clickable { onDismissGrammarSuggestion(grammarSuggestion) }
-                            .testTag("kb_grammar_dismiss_btn")
-                    )
-                } else if (canUndoGrammar) {
-                    Text(
-                        text = "Grammar fix applied",
-                        color = theme.keyText.copy(alpha = 0.8f),
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "Undo",
-                        color = theme.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(theme.accent.copy(alpha = 0.14f))
-                            .clickable(onClick = onUndoGrammarSuggestion)
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                            .testTag("kb_grammar_undo_chip")
-                    )
-                }
-            }
-        }
-
-        // Inline Spelling Candidates Strip
-        AnimatedVisibility(visible = spellingCandidates.isNotEmpty() && grammarSuggestion == null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(theme.barBg)
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .testTag("kb_spelling_strip")
-            ) {
-                Text(
-                    text = "Did you mean:",
-                    color = theme.keyText.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp
-                )
-                spellingCandidates.forEach { candidate ->
-                    Text(
-                        text = candidate,
-                        color = theme.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(theme.accent.copy(alpha = 0.12f))
-                            .clickable { onPredictionClick(candidate) }
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-
         // Row 1: Predictions Strip (Chevron | Left | Center/QuickPaste | Right | EmojiHint | [+])
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2865,8 +2770,123 @@ private fun SwiftKeyTopBar(
             }
         }
 
+        // Suggestions take the toolbar's slot, at the same height, so the keys never move.
+        val toolbarHeight = if (isCompactHeight) 34.dp else 40.dp
+        val showGrammarStrip = grammarSuggestion != null || canUndoGrammar
+        val showSpellingStrip = spellingCandidates.isNotEmpty() && grammarSuggestion == null && !showGrammarStrip
+
+        // Inline Grammar Suggestion & Undo Strip (on-device, non-destructive)
+        if (showGrammarStrip) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.specialKeyBg)
+                    .height(toolbarHeight)
+                    .padding(horizontal = 10.dp)
+                    .testTag("kb_grammar_strip")
+            ) {
+                if (grammarSuggestion != null) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = "Grammar suggestion",
+                        tint = theme.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "${grammarSuggestion.reason}: \"${grammarSuggestion.original}\" → \"${grammarSuggestion.replacement}\"",
+                        color = theme.keyText.copy(alpha = 0.9f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Apply",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent)
+                            .clickable { onApplyGrammarSuggestion(grammarSuggestion) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("kb_grammar_apply_chip")
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss grammar suggestion",
+                        tint = theme.keyText.copy(alpha = 0.68f),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .clickable { onDismissGrammarSuggestion(grammarSuggestion) }
+                            .testTag("kb_grammar_dismiss_btn")
+                    )
+                } else if (canUndoGrammar) {
+                    Text(
+                        text = "Grammar fix applied",
+                        color = theme.keyText.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Undo",
+                        color = theme.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent.copy(alpha = 0.14f))
+                            .clickable(onClick = onUndoGrammarSuggestion)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("kb_grammar_undo_chip")
+                    )
+                }
+            }
+        }
+
+        // Inline Spelling Candidates Strip
+        if (showSpellingStrip) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.barBg)
+                    .height(toolbarHeight)
+                    .padding(horizontal = 10.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("kb_spelling_strip")
+            ) {
+                Text(
+                    text = "Did you mean:",
+                    color = theme.keyText.copy(alpha = 0.65f),
+                    fontSize = 10.5.sp
+                )
+                spellingCandidates.forEach { candidate ->
+                    Text(
+                        text = candidate,
+                        color = theme.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(theme.accent.copy(alpha = 0.12f))
+                            .clickable { onPredictionClick(candidate) }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
         // Row 2: Auto-Adjusting SwiftKey Quick Toolbar (Pencil, Translate, Emoji, etc. evenly fit width)
-        AnimatedVisibility(visible = showToolbar) {
+        AnimatedVisibility(
+            visible = showToolbar && !showGrammarStrip && !showSpellingStrip,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None
+        ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -405,13 +405,13 @@ fun AppUpdateModal(
                                     ) {
                                         Column(modifier = Modifier.padding(10.dp)) {
                                             Text(
-                                                text = "Release Notes (${release.title})",
+                                                text = "What's New in ${release.tagName}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                text = release.whatsNewBody,
+                                                text = GitHubReleaseUpdater.cleanReleaseNotes(release.whatsNewBody),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
@@ -731,48 +731,6 @@ fun AppUpdateModal(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // Show release notes from the latest GitHub release, not a stale
-                    // hard-coded changelog for a different installed version.
-                    Text(
-                        text = "What's New",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    when (val state = updateState) {
-                        is UpdateCheckUiState.Available -> {
-                            Text(
-                                text = "${state.release.title} • ${state.release.tagName}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = state.release.whatsNewBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        is UpdateCheckUiState.Checking -> {
-                            Text(
-                                text = "Loading the latest release notes…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        is UpdateCheckUiState.Error -> {
-                            Text(
-                                text = "Latest release notes are temporarily unavailable. Check again shortly.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        UpdateCheckUiState.Idle -> {
-                            Text(
-                                text = "Check for updates to load the latest release notes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
 

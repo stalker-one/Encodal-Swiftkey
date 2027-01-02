@@ -99,6 +99,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1020,12 +1021,20 @@ fun ClipboardInlinePanel(
     onDeleteItem: (ClipboardItemEntity) -> Unit,
     onAddClip: (String) -> Unit = {},
     onClearUnpinned: () -> Unit,
+    onRestoreItem: (ClipboardItemEntity) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
     onClose: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showAddInput by remember { mutableStateOf(false) }
     var newClipDraft by remember { mutableStateOf("") }
+    var lastDeleted by remember { mutableStateOf<ClipboardItemEntity?>(null) }
+    LaunchedEffect(lastDeleted) {
+        if (lastDeleted != null) {
+            kotlinx.coroutines.delay(5_000L)
+            lastDeleted = null
+        }
+    }
 
     val visibleItems = remember(items, searchQuery) {
         val q = searchQuery.trim()
@@ -1140,6 +1149,27 @@ fun ClipboardInlinePanel(
 
         Spacer(Modifier.height(6.dp))
 
+        lastDeleted?.let { deleted ->
+            Text(
+                text = "Undo delete",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(theme.accent)
+                    .clickable {
+                        onRestoreItem(deleted)
+                        lastDeleted = null
+                    }
+                    .padding(vertical = 7.dp)
+                    .testTag("kb_clip_undo_delete")
+            )
+        }
+
         if (visibleItems.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
@@ -1162,7 +1192,10 @@ fun ClipboardInlinePanel(
                         theme = theme,
                         onPaste = { onPasteItem(clip.text) },
                         onTogglePin = { onTogglePin(clip) },
-                        onDelete = { onDeleteItem(clip) }
+                        onDelete = {
+                            lastDeleted = clip
+                            onDeleteItem(clip)
+                        }
                     )
                 }
             }

@@ -264,6 +264,12 @@ class SwiftKeyLocalRepository(
         dao.deleteClipboardItem(id)
     }
 
+    /** Undo for a single deleted clip; keeps its original time and pin state. */
+    suspend fun restoreClipboardItem(clip: ClipboardItemEntity) = withContext(Dispatchers.IO) {
+        dao.insertClipboardItem(clip)
+        Unit
+    }
+
     suspend fun clearUnpinnedClipboard() = withContext(Dispatchers.IO) {
         dao.clearUnpinnedClipboard()
     }

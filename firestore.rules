@@ -131,7 +131,9 @@ service cloud.firestore {
     // Account-owned learned prediction transitions. Data is scoped below the
     // authenticated user's document; document IDs are deterministic hashes.
     match /users/{userId}/learned_bigrams/{itemId} {
-      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      // A list query has no single document ID, so it must not depend on itemId.
+      allow list: if isOwner(userId);
       allow create: if isOwner(userId) && isValidId(itemId) &&
         incoming().keys().hasAll(['prevWordLower', 'nextWord', 'languageCode', 'count', 'updatedAt']) &&
         incoming().keys().hasOnly(['prevWordLower', 'nextWord', 'languageCode', 'count', 'updatedAt']) &&
@@ -151,7 +153,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/emoji_affinities/{itemId} {
-      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      // A list query has no single document ID, so it must not depend on itemId.
+      allow list: if isOwner(userId);
       allow create, update: if isOwner(userId) && isValidId(itemId) &&
         incoming().keys().hasAll(['triggerWordLower', 'emoji', 'count', 'updatedAt']) &&
         incoming().keys().hasOnly(['triggerWordLower', 'emoji', 'count', 'updatedAt']) &&
@@ -163,7 +167,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/text_shortcuts/{itemId} {
-      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+      // A list query has no single document ID, so it must not depend on itemId.
+      allow list: if isOwner(userId);
       allow create, update: if isOwner(userId) && isValidId(itemId) &&
         incoming().keys().hasAll(['trigger', 'triggerLower', 'expandedText', 'updatedAt']) &&
         incoming().keys().hasOnly(['trigger', 'triggerLower', 'expandedText', 'updatedAt']) &&

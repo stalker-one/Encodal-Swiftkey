@@ -656,7 +656,10 @@ fun HomeScreen(
                 onPasteClipboard = viewModel::pasteToSandbox,
                 onToggleClipboardPin = viewModel::toggleClipboardPin,
                 onDeleteClipboard = viewModel::deleteClipboardItem,
-                onClearUnpinnedClipboard = viewModel::clearUnpinnedClipboard,
+                onClearUnpinnedClipboard = {
+                    context.startActivity(com.example.security.ClipboardSecurityActivity.clearUnpinnedIntent(context))
+                },
+                onRestoreClipboard = viewModel::restoreClipboardItem,
                 onAddClipboardClip = { clipText ->
                     viewModel.saveCustomClipboardClip(clipText)
                     onShowSnackbar("Clip saved")
