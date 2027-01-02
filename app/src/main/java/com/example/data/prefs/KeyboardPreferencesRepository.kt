@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.swiftKeyDataStore: DataStore<Preferences> by preferencesDataStore(name = "encodal_swiftkey_prefs")
 
@@ -231,6 +233,56 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val AUTO_CHECK_UPDATES_ENABLED = booleanPreferencesKey("auto_check_updates_enabled")
         val UPDATE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("update_notifications_enabled")
         val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
+    }
+
+
+    /**
+     * Exports the actual DataStore key/value state so future preference keys can be
+     * included without maintaining a second, manually curated settings list.
+     * Device-local custom-photo URIs are deliberately excluded because they may not
+     * be readable on another device.
+     */
+    suspend fun exportPreferencesSnapshot(): String {
+        val json = JSONObject()
+        context.swiftKeyDataStore.data.first().asMap().forEach { (key, value) ->
+            if (key.name != "custom_photo_uri") json.put(key.name, value)
+        }
+        return json.toString()
+    }
+
+    /**
+     * Restores only preference keys known to this app version. Unknown/newer cloud
+     * keys are ignored, and type checks prevent malformed snapshots corrupting settings.
+     */
+    suspend fun restorePreferencesSnapshot(snapshot: String) {
+        if (snapshot.isBlank()) return
+        val json = runCatching { JSONObject(snapshot) }.getOrNull() ?: return
+        val knownKeys = Keys::class.java.declaredFields.mapNotNull { field ->
+            runCatching {
+                field.isAccessible = true
+                val key = field.get(Keys) as? Preferences.Key<*> ?: return@runCatching null
+                Triple(key.name, key, field.genericType.typeName)
+            }.getOrNull()
+        }
+        context.swiftKeyDataStore.edit { current ->
+            knownKeys.forEach { (name, key, genericType) ->
+                if (!json.has(name) || json.isNull(name)) return@forEach
+                runCatching {
+                    when {
+                        genericType.contains("java.lang.String") ->
+                            current[key as Preferences.Key<String>] = json.getString(name)
+                        genericType.contains("java.lang.Boolean") ->
+                            current[key as Preferences.Key<Boolean>] = json.getBoolean(name)
+                        genericType.contains("java.lang.Integer") ->
+                            current[key as Preferences.Key<Int>] = json.getInt(name)
+                        genericType.contains("java.lang.Float") ->
+                            current[key as Preferences.Key<Float>] = json.getDouble(name).toFloat()
+                        genericType.contains("java.lang.Long") ->
+                            current[key as Preferences.Key<Long>] = json.getLong(name)
+                    }
+                }
+            }
+        }
     }
 
     val preferences: Flow<KeyboardPreferences> = context.swiftKeyDataStore.data.map { prefs ->

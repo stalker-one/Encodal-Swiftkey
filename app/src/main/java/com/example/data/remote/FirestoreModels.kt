@@ -18,6 +18,7 @@ data class CloudKeyboardProfile(
     val layoutMode: String = "STANDARD",
     val swipeToTypeEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = true,
+    val preferencesSnapshot: String = "",
     val totalWordsTyped: Long = 0L,
     val totalSwipesCompleted: Long = 0L,
     val totalKeystrokesSaved: Long = 0L,

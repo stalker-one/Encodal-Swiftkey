@@ -109,6 +109,7 @@ class CloudSyncViewModel(
                     prefs = prefs,
                     words = localWords,
                     clips = localClips,
+                    preferencesSnapshot = prefsRepo.exportPreferencesSnapshot(),
                     onProgress = { label -> _syncProgressLabel.value = label }
                 )
                 val summary = res.getOrElse { err ->
@@ -156,6 +157,7 @@ class CloudSyncViewModel(
                 }
                 _syncProgressLabel.value = "Restoring settings and personal data..."
                 current.profile?.let { profile ->
+                    prefsRepo.restorePreferencesSnapshot(profile.preferencesSnapshot)
                     prefsRepo.setTheme(profile.activeThemeId)
                     prefsRepo.setHeightScale(profile.heightScale.toFloat())
                     val layout = enumValues<KeyboardLayoutMode>()

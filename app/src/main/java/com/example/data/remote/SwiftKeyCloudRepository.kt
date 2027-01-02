@@ -183,6 +183,7 @@ class SwiftKeyCloudRepository(
         prefs: KeyboardPreferences,
         words: List<LearnedWordEntity>,
         clips: List<ClipboardItemEntity>,
+        preferencesSnapshot: String = "",
         onProgress: (String) -> Unit = {}
     ): Result<SyncBatchSummary> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batch_sync"
@@ -237,6 +238,7 @@ class SwiftKeyCloudRepository(
                             "layoutMode" to safeLayout,
                             "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
                             "autoCorrectEnabled" to prefs.autoCorrectEnabled,
+                            "preferencesSnapshot" to preferencesSnapshot.take(60000),
                             "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
                             "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
                             "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
@@ -255,6 +257,7 @@ class SwiftKeyCloudRepository(
                             "layoutMode" to safeLayout,
                             "swipeToTypeEnabled" to prefs.swipeToTypeEnabled,
                             "autoCorrectEnabled" to prefs.autoCorrectEnabled,
+                            "preferencesSnapshot" to preferencesSnapshot.take(60000),
                             "totalWordsTyped" to prefs.totalWordsTyped.coerceAtLeast(0).toLong(),
                             "totalSwipesCompleted" to prefs.totalSwipesCompleted.coerceAtLeast(0).toLong(),
                             "totalKeystrokesSaved" to prefs.totalKeystrokesSaved.coerceAtLeast(0).toLong(),
