@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -145,6 +147,18 @@ internal fun AccountAndSyncSubScreen(
     val context = LocalContext.current
     var diagnosticsTick by remember { mutableIntStateOf(0) }
     var showManageDataDialog by remember { mutableStateOf(false) }
+    var pendingCloudDelete by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var cloudDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val cloudDeleteAuthLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val action = cloudDeleteAction
+        cloudDeleteAction = null
+        if (result.resultCode == Activity.RESULT_OK) action?.invoke()
+        else onShowSnackbar("Authentication cancelled. Cloud data was not deleted.")
+    }
+    fun authenticateCloudDelete(action: () -> Unit) {
+        cloudDeleteAction = action
+        cloudDeleteAuthLauncher.launch(Intent(context, com.example.security.ClipboardSecurityActivity::class.java))
+    }
     val diagnostics = remember(context, diagnosticsTick) {
         getAppCheckDiagnostics(context)
     }
@@ -194,6 +208,24 @@ internal fun AccountAndSyncSubScreen(
     }
 
     BackHandler(onBack = onBack)
+
+    pendingCloudDelete?.let { (itemId, isWord) ->
+        AlertDialog(
+            onDismissRequest = { pendingCloudDelete = null },
+            title = { Text(if (isWord) "Delete cloud vocabulary item?" else "Delete cloud clipboard item?") },
+            text = { Text("This removes the selected item from your signed-in cloud backup. Confirm, then authenticate with biometrics or your device PIN/password.") },
+            confirmButton = {
+                Button(onClick = {
+                    authenticateCloudDelete {
+                        if (isWord) cloudSyncViewModel?.deleteCloudWord(itemId)
+                        else cloudSyncViewModel?.deleteCloudClip(itemId)
+                        pendingCloudDelete = null
+                    }
+                }) { Text("Authenticate & delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingCloudDelete = null }) { Text("Cancel") } }
+        )
+    }
 
     if (showManageDataDialog) {
         AlertDialog(
@@ -982,7 +1014,7 @@ internal fun AccountAndSyncSubScreen(
                                                         modifier = Modifier.padding(end = 4.dp)
                                                     )
                                                     IconButton(
-                                                        onClick = { cloudSyncViewModel.deleteCloudWord(cw.id) }
+                                                        onClick = { pendingCloudDelete = cw.id to true }
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Default.Delete,
@@ -1062,7 +1094,7 @@ internal fun AccountAndSyncSubScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     IconButton(
-                                                        onClick = { cloudSyncViewModel.deleteCloudClip(cc.id) }
+                                                        onClick = { pendingCloudDelete = cc.id to false }
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Default.Delete,
