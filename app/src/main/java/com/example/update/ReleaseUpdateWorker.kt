@@ -141,7 +141,7 @@ class ReleaseUpdateWorker(
             pendingFlags
         )
 
-        val shortNotes = release.whatsNewBody.lineSequence()
+        val shortNotes = GitHubReleaseUpdater.cleanReleaseNotes(release.whatsNewBody).lineSequence()
             .firstOrNull { it.isNotBlank() }
             ?.take(96)
             ?: "Tap to view release notes and update inside Encodal SwiftKey."

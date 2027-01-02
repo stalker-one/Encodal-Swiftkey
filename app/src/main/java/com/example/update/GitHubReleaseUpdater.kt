@@ -165,6 +165,29 @@ object GitHubReleaseUpdater {
             .create(GitHubReleaseApi::class.java)
     }
 
+    /** Release bodies are Markdown; keep only the change list, as plain text. */
+    fun cleanReleaseNotes(body: String): String {
+        val kept = ArrayList<String>()
+        var skipping = false
+        for (raw in body.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("#")) {
+                val heading = line.trimStart('#').trim()
+                skipping = heading.startsWith("Direct APK Installation", ignoreCase = true)
+                // The modal already titles the section.
+                if (!skipping && !heading.startsWith("What's New", ignoreCase = true)) kept.add(heading)
+                continue
+            }
+            if (skipping || line.startsWith("**Full Changelog**")) continue
+            val bullet = if (line.startsWith("- ") || line.startsWith("* ")) "• " + line.drop(2) else line
+            kept.add(bullet.replace("**", "").replace("`", ""))
+        }
+        return kept.joinToString("\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+            .ifBlank { "No release notes were published for this version." }
+    }
+
     fun parseOwnerRepo(input: String): Pair<String, String>? {
         val cleaned = input.trim()
             .removePrefix("https://github.com/")
