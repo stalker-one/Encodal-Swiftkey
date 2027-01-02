@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +88,18 @@ internal fun ClipboardSettingsSubScreen(
     val clipboardItems by viewModel.clipboardItems.collectAsStateWithLifecycle()
     val textShortcuts by viewModel.textShortcuts.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
+    var clipPendingDelete by remember { mutableStateOf<ClipboardItemEntity?>(null) }
+    var protectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val context = LocalContext.current
+    val securityLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val action = protectedAction
+        protectedAction = null
+        if (result.resultCode == Activity.RESULT_OK) action?.invoke()
+    }
+    fun runProtectedAction(action: () -> Unit) {
+        protectedAction = action
+        securityLauncher.launch(Intent(context, com.example.security.ClipboardSecurityActivity::class.java))
+    }
     var showAddClipDialog by remember { mutableStateOf(false) }
     var showAddShortcutDialog by remember { mutableStateOf(false) }
     var showShortcutsList by remember { mutableStateOf(false) }
@@ -93,10 +110,14 @@ internal fun ClipboardSettingsSubScreen(
     var shortcutTrigger by remember { mutableStateOf("") }
     var shortcutPhrase by remember { mutableStateOf("") }
 
-    val filteredClips = remember(clipboardItems, searchQuery) {
+    val filteredClips = remember(clipboardItems, searchQuery, prefs.clipboardSortOrder) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) clipboardItems
-        else clipboardItems.filter { it.text.contains(q, ignoreCase = true) }
+        val matching = if (q.isEmpty()) clipboardItems else clipboardItems.filter { it.text.contains(q, ignoreCase = true) }
+        when (prefs.clipboardSortOrder) {
+            "oldest" -> matching.sortedWith(compareBy<ClipboardItemEntity> { it.createdAt }.thenBy { it.id })
+            "pinned" -> matching.sortedWith(compareByDescending<ClipboardItemEntity> { it.isPinned }.thenByDescending { it.createdAt }.thenByDescending { it.id })
+            else -> matching.sortedWith(compareByDescending<ClipboardItemEntity> { it.createdAt }.thenByDescending { it.id })
+        }
     }
 
     SettingsBackdropContainer(modifier = Modifier.testTag("settings_clipboard_screen")) {
@@ -395,6 +416,26 @@ internal fun ClipboardSettingsSubScreen(
                             .fillMaxWidth()
                             .testTag("clipboard_search_input")
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Sort order", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val sortLabel = when (prefs.clipboardSortOrder) {
+                            "oldest" -> "Oldest first"
+                            "pinned" -> "Pinned first"
+                            else -> "Newest first"
+                        }
+                        TextButton(onClick = {
+                            val next = when (prefs.clipboardSortOrder) {
+                                "newest" -> "oldest"
+                                "oldest" -> "pinned"
+                                else -> "newest"
+                            }
+                            viewModel.updateClipboardSettings(clipboardSortOrder = next)
+                        }, modifier = Modifier.testTag("clipboard_sort_order_button")) { Text("$sortLabel  ›") }
+                    }
                 }
             }
 
@@ -426,7 +467,7 @@ internal fun ClipboardSettingsSubScreen(
                             onShowSnackbar("Copied clip")
                         },
                         onTogglePin = { viewModel.toggleClipboardPin(clip) },
-                        onDelete = { viewModel.deleteClipboardItem(clip) }
+                        onDelete = { clipPendingDelete = clip }
                     )
                 }
             }
@@ -442,6 +483,19 @@ internal fun ClipboardSettingsSubScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("clipboard_try_keyboard_fab")
+        )
+    }
+
+    clipPendingDelete?.let { clip ->
+        AlertDialog(
+            onDismissRequest = { clipPendingDelete = null },
+            title = { Text("Delete clipboard item?") },
+            text = { Text("Confirm deletion, then authenticate with biometrics or your device PIN/password.") },
+            confirmButton = { Button(onClick = { runProtectedAction {
+                viewModel.deleteClipboardItem(clip)
+                clipPendingDelete = null
+            } }) { Text("Authenticate & delete") } },
+            dismissButton = { TextButton(onClick = { clipPendingDelete = null }) { Text("Cancel") } }
         )
     }
 
@@ -501,11 +555,11 @@ internal fun ClipboardSettingsSubScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
+                    onClick = { runProtectedAction {
                         viewModel.clearUnpinnedClipboard()
                         showClearUnpinnedConfirm = false
                         onShowSnackbar("Cleared unpinned clips")
-                    },
+                    } },
                     modifier = Modifier.testTag("clipboard_clear_unpinned_confirm_btn")
                 ) { Text("Clear") }
             }

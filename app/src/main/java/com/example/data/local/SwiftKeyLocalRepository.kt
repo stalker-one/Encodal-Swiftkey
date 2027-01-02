@@ -27,7 +27,7 @@ class SwiftKeyLocalRepository(
         isSlangOrNickname: Boolean = false
     ) = withContext(Dispatchers.IO) {
         val clean = word.trim()
-        if (clean.length < 2) return@withContext
+        if (clean.isEmpty() || (clean.length < 2 && !clean.all(Char::isDigit))) return@withContext
         val lower = clean.lowercase()
         val existing = dao.getLearnedWord(lower, languageCode)
         if (existing != null) {

@@ -682,7 +682,7 @@ fun SwiftKeyKeyboardSurface(
                         onUndoGrammarSuggestion = callbacks.onUndoGrammarSuggestion,
                         onApplyPendingVoicePolish = callbacks.onApplyPendingVoicePolish,
                         onDismissPendingVoicePolish = callbacks.onDismissPendingVoicePolish,
-                        showLastClipOnPredictionBar = !prefs.incognitoMode && !isSensitiveField,
+                        showLastClipOnPredictionBar = prefs.showLastClipOnPredictionBar && !prefs.incognitoMode && !isSensitiveField,
                         latestClipboardText = recentCopiedText?.takeIf { it.isNotBlank() },
                         recentClipboardSnippets = remember(clipboardItems, recentCopiedText, prefs.incognitoMode, isSensitiveField) {
                             if (prefs.incognitoMode || isSensitiveField) emptyList()

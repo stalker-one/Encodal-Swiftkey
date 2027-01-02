@@ -1047,6 +1047,7 @@ class EncodalImeService :
     private fun commitWordAndLearn(langCode: String, incognito: Boolean = false) {
         val word = currentWordBuffer.toString().trim()
         val canStoreTypedText = word.isNotEmpty() &&
+            latestPrefs.rememberCopiedItems &&
             !incognito &&
             !latestPrefs.incognitoMode &&
             !isSensitiveField &&

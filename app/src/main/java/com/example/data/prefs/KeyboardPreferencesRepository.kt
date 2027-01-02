@@ -88,6 +88,7 @@ data class KeyboardPreferences(
     val rememberCopiedItems: Boolean = true,
     val rememberScreenshots: Boolean = false,
     val clipboardSingleColumn: Boolean = false,
+    val clipboardSortOrder: String = "newest",
     val syncClipboardHistory: Boolean = true,
     val syncPredictionsBackup: Boolean = true,
     val syncPinnedAndShortcutsBackup: Boolean = true,
@@ -210,6 +211,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         val REMEMBER_COPIED_ITEMS = booleanPreferencesKey("remember_copied_items")
         val REMEMBER_SCREENSHOTS = booleanPreferencesKey("remember_screenshots")
         val CLIPBOARD_SINGLE_COLUMN = booleanPreferencesKey("clipboard_single_column")
+        val CLIPBOARD_SORT_ORDER = stringPreferencesKey("clipboard_sort_order")
         val SYNC_CLIPBOARD_HISTORY = booleanPreferencesKey("sync_clipboard_history")
         val SYNC_PREDICTIONS_BACKUP = booleanPreferencesKey("sync_predictions_backup")
         val SYNC_PINNED_AND_SHORTCUTS_BACKUP = booleanPreferencesKey("sync_pinned_and_shortcuts_backup")
@@ -328,6 +330,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             rememberCopiedItems = prefs[Keys.REMEMBER_COPIED_ITEMS] ?: true,
             rememberScreenshots = prefs[Keys.REMEMBER_SCREENSHOTS] ?: false,
             clipboardSingleColumn = prefs[Keys.CLIPBOARD_SINGLE_COLUMN] ?: false,
+            clipboardSortOrder = prefs[Keys.CLIPBOARD_SORT_ORDER]?.takeIf { it in setOf("newest", "oldest", "pinned") } ?: "newest",
             syncClipboardHistory = prefs[Keys.SYNC_CLIPBOARD_HISTORY] ?: true,
             syncPredictionsBackup = prefs[Keys.SYNC_PREDICTIONS_BACKUP] ?: true,
             syncPinnedAndShortcutsBackup = prefs[Keys.SYNC_PINNED_AND_SHORTCUTS_BACKUP] ?: true,
@@ -582,6 +585,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
         rememberCopiedItems: Boolean? = null,
         rememberScreenshots: Boolean? = null,
         clipboardSingleColumn: Boolean? = null,
+        clipboardSortOrder: String? = null,
         syncClipboardHistory: Boolean? = null,
         showLastClipOnPredictionBar: Boolean? = null,
         clipboardRetentionHours: Int? = null
@@ -590,6 +594,7 @@ class KeyboardPreferencesRepository(private val context: Context) {
             rememberCopiedItems?.let { prefs[Keys.REMEMBER_COPIED_ITEMS] = it }
             rememberScreenshots?.let { prefs[Keys.REMEMBER_SCREENSHOTS] = it }
             clipboardSingleColumn?.let { prefs[Keys.CLIPBOARD_SINGLE_COLUMN] = it }
+            clipboardSortOrder?.takeIf { it in setOf("newest", "oldest", "pinned") }?.let { prefs[Keys.CLIPBOARD_SORT_ORDER] = it }
             syncClipboardHistory?.let { prefs[Keys.SYNC_CLIPBOARD_HISTORY] = it }
             showLastClipOnPredictionBar?.let { prefs[Keys.SHOW_LAST_CLIP_ON_PREDICTION_BAR] = it }
             clipboardRetentionHours?.let { hours ->

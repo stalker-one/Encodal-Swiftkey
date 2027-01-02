@@ -1738,6 +1738,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         rememberCopiedItems: Boolean? = null,
         rememberScreenshots: Boolean? = null,
         clipboardSingleColumn: Boolean? = null,
+        clipboardSortOrder: String? = null,
         syncClipboardHistory: Boolean? = null,
         showLastClipOnPredictionBar: Boolean? = null,
         clipboardRetentionHours: Int? = null
@@ -1747,6 +1748,7 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
                 rememberCopiedItems = rememberCopiedItems,
                 rememberScreenshots = rememberScreenshots,
                 clipboardSingleColumn = clipboardSingleColumn,
+                clipboardSortOrder = clipboardSortOrder,
                 syncClipboardHistory = syncClipboardHistory,
                 showLastClipOnPredictionBar = showLastClipOnPredictionBar,
                 clipboardRetentionHours = clipboardRetentionHours

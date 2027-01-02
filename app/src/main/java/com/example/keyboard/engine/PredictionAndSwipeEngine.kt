@@ -1103,6 +1103,19 @@ class PredictionAndSwipeEngine(
         transliterationEnabled: Boolean
     ): PredictionResult {
         val lower = token.lowercase()
+        if (lower.isNotEmpty() && lower.all(Char::isDigit)) {
+            val numericMatches = cachedLearnedWords.asSequence()
+                .filter { it.isNotEmpty() && it.all(Char::isDigit) && it.startsWith(lower) && !it.equals(lower, ignoreCase = true) && !isBlocked(it) }
+                .distinctBy { it.lowercase() }.take(3).toList()
+            val center = if (autoCorrectEnabled) numericMatches.firstOrNull() ?: token else token
+            val remaining = numericMatches.filterNot { it.equals(center, ignoreCase = true) }
+            return PredictionResult(
+                left = if (!center.equals(token, ignoreCase = true)) token else remaining.getOrNull(0).orEmpty(),
+                center = center,
+                right = remaining.getOrNull(if (center.equals(token, ignoreCase = true)) 1 else 0).orEmpty(),
+                isActivelyTyping = true
+            )
+        }
         val resolvedPrimaryLang = if (coreWordsByLang.containsKey(primaryPrefix)) primaryPrefix else "en"
 
         val learnedBucket = if (lower.length >= 2) {

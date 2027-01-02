@@ -36,6 +36,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".security.ClipboardSecurityActivity" android:exported="false" android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".ime.EncodalImeService"
             android:label="@string/ime_service_label"
