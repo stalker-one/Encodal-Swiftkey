@@ -1,5 +1,8 @@
 package com.example.keyboard.ui
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
