@@ -1716,6 +1716,10 @@ class SwiftKeyViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun restoreClipboardItem(clip: ClipboardItemEntity) {
+        viewModelScope.launch { localRepo.restoreClipboardItem(clip) }
+    }
+
     fun clearUnpinnedClipboard() {
         viewModelScope.launch { localRepo.clearUnpinnedClipboard() }
     }

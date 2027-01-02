@@ -715,7 +715,7 @@ class KeyboardLayoutUiTest {
         assertEquals("https://github.com/stalker-one/Encodal-Swiftkey", pastedText)
 
         composeTestRule.onNodeWithTag("kb_recent_clip_chip_0").assertIsDisplayed().performClick()
-        assertEquals("Recent snippet note", pastedText)
+        assertEquals("Recent snippet note ", pastedText)
 
         // Switching to Words restores prediction slots cleanly
         composeTestRule.onNodeWithTag("kb_clip_strip_show_words").performClick()

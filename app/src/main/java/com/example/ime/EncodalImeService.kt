@@ -774,7 +774,15 @@ class EncodalImeService :
             }
         },
         onClearUnpinnedClipboard = {
-            serviceScope.launch { localRepo.clearUnpinnedClipboard() }
+            startActivity(com.example.security.ClipboardSecurityActivity.clearUnpinnedIntent(this))
+        },
+        onRestoreClipboard = { clip ->
+            serviceScope.launch {
+                localRepo.restoreClipboardItem(clip)
+                if (clip.isPinned && latestPrefs.syncClipboardHistory) {
+                    pinnedClipboardSyncManager.pushClipboardPinChange(clip)
+                }
+            }
         },
         onAddClipboardClip = { text ->
             val clean = text.trim()
