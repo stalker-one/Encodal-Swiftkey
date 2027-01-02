@@ -40,7 +40,9 @@ service cloud.firestore {
              data.autoCorrectEnabled is bool &&
              data.totalWordsTyped is int && data.totalWordsTyped >= 0 &&
              data.totalSwipesCompleted is int && data.totalSwipesCompleted >= 0 &&
-             data.totalKeystrokesSaved is int && data.totalKeystrokesSaved >= 0;
+             data.totalKeystrokesSaved is int && data.totalKeystrokesSaved >= 0 &&
+             (!data.keys().hasAny(['preferencesSnapshot']) ||
+               (data.preferencesSnapshot is string && data.preferencesSnapshot.size() <= 60000));
     }
 
     function isValidLearnedWord(data, userId) {
@@ -64,7 +66,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        docId == 'settings' &&
                        incoming().keys().hasAll(['userId', 'activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'preferencesSnapshot', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidKeyboardProfile(incoming(), userId);
@@ -75,7 +77,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['activeThemeId', 'activeLanguageCodes', 'currentLanguageCode', 'heightScale', 'layoutMode', 'swipeToTypeEnabled', 'autoCorrectEnabled', 'totalWordsTyped', 'totalSwipesCompleted', 'totalKeystrokesSaved', 'preferencesSnapshot', 'updatedAt']);
 
       allow delete: if isOwner(userId) && docId == 'settings';
     }
@@ -125,5 +127,52 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(clipId);
     }
+
+    // Account-owned learned prediction transitions. Data is scoped below the
+    // authenticated user's document; document IDs are deterministic hashes.
+    match /users/{userId}/learned_bigrams/{itemId} {
+      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow create: if isOwner(userId) && isValidId(itemId) &&
+        incoming().keys().hasAll(['prevWordLower', 'nextWord', 'languageCode', 'count', 'updatedAt']) &&
+        incoming().keys().hasOnly(['prevWordLower', 'nextWord', 'languageCode', 'count', 'updatedAt']) &&
+        incoming().prevWordLower is string && incoming().prevWordLower.size() >= 1 && incoming().prevWordLower.size() <= 80 &&
+        incoming().nextWord is string && incoming().nextWord.size() >= 1 && incoming().nextWord.size() <= 80 &&
+        incoming().languageCode is string && incoming().languageCode.size() >= 2 && incoming().languageCode.size() <= 40 &&
+        incoming().count is int && incoming().count >= 1 && incoming().count <= 1000000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isOwner(userId) && isValidId(itemId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['prevWordLower', 'nextWord', 'languageCode', 'count', 'updatedAt']) &&
+        incoming().prevWordLower is string && incoming().prevWordLower.size() >= 1 && incoming().prevWordLower.size() <= 80 &&
+        incoming().nextWord is string && incoming().nextWord.size() >= 1 && incoming().nextWord.size() <= 80 &&
+        incoming().languageCode is string && incoming().languageCode.size() >= 2 && incoming().languageCode.size() <= 40 &&
+        incoming().count is int && incoming().count >= 1 && incoming().count <= 1000000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/emoji_affinities/{itemId} {
+      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow create, update: if isOwner(userId) && isValidId(itemId) &&
+        incoming().keys().hasAll(['triggerWordLower', 'emoji', 'count', 'updatedAt']) &&
+        incoming().keys().hasOnly(['triggerWordLower', 'emoji', 'count', 'updatedAt']) &&
+        incoming().triggerWordLower is string && incoming().triggerWordLower.size() >= 1 && incoming().triggerWordLower.size() <= 80 &&
+        incoming().emoji is string && incoming().emoji.size() >= 1 && incoming().emoji.size() <= 32 &&
+        incoming().count is int && incoming().count >= 1 && incoming().count <= 1000000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/text_shortcuts/{itemId} {
+      allow get, list: if isOwner(userId) && isValidId(itemId);
+      allow create, update: if isOwner(userId) && isValidId(itemId) &&
+        incoming().keys().hasAll(['trigger', 'triggerLower', 'expandedText', 'updatedAt']) &&
+        incoming().keys().hasOnly(['trigger', 'triggerLower', 'expandedText', 'updatedAt']) &&
+        incoming().trigger is string && incoming().trigger.size() >= 1 && incoming().trigger.size() <= 80 &&
+        incoming().triggerLower is string && incoming().triggerLower.size() >= 1 && incoming().triggerLower.size() <= 80 &&
+        incoming().expandedText is string && incoming().expandedText.size() >= 1 && incoming().expandedText.size() <= 10000 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
   }
 }
