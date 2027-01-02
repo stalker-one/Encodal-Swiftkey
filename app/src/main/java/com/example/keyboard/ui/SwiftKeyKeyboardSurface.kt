@@ -692,7 +692,7 @@ fun SwiftKeyKeyboardSurface(
                                 maxAgeMs = if (prefs.clipboardRetentionHours < 0) Long.MAX_VALUE
                                     else prefs.clipboardRetentionHours.toLong() * 3_600_000L,
                                 sortOrder = prefs.clipboardSortOrder
-                            )
+                            ).filterNot { it.trim() == recentCopiedText?.trim() }
                         },
                         liveTranslateEnabled = liveTranslateBarEnabled,
                         isTranslatorActive = liveTranslateBarEnabled ||
@@ -2678,6 +2678,7 @@ private fun SwiftKeyTopBar(
                 // Keep the newest copied clip visible whenever the keyboard is open,
                 // including after typing begins; saved recent clips remain available too.
                 val showClipboardStrip = (hasActiveCopied || recentClipboardSnippets.isNotEmpty()) &&
+                    !predictions.isActivelyTyping &&
                     !liveTranslateEnabled &&
                     !isTranslatorActive &&
                     !showWordCandidatesOverride
@@ -2828,34 +2829,7 @@ private fun SwiftKeyTopBar(
                     }
                 }
 
-                // Keep a one-tap clipboard action beside word predictions while typing.
-                // The full clipboard strip is reserved for the idle candidate row so typing
-                // never hides learned-word predictions.
-                if (predictions.isActivelyTyping && showLastClipOnPredictionBar && hasActiveCopied &&
-                    !liveTranslateEnabled && !isTranslatorActive
-                ) {
-                    val clipText = activeClipboardText.orEmpty()
-                    val clipKind = remember(clipText) {
-                        com.example.ime.SystemClipboardMonitor.classifyClip(clipText)
-                    }
-                    val (clipIcon, clipContentDesc) = when (clipKind) {
-                        com.example.ime.ClipboardSnippetKind.LINK -> Icons.Default.Link to "Paste copied link"
-                        com.example.ime.ClipboardSnippetKind.EMAIL -> Icons.Default.Email to "Paste copied text"
-                        com.example.ime.ClipboardSnippetKind.PHONE -> Icons.Default.Phone to "Paste copied text"
-                        com.example.ime.ClipboardSnippetKind.TEXT -> Icons.Default.ContentPaste to "Paste copied text"
-                    }
-                    IconButton(
-                        onClick = { onQuickPasteClipboard(clipText) },
-                        modifier = Modifier.size(32.dp).testTag("kb_pred_quick_paste_while_typing")
-                    ) {
-                        Icon(
-                            imageVector = clipIcon,
-                            contentDescription = clipContentDesc,
-                            tint = theme.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                // Clipboard items remain accessible in Clipboard history; typing shows word predictions only.
 
                 if (!predictions.emojiHint.isNullOrBlank()) {
                     Box(
