@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PushPin
@@ -87,6 +88,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -923,6 +926,7 @@ fun EmojiGifStickerPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipboardGridCard(
     clip: ClipboardItemEntity,
@@ -931,6 +935,8 @@ private fun ClipboardGridCard(
     onTogglePin: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var showActions by remember(clip.id) { mutableStateOf(false) }
+    val context = LocalContext.current
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
@@ -938,7 +944,7 @@ private fun ClipboardGridCard(
             .clip(RoundedCornerShape(12.dp))
             .background(theme.keyBg)
             .border(0.6.dp, theme.keyText.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onPaste)
+            .combinedClickable(onClick = onPaste, onLongClick = { showActions = true })
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Text(
@@ -952,25 +958,51 @@ private fun ClipboardGridCard(
         )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.padding(start = 4.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.PushPin,
                 contentDescription = if (clip.isPinned) "Unpin" else "Pin",
-                tint = if (clip.isPinned) theme.accent else theme.keyText.copy(alpha = 0.42f),
-                modifier = Modifier
-                    .size(17.dp)
-                    .clickable(onClick = onTogglePin)
+                tint = if (clip.isPinned) theme.accent else theme.keyText.copy(alpha = 0.72f),
+                modifier = Modifier.size(23.dp).clickable(onClick = onTogglePin)
             )
-            Icon(
-                imageVector = Icons.Default.Delete,
-                contentDescription = "Delete clip",
-                tint = theme.keyText.copy(alpha = 0.42f),
-                modifier = Modifier
-                    .size(16.dp)
-                    .clickable(onClick = onDelete)
-            )
+            Box {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More clipboard actions",
+                    tint = theme.keyText.copy(alpha = 0.78f),
+                    modifier = Modifier.size(26.dp).clickable { showActions = true }
+                )
+                DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (clip.isPinned) "Unpin" else "Pin") },
+                        onClick = { showActions = false; onTogglePin() },
+                        leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Paste") },
+                        onClick = { showActions = false; onPaste() },
+                        leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Search the web") },
+                        onClick = {
+                            showActions = false
+                            val query = Uri.encode(clip.text.take(500))
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$query")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        onClick = { showActions = false; onDelete() },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) }
+                    )
+                }
+            }
         }
     }
 }
