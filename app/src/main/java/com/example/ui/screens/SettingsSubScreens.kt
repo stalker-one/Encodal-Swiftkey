@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -120,6 +125,17 @@ internal fun TypingSettingsSubScreen(
 
     var showPhysicalKeyboardDialog by remember { mutableStateOf(false) }
     var showClearTypingDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val clearTypingAuthLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.clearPersonalDictionary()
+            onShowSnackbar("Cleared local typing data")
+        } else {
+            onShowSnackbar("Authentication cancelled. Typing data was not deleted.")
+        }
+    }
     var showSpacebarDialog by remember { mutableStateOf(false) }
 
     SettingsBackdropContainer(modifier = Modifier.testTag("settings_typing_screen")) {
@@ -378,9 +394,10 @@ internal fun TypingSettingsSubScreen(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
-                        viewModel.clearPersonalDictionary()
                         showClearTypingDialog = false
-                        onShowSnackbar("Cleared local typing data")
+                        clearTypingAuthLauncher.launch(
+                            Intent(context, com.example.security.ClipboardSecurityActivity::class.java)
+                        )
                     }
                 ) { Text("Clear") }
             }
