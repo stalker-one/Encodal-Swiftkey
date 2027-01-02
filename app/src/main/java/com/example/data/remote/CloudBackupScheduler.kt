@@ -15,6 +15,16 @@ object CloudBackupScheduler {
     private const val PERIODIC_NAME = "encodal_cloud_backup_periodic"
     private const val STARTUP_NAME = "encodal_cloud_backup_startup"
 
+    /** Restores and backs up right after an account signs in on this install. */
+    fun runAfterSignIn(context: Context) {
+        val request = OneTimeWorkRequestBuilder<CloudBackupWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(STARTUP_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
     fun ensureScheduled(context: Context) {
         val appContext = context.applicationContext
         val constraints = Constraints.Builder()

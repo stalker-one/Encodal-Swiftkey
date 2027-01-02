@@ -10,12 +10,12 @@ import com.example.R
 import com.example.data.local.ClipboardItemEntity
 import com.example.data.local.LearnedWordEntity
 import com.example.data.local.SwiftKeyLocalRepository
-import com.example.data.prefs.KeyboardLayoutMode
 import com.example.data.prefs.KeyboardPreferences
 import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.data.remote.CloudClipboardClip
 import com.example.data.remote.CloudKeyboardProfile
 import com.example.data.remote.CloudLearnedWord
+import com.example.data.remote.CloudRestorer
 import com.example.data.remote.SwiftKeyCloudRepository
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -95,6 +95,12 @@ class CloudSyncViewModel(
                     _syncMessage.value = "Wi-Fi only is enabled. Connect to Wi-Fi or turn it off to back up."
                     return@launch
                 }
+                CloudRestorer(cloudRepo, localRepo, prefsRepo).ensureLinked(currentUserId).getOrElse { error ->
+                    _syncMessage.value = "Backup paused: this account's existing backup could not be restored first. " + (error.localizedMessage ?: "")
+                    return@launch
+                }
+                // Read again: restoring may have changed the settings.
+                val restoredPrefs = prefsRepo.preferences.first()
                 val localWords = if (prefs.syncPredictionsBackup) {
                     localRepo.getAllLearnedWordsOnce()
                 } else emptyList()
@@ -106,7 +112,7 @@ class CloudSyncViewModel(
                     else -> emptyList()
                 }
                 val res = cloudRepo.syncAllBatch(
-                    prefs = prefs,
+                    prefs = restoredPrefs,
                     words = localWords,
                     clips = localClips,
                     preferencesSnapshot = prefsRepo.exportPreferencesSnapshot(),
@@ -145,46 +151,11 @@ class CloudSyncViewModel(
             _syncMessage.value = null
             _syncProgressLabel.value = "Loading cloud backup..."
             try {
-                // Wait for account-scoped Firestore streams after sign-in; don't fail
-                // simply because the first snapshot has not arrived yet.
-                val loadedState = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
-                    syncState.first { it is CloudUiState.Success }
-                }
-                val current = (loadedState as? CloudUiState.Success)?.data
-                if (current == null) {
-                    _syncMessage.value = "Cloud restore could not load a snapshot. Check your connection and try again."
+                val summary = CloudRestorer(cloudRepo, localRepo, prefsRepo).restore(currentUserId).getOrElse { error ->
+                    _syncMessage.value = "Restore failed: " + (error.localizedMessage ?: "restore error")
                     return@launch
                 }
-                _syncProgressLabel.value = "Restoring settings and personal data..."
-                current.profile?.let { profile ->
-                    prefsRepo.restorePreferencesSnapshot(profile.preferencesSnapshot)
-                    prefsRepo.setTheme(profile.activeThemeId)
-                    prefsRepo.setHeightScale(profile.heightScale.toFloat())
-                    val layout = enumValues<KeyboardLayoutMode>()
-                        .firstOrNull { it.name == profile.layoutMode } ?: KeyboardLayoutMode.STANDARD
-                    prefsRepo.setLayoutMode(layout)
-                    prefsRepo.updateTypingToggles(
-                        swipeToTypeEnabled = profile.swipeToTypeEnabled,
-                        autoCorrectEnabled = profile.autoCorrectEnabled
-                    )
-                    if (profile.currentLanguageCode.isNotBlank()) {
-                        prefsRepo.setCurrentLanguage(profile.currentLanguageCode)
-                    }
-                }
-                localRepo.restoreCloudItemsBatch(
-                    words = current.cloudWords.map { Triple(it.word, it.languageCode, it.slangOrNickname) },
-                    clips = current.cloudClips.map {
-                        Triple(it.text, it.pinned, it.createdAt?.toDate()?.time ?: System.currentTimeMillis())
-                    }
-                )
-                val extra = cloudRepo.restoreAdditionalPersonalData().getOrElse { error ->
-                    _syncMessage.value = "Core data restored, but learned pairs, emoji associations, or shortcuts could not be restored: " + (error.localizedMessage ?: "restore error")
-                    return@launch
-                }
-                extra.bigrams.forEach { item -> localRepo.mergeCloudBigram(item.prevWordLower, item.nextWord, item.languageCode, item.count.toInt()) }
-                extra.emojiAffinities.forEach { item -> localRepo.mergeCloudEmojiAffinity(item.triggerWordLower, item.emoji, item.count.toInt()) }
-                extra.shortcuts.forEach { item -> localRepo.upsertTextShortcut(item.trigger, item.expandedText) }
-                _syncMessage.value = "Restored " + current.cloudWords.size + " words, " + current.cloudClips.size + " clips, " + extra.bigrams.size + " word pairs, " + extra.emojiAffinities.size + " emoji associations, and " + extra.shortcuts.size + " shortcuts."
+                _syncMessage.value = "Restored " + summary.words + " words, " + summary.clips + " clips, " + summary.bigrams + " word pairs, " + summary.emojis + " emoji associations, and " + summary.shortcuts + " shortcuts."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

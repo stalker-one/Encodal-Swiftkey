@@ -269,3 +269,21 @@ test("Batch sync mirrors SwiftKeyCloudRepository create and subsequent re-sync u
   });
   await assertSucceeds(batch2.commit());
 });
+
+test("Owner can list, write and read learned pairs, emoji links and shortcuts", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+  const docs = {
+    learned_bigrams: { prevWordLower: "kya", nextWord: "hal", languageCode: "en_us", count: 2, updatedAt: past },
+    emoji_affinities: { triggerWordLower: "love", emoji: "x", count: 1, updatedAt: past },
+    text_shortcuts: { trigger: "brb", triggerLower: "brb", expandedText: "be right back", updatedAt: past },
+  };
+  for (const [name, data] of Object.entries(docs)) {
+    const col = alice.collection("users").doc(ALICE_UID).collection(name);
+    await assertSucceeds(col.doc("item1").set(data, { merge: true }));
+    await assertSucceeds(col.doc("item1").set({ ...data, updatedAt: new Date(Date.now() - 1000) }, { merge: true }));
+    await assertSucceeds(col.get());
+    await assertFails(bob.collection("users").doc(ALICE_UID).collection(name).get());
+  }
+});

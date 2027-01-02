@@ -4,6 +4,7 @@ import android.app.Application
 import com.example.data.prefs.KeyboardPreferencesRepository
 import com.example.data.remote.CloudBackupScheduler
 import com.example.update.UpdateCheckScheduler
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +22,20 @@ class EncodalApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         UpdateCheckScheduler.ensureNotificationChannel(this)
+
+        // Absent when Firebase is not configured (offline use, unit tests).
+        runCatching {
+            FirebaseAuth.getInstance().addAuthStateListener { auth ->
+                val uid = auth.currentUser?.uid ?: return@addAuthStateListener
+                appScope.launch {
+                    runCatching {
+                        if (KeyboardPreferencesRepository(this@EncodalApplication).cloudLinkedUid() != uid) {
+                            CloudBackupScheduler.runAfterSignIn(this@EncodalApplication)
+                        }
+                    }
+                }
+            }
+        }
 
         // Schedule background backup outside Application.onCreate. Robolectric tests may
         // not install WorkManager's manifest initializer, and scheduling synchronously here

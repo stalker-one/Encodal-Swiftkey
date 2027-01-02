@@ -17,6 +17,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -323,12 +324,13 @@ class SwiftKeyCloudRepository(
                 .mapNotNull { clip ->
                     val cleanText = clip.text.trim().take(2000)
                     if (cleanText.isEmpty()) return@mapNotNull null
-                    Triple(clipDocIdForText(cleanText), cleanText, clip.isPinned)
+                    Triple(clipDocIdForText(cleanText), cleanText, clip)
                 }
                 .distinctBy { it.first }
 
             var clipsWritten = 0
-            uniqueClips.forEach { (docId, cleanText, isPinned) ->
+            uniqueClips.forEach { (docId, cleanText, clip) ->
+                val isPinned = clip.isPinned
                 val existing = existingClipsById[docId]
                 if (existing != null && existing.first == cleanText && existing.second == isPinned) {
                     return@forEach
@@ -352,7 +354,7 @@ class SwiftKeyCloudRepository(
                                 "userId" to uid,
                                 "text" to cleanText,
                                 "pinned" to isPinned,
-                                "createdAt" to FieldValue.serverTimestamp(),
+                                "createdAt" to clipCreatedAt(clip.createdAt),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -515,6 +517,34 @@ class SwiftKeyCloudRepository(
         }
     }
 
+    data class CoreBackup(
+        val profile: CloudKeyboardProfile?,
+        val words: List<CloudLearnedWord>,
+        val clips: List<CloudClipboardClip>
+    )
+
+    /** One-time read of the signed-in account's backup, used for restore. */
+    suspend fun fetchCoreBackup(): Result<CoreBackup> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val user = db.collection("users").document(uid)
+        return try {
+            val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            // Source.SERVER: an empty offline cache must never look like an empty backup.
+            val profile = user.collection("profile").document("settings").get(Source.SERVER).await()
+                .toObject(CloudKeyboardProfile::class.java, estimate)
+            val words = user.collection("learned_words").get(Source.SERVER).await()
+                .toObjects(CloudLearnedWord::class.java, estimate)
+            val clips = user.collection("clipboard_clips").get(Source.SERVER).await()
+                .toObjects(CloudClipboardClip::class.java, estimate)
+            Result.success(CoreBackup(profile, words, clips))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, user.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteCloudLearnedWord(wordId: String): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/learned_words/$wordId"
         return try {
@@ -557,7 +587,7 @@ class SwiftKeyCloudRepository(
                         "userId" to uid,
                         "text" to cleanText,
                         "pinned" to clip.isPinned,
-                        "createdAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to clipCreatedAt(clip.createdAt),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -595,6 +625,13 @@ class SwiftKeyCloudRepository(
     }
 
     companion object {
+        /**
+         * Keeps the copy time so newest-first order survives a restore. Rules require
+         * createdAt <= server time, so leave a margin for a fast device clock.
+         */
+        fun clipCreatedAt(localMs: Long, nowMs: Long = System.currentTimeMillis()): com.google.firebase.Timestamp =
+            com.google.firebase.Timestamp(java.util.Date(minOf(localMs, nowMs - 60_000L)))
+
         fun wordDocIdForEntity(languageCode: String, wordLower: String): String {
             val safeLang = languageCode.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(24).ifBlank { "lang" }
             val digest = java.security.MessageDigest.getInstance("SHA-256")
